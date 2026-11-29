@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { albumApi, uploadApi } from '../api.js';
 import { compressImage } from '../utils/imageCompress.js';
 import { startPressDrag } from '../utils/pressDrag.js';
@@ -203,11 +203,15 @@ function uploadDay(createdAt) {
   return `${bj.getUTCFullYear()}.${p2(bj.getUTCMonth() + 1)}.${p2(bj.getUTCDate())}`;
 }
 
-// 行内改名：后缀（扩展名）属于文件身份，不允许改。
-// 输入框只编辑主体名；后缀作为固定尾巴展示，保存时由系统拼回去。
-const renamingId = ref(null);
-const renameValue = ref('');
-const renameExt = ref('');
+// ── 命名对话框（格子上的铅笔打开）───────────────────────────────────────
+// 后缀（扩展名）属于文件身份，不允许改：输入框只编辑主体名，后缀作为固定
+// 尾巴展示、保存时由系统拼回；同时校验空名 / 非法字符 / 相册内重名。
+const namingPhoto = ref(null);
+const namingValue = ref('');
+const namingExt = ref('');
+const namingError = ref('');
+const namingSaving = ref(false);
+const namingInput = ref(null);
 
 function splitPhotoName(fileName) {
   const name = String(fileName || '');
@@ -215,35 +219,79 @@ function splitPhotoName(fileName) {
   return dot > 0 ? { base: name.slice(0, dot), ext: name.slice(dot) } : { base: name, ext: '' };
 }
 
-function focusRenameInput(el) {
-  if (el) {
-    el.focus();
-    el.select();
-  }
+// 格子上只显示主体名（后缀是固定身份，不必每格重复）
+function displayName(fileName) {
+  return splitPhotoName(fileName).base;
 }
 
-function startRename(photo) {
+function namingIndex(photo) {
+  const i = photos.value.indexOf(photo);
+  return i >= 0 ? String(i + 1).padStart(2, '0') : '';
+}
+
+const namingDate = computed(() => uploadDay(namingPhoto.value?.createdAt));
+const namingPreview = computed(() => `${namingValue.value.trim() || '…'}${namingExt.value}`);
+
+async function startRename(photo) {
   const { base, ext } = splitPhotoName(photo.fileName);
-  renamingId.value = photo.id;
-  renameValue.value = base;
-  renameExt.value = ext;
+  namingPhoto.value = photo;
+  namingValue.value = base;
+  namingExt.value = ext;
+  namingError.value = '';
+  namingSaving.value = false;
+  await nextTick();
+  namingInput.value?.focus();
+  namingInput.value?.select();
 }
 
-async function saveRename(photo) {
-  if (renamingId.value !== photo.id) return;
-  const ext = renameExt.value;
-  let base = renameValue.value.trim();
-  // 用户在主体里手打了 ".jpg / .png" 一类尾巴：去掉，后缀始终以原文件为准
+function closeNaming() {
+  if (namingSaving.value) return;
+  namingPhoto.value = null;
+  namingError.value = '';
+}
+
+function onNamingBackdrop(e) {
+  if (e.target === e.currentTarget) closeNaming();
+}
+
+function namingProblem(base) {
+  if (!base) return 'Name cannot be empty';
+  if (/[\\/:*?"<>|]/.test(base)) return 'Name cannot contain \\ / : * ? " < > |';
+  if (base.length > 80) return 'Name is too long (max 80 characters)';
+  const full = `${base}${namingExt.value}`.toLowerCase();
+  if (photos.value.some((p) => p !== namingPhoto.value && p.fileName.toLowerCase() === full)) {
+    return 'Another photo in this album already uses this name';
+  }
+  return '';
+}
+
+async function saveRename() {
+  const photo = namingPhoto.value;
+  if (!photo || namingSaving.value) return;
+  const ext = namingExt.value;
+  let base = namingValue.value.trim();
+  // 手打的 ".jpg / .png" 尾巴去掉，后缀始终以原文件为准
   if (ext) base = base.replace(/\.[A-Za-z0-9]+$/, '').trim();
-  renamingId.value = null;
-  if (!base) return;
+  const problem = namingProblem(base);
+  if (problem) {
+    namingError.value = problem;
+    namingInput.value?.focus();
+    return;
+  }
   const name = `${base}${ext}`;
-  if (name === photo.fileName) return;
+  if (name === photo.fileName) {
+    closeNaming();
+    return;
+  }
+  namingSaving.value = true;
   try {
     await albumApi.updatePhoto(photo.id, { fileName: name });
     photo.fileName = name;
+    namingSaving.value = false;
+    closeNaming();
   } catch (e) {
-    alert(e.message);
+    namingSaving.value = false;
+    namingError.value = e.message;
   }
 }
 
@@ -476,34 +524,80 @@ onMounted(loadAlbums);
                @pointerdown="onCellPointerDown(idx, $event)">
             <img :src="p.compressedUrl || p.originalUrl" :alt="p.fileName" draggable="false"
                  loading="lazy" decoding="async" fetchpriority="low" />
-            <div v-if="renamingId === p.id" class="photo-rename">
-              <input
-                :ref="focusRenameInput"
-                v-model="renameValue"
-                type="text"
-                aria-label="Photo name (extension is fixed)"
-                @keydown.enter.prevent="saveRename(p)"
-                @keydown.esc.prevent="renamingId = null"
-                @blur="saveRename(p)"
-              />
-              <span v-if="renameExt" class="photo-rename-ext" aria-hidden="true">{{ renameExt }}</span>
-            </div>
-            <template v-else>
-              <span class="photo-name">{{ p.fileName }}</span>
-              <span class="photo-index">
-                {{ padIndex(idx) }}<template v-if="uploadDay(p.createdAt)"> · {{ uploadDay(p.createdAt) }}</template>
-              </span>
-              <button class="photo-rename-btn" title="Rename photo" aria-label="Rename photo" @click="startRename(p)"><AdminIcon name="pencil" :size="12" /></button>
-              <button class="photo-remove" title="Remove from album" aria-label="Remove from album" @click="removePhoto(p)"><AdminIcon name="x" :size="12" /></button>
-            </template>
+            <span class="photo-name">{{ displayName(p.fileName) }}</span>
+            <span class="photo-index">
+              {{ padIndex(idx) }}<template v-if="uploadDay(p.createdAt)"> · {{ uploadDay(p.createdAt) }}</template>
+            </span>
+            <button class="photo-rename-btn" title="Name this photo" aria-label="Name this photo" @click="startRename(p)"><AdminIcon name="pencil" :size="12" /></button>
+            <button class="photo-remove" title="Remove from album" aria-label="Remove from album" @click="removePhoto(p)"><AdminIcon name="x" :size="12" /></button>
           </div>
         </div>
 
         <div v-if="photos.length" class="drag-hint">
-          Drag to reorder (long-press on touch) — pencil renames (extension fixed) · number & date = photo order / upload day
+          Drag to reorder (long-press on touch) — pencil opens the naming dialog (extension fixed) · number & date = photo order / upload day
         </div>
       </section>
     </div>
+
+    <!-- 命名对话框：预览 + 主体名 + 固定后缀 + 实时完整文件名 -->
+    <Teleport to="body">
+      <div
+        v-if="namingPhoto"
+        class="naming"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="naming-title"
+        @click="onNamingBackdrop"
+        @keydown.esc.prevent="closeNaming"
+      >
+        <div class="naming__dialog">
+          <div class="naming__head">
+            <span id="naming-title" class="naming__title">Name this photo</span>
+            <span class="naming__meta">No. {{ namingIndex(namingPhoto) }}</span>
+          </div>
+
+          <div class="naming__body">
+            <div class="naming__thumb">
+              <img :src="namingPhoto.compressedUrl || namingPhoto.originalUrl" alt="" draggable="false" />
+            </div>
+            <div class="naming__fields">
+              <p class="naming__kicker">Current · {{ namingPhoto.fileName }}</p>
+              <p v-if="namingDate" class="naming__kicker">Uploaded {{ namingDate }}</p>
+
+              <label class="naming__label" for="naming-input">Display name</label>
+              <div class="naming__inputrow" :class="{ 'has-error': Boolean(namingError) }">
+                <input
+                  id="naming-input"
+                  ref="namingInput"
+                  v-model="namingValue"
+                  type="text"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="Photo title"
+                  @keyup.enter.prevent="saveRename"
+                />
+                <span v-if="namingExt" class="naming__ext" aria-hidden="true">{{ namingExt }}</span>
+              </div>
+              <p class="naming__preview">File · {{ namingPreview }}</p>
+              <p class="naming__preview">
+                Site · {{ namingValue.trim() || '…' }}<span v-if="namingDate"> · {{ namingDate }}</span>
+              </p>
+              <p class="naming__hint">
+                Extension is fixed — only the title can change. Photography pages show this title plus the upload date.
+              </p>
+              <p v-if="namingError" class="naming__error">{{ namingError }}</p>
+            </div>
+          </div>
+
+          <div class="naming__actions">
+            <button type="button" class="btn btn-secondary" :disabled="namingSaving" @click="closeNaming">Cancel</button>
+            <button type="button" class="btn btn-primary" :disabled="namingSaving" @click="saveRename">
+              {{ namingSaving ? 'Saving…' : 'Save name' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -773,40 +867,155 @@ onMounted(loadAlbums);
 }
 .photo-cell:hover .photo-name { opacity: 1; }
 
-.photo-rename {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 4;
-  display: flex;
-  align-items: center;
-  background: var(--bg);
-  border-top: 1px solid var(--border);
+/* ── 命名对话框 ──────────────────────────────────────────────────────── */
+.naming {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.62);
 }
-.photo-rename input {
+.naming__dialog {
+  width: min(680px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+  border: 1px solid var(--text-primary);
+  background: var(--bg);
+  color: var(--text-primary);
+  padding: 22px 24px 20px;
+}
+.naming__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.naming__title {
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+.naming__meta {
+  font-family: var(--font-mono);
+  font-size: 0.52rem;
+  letter-spacing: 0.16em;
+  color: var(--text-secondary);
+}
+.naming__body {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 20px;
+  margin: 18px 0 4px;
+}
+.naming__thumb {
+  aspect-ratio: 4 / 3;
+  border: 1px solid var(--border);
+  background: var(--bg-secondary);
+  overflow: hidden;
+}
+.naming__thumb img {
   display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.naming__fields { min-width: 0; }
+.naming__kicker {
+  margin: 0 0 6px;
+  font-family: var(--font-mono);
+  font-size: 0.54rem;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.naming__label {
+  display: block;
+  margin: 16px 0 8px;
+  font-family: var(--font-mono);
+  font-size: 0.56rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+.naming__inputrow {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--border);
+}
+.naming__inputrow:focus-within { border-color: var(--text-primary); }
+.naming__inputrow.has-error { border-color: var(--danger, #c0392b); }
+.naming__inputrow input {
   flex: 1 1 auto;
   min-width: 0;
-  box-sizing: border-box;
+  min-height: 42px;
+  padding: 0 12px;
   border: 0;
   background: transparent;
-  padding: 5px 6px;
-  font-family: var(--font-mono);
-  font-size: 0.55rem;
-  letter-spacing: 0.04em;
   color: var(--text-primary);
-}
-.photo-rename input:focus { outline: none; }
-/* 固定后缀：只读展示，保存时由系统拼回，用户改不到扩展名 */
-.photo-rename-ext {
-  flex: none;
-  padding-right: 6px;
   font-family: var(--font-mono);
-  font-size: 0.55rem;
+  font-size: 0.8rem;
+  letter-spacing: 0.04em;
+}
+.naming__inputrow input:focus { outline: none; }
+/* 固定后缀：只读展示，保存时由系统拼回，用户改不到扩展名 */
+.naming__ext {
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  border-left: 1px solid var(--border);
+  background: var(--bg-secondary);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
   letter-spacing: 0.04em;
   color: var(--text-secondary);
   user-select: none;
+}
+.naming__preview {
+  margin: 10px 0 0;
+  font-family: var(--font-mono);
+  font-size: 0.54rem;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.naming__hint {
+  margin: 6px 0 0;
+  font-family: var(--font-mono);
+  font-size: 0.5rem;
+  line-height: 1.6;
+  letter-spacing: 0.03em;
+  color: var(--text-secondary);
+  opacity: 0.8;
+}
+.naming__error {
+  margin: 10px 0 0;
+  font-family: var(--font-mono);
+  font-size: 0.56rem;
+  letter-spacing: 0.03em;
+  color: var(--danger, #c0392b);
+}
+.naming__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 20px;
+}
+.naming__actions .btn {
+  min-height: 34px;
+  padding: 0 16px;
+  font-size: 0.55rem;
+}
+@media (max-width: 600px) {
+  .naming__body { grid-template-columns: 1fr; }
+  .naming__thumb { aspect-ratio: 16 / 9; }
+  .naming__actions { flex-direction: column-reverse; }
+  .naming__actions .btn { width: 100%; min-height: 44px; }
 }
 
 .photo-rename-btn {
