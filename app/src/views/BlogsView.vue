@@ -2517,12 +2517,10 @@ function onVisibility() {
   flex: 0 0 auto;
   position: relative;
   z-index: 1;
-  /* 顶部留白 = 导航高度 + 呼吸位。**不要凭感觉写**：header 是 fixed 的，
-     实测高 88.8px（24px 上下内边距 + 一行字，见 main.css 的 header 规则），
-     导航文字的下沿在 64.8px。原来写的是 calc(72px + 0.4em) ≈ 78px，
-     比导航盒还矮，标题几乎是贴着导航字起头的（实测只差 2.8px）。
-     122 = 88.8 + 33 的呼吸位。 */
-  padding: 122px var(--jb-side) 0;
+  /* 顶部留白 = 导航高度 + 呼吸位。**不要凭感觉写**：header 是固定悬浮条，
+     实测高 54px（8px 上下内边距 + 38px 条，见 main.css 的 #header 规则）。
+     88 = 54 + 34 的呼吸位。 */
+  padding: 88px var(--jb-side) 0;
   pointer-events: none;
   user-select: none;
   /* 宽屏：整页只有这一个词，居中（参考站那版就是居中巨号字标） */
@@ -3080,8 +3078,8 @@ function onVisibility() {
     --jb-rail: 56px;
   }
   .jb-wordmark {
-    /* 窄屏 header 高 83px（20px 内边距 + 一行字），108 = 83 + 25 的呼吸位 */
-    padding-top: 108px;
+    /* 窄屏同样是 54px 的悬浮条（8px 上下内边距 + 38px 条），80 = 54 + 26 的呼吸位 */
+    padding-top: 80px;
     /* 窄屏：字标左对齐（和下面轨道、页脚条同一条左边线） */
     align-items: flex-start;
     text-align: left;

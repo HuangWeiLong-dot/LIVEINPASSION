@@ -301,6 +301,8 @@ function cardKey(group, item) {
   /* 展开宽度单独抽成变量：内容层也要用它，展开/收起时文字不能跟着面板宽度
      重新排版（否则动画中途标题会一行变两行，读起来很跳）。 */
   --hs-w: clamp(264px, 20vw, 318px);
+  /* 往主题主色里掺一档，避免 7px 的次级灰字在暗色面板上糊掉。 */
+  --hs-muted: color-mix(in srgb, var(--text-secondary) 55%, var(--text-primary));
   position: fixed;
   top: 50%;
   right: clamp(14px, 2.4vw, 34px);
@@ -373,9 +375,9 @@ function cardKey(group, item) {
 
 .hs-kicker {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 0.52rem;
+  font-size: 0.56rem;
   letter-spacing: 0.2em;
-  color: var(--text-secondary);
+  color: var(--hs-muted);
   white-space: nowrap;
 }
 
@@ -443,7 +445,7 @@ function cardKey(group, item) {
   justify-content: space-between;
   gap: 8px;
   font-family: 'JetBrains Mono', monospace;
-  font-size: 0.52rem;
+  font-size: 0.56rem;
   font-weight: 500;
   letter-spacing: 0.22em;
   color: var(--text-primary);
@@ -453,7 +455,7 @@ function cardKey(group, item) {
 }
 
 .hs-group__count {
-  color: var(--text-secondary);
+  color: var(--hs-muted);
   letter-spacing: 0.12em;
 }
 
@@ -490,7 +492,7 @@ function cardKey(group, item) {
   aspect-ratio: 4 / 3;
   overflow: hidden;
   background: var(--background-secondary);
-  border: 1px solid color-mix(in srgb, var(--text-primary) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text-primary) 22%, transparent);
 }
 
 .hs-card__media img {
@@ -515,7 +517,7 @@ function cardKey(group, item) {
   font-family: 'JetBrains Mono', monospace;
   font-size: 0.42rem;
   letter-spacing: 0.14em;
-  color: var(--text-secondary);
+  color: var(--hs-muted);
 }
 
 .hs-card__text {
@@ -527,9 +529,9 @@ function cardKey(group, item) {
 
 .hs-card__meta {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 0.46rem;
+  font-size: 0.5rem;
   letter-spacing: 0.16em;
-  color: var(--text-secondary);
+  color: var(--hs-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -538,7 +540,7 @@ function cardKey(group, item) {
 .hs-card__title {
   font-family: 'Oswald', sans-serif;
   font-weight: 600;
-  font-size: 0.72rem;
+  font-size: 0.76rem;
   line-height: 1.2;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -596,6 +598,11 @@ function cardKey(group, item) {
 .hs-backdrop,
 .hs-sheet {
   display: none;
+}
+
+/* Teleport 到 body 的抽屉不在 .home-showcase 里面，变量得自己再挂一份 */
+.hs-sheet {
+  --hs-muted: color-mix(in srgb, var(--text-secondary) 55%, var(--text-primary));
 }
 
 /* ── 手机 / 平板：右侧抽屉（不是底部横条）──────────────────────────────

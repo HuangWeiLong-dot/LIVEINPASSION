@@ -202,7 +202,7 @@ const distance = (a, b) => (a && b
 
     // ── 2. 灯箱：PHOTOGRAPHY / GALLERY / ME GALLERY ────────────────────
     for (const [label, url, cardSel, closeScript] of [
-      ['PHOTOGRAPHY', `${baseUrl}/photography/HanYong`, '.ph-window',
+      ['PHOTOGRAPHY', `${baseUrl}/photography/HanYong`, '.ph-photo:not(.ph-photo--ghost)',
         `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`],
       ['GALLERY', `${baseUrl}/gallery`, '.win--filled',
         `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`],

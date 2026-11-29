@@ -353,6 +353,8 @@ app.get('/albums', async (c) => {
       filename: p.file_name,
       src: p.compressed_key ? `${CDN_BASE}/${p.compressed_key}` : `${CDN_BASE}/${p.original_key}`,
       fullSrc: `${CDN_BASE}/${p.original_key}`,
+      // D1 插入时自动记录（UTC，"YYYY-MM-DD HH:MM:SS"），前端按北京时间展示
+      createdAt: p.created_at || null,
     });
   }
 

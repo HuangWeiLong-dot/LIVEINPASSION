@@ -6,19 +6,19 @@
 //   · FULL：等全站下完或 45s 上限。
 // 任何时候都可以 SKIP 先进站，下载在后台继续。
 //
-// 进度同时暴露：百分比 / 完成数 / 总数 / 预计剩余秒数 / 已载入的 URL
-//（BrandOverlay 用它画字后面的图片拼贴、字上的填充和底部的读数）。
+// 进度同时暴露：百分比 / 完成数 / 总数 / 预计剩余秒数
+//（BrandOverlay 用它画字上的填充和底部的读数）。
 import { reactive } from 'vue';
 import { blogPosts } from '../data/blogPosts.js';
 import { mePhotos, mePhotoByName } from '../data/mePhotos.js';
 import { friends } from '../data/friends.js';
 import albumContent from '../data/content/albums.json';
 import { showcaseData } from '../data/showcase.js';
+import { PHOTO_OWNER } from '../data/photoUtils.js';
 
 const MAX_MS = 45000;
 const CONCURRENCY = 8;
 const QUICK_COUNT = 30;
-const COLLAGE_MAX = 45;
 
 export const sitePreload = reactive({
   active: false,
@@ -29,8 +29,6 @@ export const sitePreload = reactive({
   progress: 100,
   /** 预计剩余秒数（按已下完的平均速度估） */
   etaSec: 0,
-  /** 已成功载入的 URL，给拼贴用（只留前 45 个） */
-  loadedUrls: [],
 });
 
 let promise = null;
@@ -49,6 +47,14 @@ function collectUrls() {
   add(showcaseData.latestEcho?.image);
   add(showcaseData.latestPhotography?.image);
   showcaseData.selected.forEach((item) => add(item.image));
+
+  // 摄影作品（站主主页的拼贴）优先进入首屏批次 —— 进 /photography 不再等图
+  (albumContent.albums || []).forEach((album) => {
+    if (album.kind !== 'photography') return;
+    const person = album.person || String(album.r2Prefix || '').replace(/^photography\//, '');
+    if (person !== PHOTO_OWNER) return;
+    (album.photos || []).forEach((photo) => add(photo.src || photo.fullSrc));
+  });
 
   // 博客封面（首页人格 / 球体用的就是这批）
   blogPosts.forEach((post) => add(post.image?.src));
@@ -100,7 +106,6 @@ export function preloadSiteImages(scope = 'quick') {
   sitePreload.total = target;
   sitePreload.progress = target ? 0 : 100;
   sitePreload.etaSec = 0;
-  sitePreload.loadedUrls = [];
   startedAt = Date.now();
 
   promise = new Promise((resolve) => {
@@ -110,11 +115,8 @@ export function preloadSiteImages(scope = 'quick') {
   let index = 0;
   let done = 0;
 
-  const one = (url, ok) => {
+  const one = () => {
     done += 1;
-    if (ok && sitePreload.loadedUrls.length < COLLAGE_MAX) {
-      sitePreload.loadedUrls.push(url);
-    }
     // UI 只关心当前范围的那一批；后台继续下完剩余
     if (!resolved && done <= target) {
       sitePreload.done = Math.min(done, target);
@@ -138,8 +140,8 @@ export function preloadSiteImages(scope = 'quick') {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.decoding = 'async';
-    img.onload = () => one(url, true);
-    img.onerror = () => one(url, false);
+    img.onload = one;
+    img.onerror = one;
     img.src = url;
   };
 

@@ -6,6 +6,19 @@ import { installSeo } from './composables/useSeo.js';
 import { installPageTransition } from './composables/usePageTransition.js';
 import { installRouteProgress } from './composables/useRouteProgress.js';
 import { installCoverFlight } from './composables/useCoverFlight.js';
+// 字体自托管（@fontsource，随包输出同源 woff2）：不再依赖 Google Fonts。
+// 无痕窗口 / 无 Google 网络时也能拿到设计字体，而不是退回系统默认字体。
+import '@fontsource/oswald/latin-400.css';
+import '@fontsource/oswald/latin-500.css';
+import '@fontsource/oswald/latin-600.css';
+import '@fontsource/oswald/latin-700.css';
+import '@fontsource/poppins/latin-300.css';
+import '@fontsource/poppins/latin-400.css';
+import '@fontsource/poppins/latin-500.css';
+import '@fontsource/poppins/latin-600.css';
+import '@fontsource/poppins/latin-700.css';
+import '@fontsource/jetbrains-mono/latin-400.css';
+import '@fontsource/jetbrains-mono/latin-500.css';
 import './styles/main.css';
 import './styles/view-transition.css';
 import './styles/window-wall.css';

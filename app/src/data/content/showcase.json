@@ -1,19 +1,19 @@
 {
   "latestEcho": {
     "kind": "echo",
-    "refId": 71,
-    "title": "IF THIS IS THE LAST TIME I EVER SEE YOU",
+    "refId": 76,
+    "title": "AS IT IS SUPPOSED TO BE",
     "meta": "ROMANTIC · 2026.11",
-    "image": "https://cms.liveinpassion.me/img/blog/202611/_compressed/bb1bc78f.jpg",
-    "href": "/echoes/if-this-is-the-last-time-i-ever-see-you"
+    "image": "https://cms.liveinpassion.me/img/blog/202611/_compressed/a172d22f.jpg",
+    "href": "/echoes/as-it-is-supposed-to-be"
   },
   "latestPhotography": {
     "kind": "photography",
-    "refId": 9,
-    "title": "Han Yong",
+    "refId": 10,
+    "title": "Huang WeiLong",
     "meta": "PHOTOGRAPHY",
-    "image": "https://cms.liveinpassion.me/img/photography/HanYong/202402/_compressed/f6a80c28.jpg",
-    "href": "/photography/HanYong"
+    "image": "https://cms.liveinpassion.me/img/photography/HuangWeiLong/202611/_compressed/093b4db1.jpg",
+    "href": "/photography/HuangWeiLong"
   },
   "limits": {
     "echo": 4,
@@ -22,36 +22,20 @@
   },
   "selected": [
     {
-      "kind": "film",
-      "refId": 1,
-      "title": "The Projection",
-      "meta": "FILM",
-      "image": "https://cms.liveinpassion.me/img/films/the-projection-poster.jpg",
-      "href": "/projection"
+      "kind": "echo",
+      "refId": 67,
+      "title": "SERENECALMSADNESS",
+      "meta": "ADVOCATE · 2026.11",
+      "image": "https://cms.liveinpassion.me/img/blog/202611/_compressed/65e30f80.jpg",
+      "href": "/echoes/serenecalmsadness"
     },
     {
       "kind": "echo",
-      "refId": 55,
-      "title": "NO IT IS NOT",
-      "meta": "ROMANTIC · 2026.11",
-      "image": "https://cms.liveinpassion.me/img/blog/202611/_compressed/02ed5973.jpg",
-      "href": "/echoes/no-it-is-not"
-    },
-    {
-      "kind": "echo",
-      "refId": 53,
-      "title": "PLEASE LISTEN TO ME CAREFULLY",
-      "meta": "ROMANTIC · 2026.11",
-      "image": "https://cms.liveinpassion.me/img/blog/202611/_compressed/c9a6dd59.jpg",
-      "href": "/echoes/please-listen-to-me-carefully"
-    },
-    {
-      "kind": "echo",
-      "refId": 49,
-      "title": "DISASSOCIATION",
-      "meta": "IDEALIST · 2026.11",
-      "image": "https://cms.liveinpassion.me/img/blog/202611/_compressed/0a0eef60.jpg",
-      "href": "/echoes/disassociation"
+      "refId": 68,
+      "title": "SOFTQUIETRAGE",
+      "meta": "OBSERVER · 2026.11",
+      "image": "https://cms.liveinpassion.me/img/blog/202611/_compressed/33b7cf8e.jpg",
+      "href": "/echoes/softquietrage"
     }
   ]
 }

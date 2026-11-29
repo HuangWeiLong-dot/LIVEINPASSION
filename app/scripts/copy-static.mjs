@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import {
   AUTHOR,
   LIFE_ARCHIVE_KINDS,
+  PHOTO_OWNER,
   SITE,
   SITE_NAME,
   albumPerson,
@@ -74,6 +75,7 @@ const routes = [
   { name: 'me-gallery', params: {} },
   { name: 'gallery', params: {} },
   { name: 'photography', params: {} },
+  { name: 'photography-archive', params: {} },
   { name: 'life', params: {} },
   { name: 'me-organization', params: {} },
   { name: 'projection', params: {} },
@@ -93,7 +95,10 @@ for (const album of albums) {
   const person = albumPerson(album);
   if (!person || seenPersons.has(person)) continue;
   seenPersons.add(person);
-  routes.push({ name: 'photography-person', params: { person } });
+  routes.push({
+    name: person === PHOTO_OWNER ? 'photography-person' : 'photography-archive-person',
+    params: { person },
+  });
 }
 
 // ── HTML head 改写 ──────────────────────────────────────────────────────
@@ -158,6 +163,7 @@ function patchHtml(html, meta) {
 // 正常访客完全看不到，也不会额外请求图片。
 const NAV_LINKS = [
   ['Home', '/'], ['Echoes', '/echoes'], ['Photography', '/photography'],
+  ['Archive', '/photography/archive'],
   ['Gallery', '/gallery'], ['Life', '/life'], ['Me', '/me'],
 ];
 
@@ -206,22 +212,40 @@ function noscriptHtml(route, meta) {
         + '<p><a href="/echoes">All echoes</a></p>'
       : `<h1>${escapeHtml(meta.title)}</h1>`;
   } else if (route.name === 'photography') {
-    const list = albums.filter((a) => a.kind === 'photography' && a.photos?.length);
+    const list = albums.filter((a) => (
+      a.kind === 'photography' && a.photos?.length && albumPerson(a) === PHOTO_OWNER
+    ));
     body = '<h1>Photography</h1><ul>'
       + list.map((album) => (
         `<li><a href="/photography/${encodeURIComponent(albumPerson(album))}">`
         + `${escapeHtml(album.name || albumPerson(album))}</a> — ${album.photos.length} photos</li>`
       )).join('')
+      + '</ul>'
+      + '<p><a href="/photography/archive">Other photographers ↗</a></p>';
+  } else if (route.name === 'photography-archive') {
+    const list = albums.filter((a) => (
+      a.kind === 'photography' && a.photos?.length && albumPerson(a) !== PHOTO_OWNER
+    ));
+    body = '<h1>Photography · Archive</h1><ul>'
+      + list.map((album) => (
+        `<li><a href="/photography/archive/${encodeURIComponent(albumPerson(album))}">`
+        + `${escapeHtml(album.name || albumPerson(album))}</a> — ${album.photos.length} photos</li>`
+      )).join('')
       + '</ul>';
-  } else if (route.name === 'photography-person') {
+  } else if (route.name === 'photography-person' || route.name === 'photography-archive-person') {
     const album = albums.find(
       (a) => a.kind === 'photography' && albumPerson(a) === route.params.person
     );
+    const archive = route.name === 'photography-archive-person';
+    const prefix = archive ? '/photography/archive' : '/photography';
     if (album) {
+      const byline = archive
+        ? `${album.photos.length} photographs in the photography archive.`
+        : `${album.photos.length} photographs by ${escapeHtml(AUTHOR)}.`;
       body = `<h1>${escapeHtml(album.name || route.params.person)}</h1>`
-        + `<p>${album.photos.length} photographs by ${escapeHtml(AUTHOR)}.</p><ul>`
+        + `<p>${byline}</p><ul>`
         + album.photos.map((p) => `<li>${escapeHtml(p.filename)}</li>`).join('')
-        + '</ul><p><a href="/photography">All photography</a></p>';
+        + `</ul><p><a href="${prefix}">All photography</a></p>`;
     } else {
       body = `<h1>${escapeHtml(meta.title)}</h1>`;
     }
@@ -343,7 +367,7 @@ const entries = routes.map((route) => {
   const post = route.name === 'blog-detail'
     ? posts.find((p) => p.slug === route.params.slug)
     : null;
-  const album = route.name === 'photography-person'
+  const album = route.name === 'photography-person' || route.name === 'photography-archive-person'
     ? albums.find((a) => a.kind === 'photography' && albumPerson(a) === route.params.person)
     : null;
 

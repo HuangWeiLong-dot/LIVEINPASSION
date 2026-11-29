@@ -37,6 +37,10 @@ export function createWallEntry() {
         gsap.killTweensOf(el);
         el.style.opacity = '';
       }
+      // 故障揭示画布是手动 appendChild 进窗户的，不在 Vue 的渲染树里：
+      // 换内容时（索引↔详情、换筛选）格子和元素都被复用，不清掉就会把
+      // 上一批照片的画布盖在新落点的窗户上 —— 照片与落点不匹配。
+      for (const node of wall.querySelectorAll('.fx-glitch')) node.remove();
       wall.closest('.win-page')?.classList.remove('is-entering');
     }
     primed = false;

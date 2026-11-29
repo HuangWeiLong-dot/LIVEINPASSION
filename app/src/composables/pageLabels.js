@@ -10,6 +10,7 @@
 import { blogBySlug } from '../data/blogPosts.js';
 import { friendById } from '../data/friends.js';
 import albumContent from '../data/content/albums.json';
+import { photoName } from '../data/photoUtils.js';
 
 // 固定板块直接用路由名查表 —— 和 router/index.js 的 name 一一对应。
 // 值是**大写**：屏幕正中那行字沿用的是站内导航的字形（BLOGS / STATS 那个调子），
@@ -22,6 +23,7 @@ const SECTIONS = {
   'me-gallery': 'PHOTOS',
   gallery: 'GALLERY',
   photography: 'PHOTOGRAPHY',
+  'photography-archive': 'ARCHIVE',
   life: 'LIFE',
   'life-archive': 'ARCHIVE',
   'me-organization': 'ORGANIZATION',
@@ -51,12 +53,17 @@ export function sectionLabelFor(to) {
     if (friend) return friend.titleName || friend.name;
   }
 
-  // 摄影子页：用人名（photography 相册的 name），查不到就退回路由段。
-  if (name === 'photography-person') {
+  // 摄影子页：有照片名时显示照片，否则回退到相册人名（档案页同理）。
+  if (name === 'photography-person' || name === 'photography-archive-person') {
     const person = String(to.params?.person || '');
+    const requestedPhoto = String(to.params?.photo || '');
     const album = (albumContent.albums || []).find(
       (a) => a.kind === 'photography' && (a.person || String(a.r2Prefix || '').replace(/^photography\//, '')) === person
     );
+    const matchedPhoto = requestedPhoto && (album?.photos || []).find(
+      (p) => photoName(p.filename) === requestedPhoto
+    );
+    if (matchedPhoto) return photoName(matchedPhoto.filename).toUpperCase();
     if (album?.name) return album.name.toUpperCase();
     if (person) return person.toUpperCase();
     return 'PHOTOGRAPHY';

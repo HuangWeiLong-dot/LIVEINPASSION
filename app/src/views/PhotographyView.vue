@@ -1,487 +1,2112 @@
 <script setup>
-// PHOTOGRAPHY：按人名分组的摄影作品，沿用 GALLERY 的「窗户墙」。
-//   /photography           —— 人名索引，每个 photography 相册占一扇窗
-//   /photography/:person   —— 某个人名下的整组照片，散落在同一面窗户墙里
+// PHOTOGRAPHY —— 按 dianedesclaux.com 的逆向数据重建
+// （_reference/reverse-engineering/dianedesclaux.com/README.md + source/formatted/）。
 //
-// 窗户墙的入场（useWallEntry）、悬停倾斜（useCardFx）、行军蚁描边、
-// 空窗格 / 不可见洞都来自 GALLERY 那套，只把网格调宽一点（照片是 4:3 横图）。
+//   /photography           —— WebGL2 Worker 无限拼贴网格（README §四）：
+//       · 布局：列数 3/5/7（640/1024 断点）、gutter = pitch×64/216、tile 宽高比 0.7616375206694393
+//       · 拖拽/滚轮/惯性全在 worker 里算（lerp 0.075 / 触屏与滚轮 0.15 / 速度×14 / 上限 3 屏），
+//         主线程只做命中测试与事件转发；自适应降采样（连续 3 帧快→0.75，连续 12 帧慢→1）
+//       · 导航胶囊注册成 worker 的 lens 矩形 → 液态玻璃折射由 shader 画（README §三 B 管线）
+//       · 悬停 150ms 预取展示图（压缩图，全站统一），再 150ms 预取相邻（README §四）
+//       · 点图 → CoverFlight 1100ms --ease-glide + 280ms linear 交接（README §五 1)）
+//       · WebGL 不可用 → 回退到同参数的 DOM 目录（保留 .ph-card__hit 供验收脚本与 SEO）
+//   /photography/:person/:photo? —— 详情页空间网格（README §五 2)，D-oWXX9Y.js 常量原样）：
+//       · 当前格 + 首页拼贴中实际上下左右邻图，五层 translate3d 连续平移
+//       · 触摸：10px 锁轴（St）；越界橡皮筋 Ne(e,t,0.55)；100ms 速度窗（Pe）；
+//         松手按 be=0.998 外推，|l|>0.5 且同向才提交；临界阻尼弹簧回位（Mt=0.45s）
+//       · 键盘/边缘热区：900ms 五次方缓动（bt / Be(x)=1-(1-x)^5）
+//       · 落定 400ms 后预取第二圈（Pt：±2 列、±1 行及其对角）
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import albumContent from '../data/content/albums.json';
-import { photoDate } from '../data/photoUtils.js';
-import { thumbUrl } from '../composables/useThumbnails.js';
+import { PHOTO_OWNER, photoDate, photoName, uploadDate } from '../data/photoUtils.js';
 import { useLightbox } from '../composables/useLightbox.js';
-import { createWallEntry } from '../composables/useWallEntry.js';
-import { resetWall } from '../composables/useWallPuzzle.js';
-import { attachCardTilt, playGlitchReveal } from '../composables/useCardFx.js';
+import { skipNextPageTransition } from '../composables/usePageTransition.js';
 import { clearBlockCursorHot, setBlockCursorHot } from '../composables/useBlockCursor.js';
 import { useBrandOverlay } from '../composables/useBrandOverlay.js';
+import {
+  animateCoverFlightTo,
+  beginCoverFlight,
+  decodeCoverFlight,
+  getCoverFlightMeta,
+  getCoverFlightMode,
+  getCoverFlightRect,
+  getCoverFlightSlug,
+  handOverCoverFlight,
+  hideCoverFlight,
+  isCoverFlightActive,
+} from '../composables/useCoverFlight.js';
+
+// ── 参考站常量 ──────────────────────────────────────────────────────────
+const FLIGHT_S = 1.1;              // cb(): fl = 1100ms
+const FLIGHT_EASE = 'power4.out';  // ≈ --ease-glide cubic-bezier(0.22, 1, 0.36, 1)
+const HANDOVER_MS = 280;           // dl：handOver 线性淡出
+// worker 主线程侧只用到速度乘数与窗口（其余常量在 grid.worker.js）
+const THROW_MUL = 14;              // w
+const HOVER_PREFETCH = 150;        // xs
+// 详情页（D-oWXX9Y.js）
+const BT = 900;                    // bt：程序化平移时长
+const PT_DEFER = 400;              // Pt：落定后延迟预取
+const ST = 10;                     // St：锁轴阈值 px
+const MOMENTUM = 0.998;            // be：动量外推衰减
+const VEL_WINDOW = 100;            // Pe：速度采样窗口 ms
+const MT = 0.45;                   // Mt：弹簧特征周期 s
+const RUBBER = 0.55;               // Ne 的阻尼系数
+const QUINTIC = (x) => 1 - (1 - x) ** 5; // Be()
 
 const route = useRoute();
 const router = useRouter();
-const { open: openLightbox } = useLightbox();
-const { entered: brandEntered } = useBrandOverlay();
+const { open: openLightbox, isOpen: lightboxOpen } = useLightbox();
+const { uiReady } = useBrandOverlay();
 
+function reducedMotion() {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+const mod = (a, n) => (a % n + n) % n;
+
+// 本页只属于站主：拼贴、邻图、预取全部限定在 PHOTO_OWNER 的相册里。
+// 其他摄影师走 /photography/archive（旧版窗户墙，见 PhotographyArchiveView.vue）。
 const albums = computed(() =>
-  (albumContent.albums || []).filter((a) => a.kind === 'photography' && a.photos?.length)
+  (albumContent.albums || []).filter((a) => (
+    a.kind === 'photography'
+    && a.photos?.length
+    && albumPerson(a) === PHOTO_OWNER
+  ))
 );
 
 function albumPerson(album) {
   return album.person || String(album.r2Prefix || '').replace(/^photography\//, '');
 }
 
-const activePerson = computed(() => String(route.params.person || ''));
-const activeAlbum = computed(() =>
-  albums.value.find((a) => albumPerson(a) === activePerson.value)
-);
-
-const isDetail = computed(() => Boolean(activePerson.value));
-const title = computed(() =>
-  isDetail.value ? (activeAlbum.value?.name || activePerson.value) : 'PHOTOGRAPHY'
-);
-
-const detailPhotos = computed(() => {
-  const album = activeAlbum.value;
-  if (!album) return [];
-  return album.photos.map((p, i) => ({
-    filename: p.filename,
-    src: p.src,
-    fullSrc: p.fullSrc,
-    date: photoDate(p.filename),
-    index: i,
-  }));
-});
-
-function coverOf(album) {
-  if (album.coverPhotoId) {
-    const hit = album.photos.find((p) => p.id === album.coverPhotoId);
-    if (hit) return hit;
-  }
-  return album.photos[0] || null;
+function albumByPerson(person) {
+  return albums.value.find((a) => albumPerson(a) === person) || null;
 }
 
-// ── 墙上的内容 ──────────────────────────────────────────────────────────
-// 索引页每扇窗是一个人；详情页每扇窗是一张照片。
-const wallItems = computed(() => {
-  if (isDetail.value) {
-    return detailPhotos.value.map((p) => ({
-      kind: 'photo',
-      key: `p${p.index}`,
-      title: p.date || p.filename,
-      kicker: 'PHOTO',
+const activePerson = computed(() => String(route.params.person || ''));
+const activeAlbum = computed(() => albumByPerson(activePerson.value));
+const isDetail = computed(() => Boolean(activePerson.value));
+
+// 照片清单按人名缓存（详情页的邻格可能属于任何册）
+const photoCache = new Map();
+function albumPhotos(album) {
+  if (!album) return [];
+  const person = albumPerson(album);
+  if (!photoCache.has(person)) {
+    photoCache.set(person, album.photos.map((p, i) => ({
+      filename: p.filename,
       src: p.src,
-      photoIndex: p.index,
-    }));
+      fullSrc: p.fullSrc,
+      date: photoDate(p.filename) || uploadDate(p.createdAt),
+      name: photoName(p.filename),
+      index: i,
+    })));
   }
-  return albums.value.map((album) => {
-    const cover = coverOf(album);
-    return {
-      kind: 'album',
-      key: `a${album.id}`,
-      title: album.name,
-      kicker: 'PHOTOGRAPHY',
-      src: cover?.src || '',
-      count: album.photos.length,
-      album,
-    };
-  });
+  return photoCache.get(person);
+}
+const detailPhotos = computed(() => albumPhotos(activeAlbum.value));
+const photoSizes = ref(new Map());
+const stageSrcOverride = ref({ key: '', src: '' });
+const stageViewport = ref({ width: window.innerWidth, height: window.innerHeight });
+
+function photoSizeKey(person, index) {
+  return `${person}::${index}`;
+}
+
+function rememberPhotoSize(person, index, size) {
+  const width = Number(size?.naturalWidth ?? size?.width) || 0;
+  const height = Number(size?.naturalHeight ?? size?.height) || 0;
+  if (!width || !height) return;
+  const key = photoSizeKey(person, index);
+  // 同一张图会从压缩图升级到缩略图/原图；保留首次自然尺寸，避免升级时比例微抖。
+  if (photoSizes.value.has(key)) return;
+  const next = new Map(photoSizes.value);
+  next.set(key, { width, height });
+  photoSizes.value = next;
+}
+
+function photoSize(person, index) {
+  return photoSizes.value.get(photoSizeKey(person, index));
+}
+
+function photoStyle(person, index) {
+  const size = photoSize(person, index);
+  if (!size) return {};
+  const maxWidth = Math.min(stageViewport.value.width * 0.8, 1500);
+  const maxHeight = stageViewport.value.height * 0.88;
+  const scale = Math.min(maxWidth / size.width, maxHeight / size.height, 1);
+  return { width: `${size.width * scale}px`, height: `${size.height * scale}px` };
+}
+
+function stageSrc(cell) {
+  if (cell.cur && stageSrcOverride.value.key === cell.key) return stageSrcOverride.value.src;
+  return cellSrc(cell.person, cell.index);
+}
+
+const activePhotoName = computed(() => String(route.params.photo || ''));
+const routePhotoIndex = computed(() => {
+  if (!activePhotoName.value || !activeAlbum.value) return null;
+  const index = detailPhotos.value.findIndex((p) => p.name === activePhotoName.value);
+  return index >= 0 ? index : null;
 });
 
-const slotCount = computed(() => (
-  isDetail.value
-    ? Math.max(24, wallItems.value.length + 10)
-    : Math.max(16, wallItems.value.length + 12)
-));
+function photoRoute(person, index) {
+  const params = { person };
+  const name = (photoCache.get(person) || [])[index]?.name;
+  if (name) params.photo = name;
+  return { name: 'photography-person', params };
+}
 
-const WALL_GAPS = 3;
+// DOM 回退拼贴（参考站 §3.4：WebGL2 不可用时是 absolute inset-0 overflow-auto 的
+// 同款几何图块网格，无文字说明；隐藏时也留在 DOM 里供 SEO / 验收脚本点击）
+const fallbackTiles = ref([]);
 
-function mulberry32(a) {
-  return function random() {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+function buildFallbackTiles() {
+  const tiles = [];
+  for (const album of albums.value) {
+    const person = albumPerson(album);
+    albumPhotos(album).forEach((p, i) => tiles.push({
+      src: p.src, person, index: i, name: album.name, photoName: p.name,
+    }));
+  }
+  for (let i = tiles.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [tiles[i], tiles[j]] = [tiles[j], tiles[i]];
+  }
+  fallbackTiles.value = tiles.slice(0, 90);
+}
+
+// 索引网格与详情邻图共用的 pattern（buildPattern 在下面，函数声明会提升；
+// 数据本身必须在这里先声明，immediate watch 会立刻用到）
+let patternCols = 0;
+let patternRows = 0;
+let patternCells = [];
+const patternEpoch = ref(0); // pattern 重建时 +1，让 cells / zones 跟着重算
+// 深链直接进详情时索引网格还没起过：先记下这张照片，等 worker 建好后
+// 第一条 focus 就把它放到视口中心（否则回到目录是"随机"一格）。
+let pendingFocusSlug = '';
+
+// 详情页的上下左右邻图来自同一份无限拼贴 pattern。深链直接进详情时索引页
+// 根本没挂载过（gridMode=false），以前会退化成有限 DOM 列表，边缘方向直接
+// 没有邻居 —— 表现就是"上下左右总有一个方向切不动"。所以 pattern 在 setup
+// 阶段就建好，和索引网格/worker 共用同一份。
+function ensurePattern() {
+  if (!patternCells.length && albums.value.length) buildPattern();
+}
+
+watch(albums, (list) => {
+  list.forEach(albumPhotos);
+  buildFallbackTiles();
+  ensurePattern();
+}, { immediate: true });
+
+function openTile(t, event) {
+  if (returnLocked.value) return;
+  const img = event?.currentTarget?.querySelector?.('img') || null;
+  let rect = null;
+  if (img) {
+    const r = img.getBoundingClientRect();
+    if (r.width > 1 && r.height > 1) rect = { left: r.left, top: r.top, width: r.width, height: r.height };
+  }
+  openAlbumFlight(t.person, t.index, rect);
+}
+
+// ── 图片缓存：压缩图（约 1920px、200KB 级）是详情的唯一展示源 ─────────────
+// 原图 fullSrc 单张 5MB+，而详情最大只显示到 1500 CSS px；压缩图的分辨率足够，
+// 且和预取用的是同一个 URL —— 切图时不会再有"缩略图 → 原图"的二次替换闪屏。
+// 预取只做一件事：提前解码并记住原始尺寸，滑入前照片的大小就已定好。
+const preloading = new Set();
+
+function preloadPhoto(person, i) {
+  const p = (photoCache.get(person) || [])[i];
+  if (!p?.src) return;
+  const key = photoSizeKey(person, i);
+  if (photoSizes.value.has(key) || preloading.has(key)) return;
+  preloading.add(key);
+  const img = new Image();
+  // 和舞台上那张 <img> 一样走 no-cors：预取命中同一份缓存，切图时不再发第二次请求
+  img.decoding = 'async';
+  const settle = () => {
+    preloading.delete(key);
+    rememberPhotoSize(person, i, img);
+  };
+  img.onload = () => {
+    (typeof img.decode === 'function' ? img.decode() : Promise.resolve()).then(settle, settle);
+  };
+  img.onerror = () => preloading.delete(key);
+  img.src = p.src;
+}
+
+function schedulePhotoWarm(person, index) {
+  const warm = () => {
+    if (!viewActive || person !== activePerson.value || index !== viewIndex.value) return;
+    preloadPhoto(person, index);
+    for (const direction of DIRECTIONS) {
+      const next = spatialNeighbor(direction.axis, direction.delta);
+      if (next) preloadPhoto(next.person, next.index);
+    }
+  };
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(warm, { timeout: 600 });
+  else setTimeout(warm, 160);
+}
+
+function cellSrc(person, i) {
+  return (photoCache.get(person) || [])[i]?.src || '';
+}
+
+// ════════════════════════════ 索引：WebGL 拼贴网格 ════════════════════════
+const ASPECT = 0.7616375206694393;
+const GUTTER_R = 64 / 216;
+const columnsFor = (w) => (w < 640 ? 3 : w < 1024 ? 5 : 7);
+function layoutFor(width) {
+  const columns = columnsFor(width);
+  const pitchX = width / columns;
+  const gutter = pitchX * GUTTER_R;
+  const tileW = Math.round(pitchX - gutter);
+  const tileH = Math.round(tileW / ASPECT);
+  return { columns, pitchX, pitchY: tileH + gutter, gutter, tileW, tileH };
+}
+
+const gridBox = ref(null);
+const gridCanvas = ref(null);
+const gridMode = ref(false);      // worker 接管成功（回退目录隐藏但仍留在 DOM）
+const gridFailed = ref(false);
+const gridCursor = ref('grab');
+
+let worker = null;
+let transferred = false;
+let gridLayout = layoutFor(1200);
+const gridScroll = { x: 0, y: 0 };
+let gridRo = null;
+let wheelBound = null;
+let lensScrollHandler = null;
+let lensRaf = 0;
+// lens 的矩形跟导航胶囊的入场/显隐一起走：入场那 0.9s 里胶囊带 transform 位移，
+// 只量一次必然错位；X 键收 chrome / 品牌遮罩收尾时还要整体关掉。
+let lensTrackRaf = 0;
+let lensTrackUntil = 0;
+let lensLastBar = '';
+let lensHeaderObserver = null;
+let lensPillRo = null;
+let themeObserver = null;
+let hoverTimers = [];
+let hoverTile = null;
+let drag = null;
+let gridInputRaf = 0;
+let hoverRaf = 0;
+let hoverPoint = null;
+let pendingDrag = null;
+let pendingWheel = null;
+let viewActive = true;
+let refreshRate = 60;
+let refreshRaf = 0;
+let refreshTimer = 0;
+let refreshLast = 0;
+let refreshSamples = [];
+const gridSize = { width: 0, height: 0 };
+const returnLocked = ref(false);
+const veilEl = ref(null);
+let veilAnimation = null;
+let veilPlaying = false;
+let returnVeilStarted = 0;
+// 进入详情时索引网格的淡出（与退场时纸色 veil 的淡入淡出对称）
+const ENTRY_FADE_MS = 520;
+const catalogEl = ref(null);
+const catalogLeaving = ref(false);
+let catalogFade = null;
+
+function postToWorker(msg) {
+  if (worker) worker.postMessage(msg);
+}
+
+function flushGridInput() {
+  gridInputRaf = 0;
+  if (returnLocked.value || !worker) {
+    pendingDrag = null;
+    pendingWheel = null;
+    return;
+  }
+  if (pendingWheel) {
+    postToWorker({ type: 'wheel', dx: pendingWheel.dx, dy: pendingWheel.dy });
+    pendingWheel = null;
+  }
+  if (pendingDrag) {
+    postToWorker({ type: 'drag', dx: pendingDrag.dx, dy: pendingDrag.dy });
+    pendingDrag = null;
+  }
+}
+
+function queueGridInput(type, dx, dy) {
+  if (returnLocked.value || !gridMode.value) return;
+  if (type === 'drag') {
+    pendingDrag = pendingDrag
+      ? { dx: pendingDrag.dx + dx, dy: pendingDrag.dy + dy }
+      : { dx, dy };
+  } else {
+    pendingWheel = pendingWheel
+      ? { dx: pendingWheel.dx + dx, dy: pendingWheel.dy + dy }
+      : { dx, dy };
+  }
+  if (!gridInputRaf) gridInputRaf = requestAnimationFrame(flushGridInput);
+}
+
+function clearGridInput() {
+  cancelAnimationFrame(gridInputRaf);
+  gridInputRaf = 0;
+  pendingDrag = null;
+  pendingWheel = null;
+}
+
+function measureRefreshRate() {
+  if (refreshRaf || document.hidden) return;
+  refreshSamples = [];
+  refreshLast = 0;
+  const step = (now) => {
+    if (refreshLast) {
+      const elapsed = now - refreshLast;
+      if (elapsed >= 4 && elapsed <= 40) refreshSamples.push(elapsed);
+    }
+    refreshLast = now;
+    if (refreshSamples.length < 24) {
+      refreshRaf = requestAnimationFrame(step);
+      return;
+    }
+    refreshRaf = 0;
+    const sorted = [...refreshSamples].sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length / 2)];
+    const nextRate = Math.max(30, Math.min(240, Math.round(1000 / median)));
+    if (nextRate === refreshRate) return;
+    refreshRate = nextRate;
+    postToWorker({ type: 'refreshRate', rate: refreshRate });
+  };
+  refreshRaf = requestAnimationFrame(step);
+}
+
+function scheduleRefreshMeasure() {
+  stageViewport.value = { width: window.innerWidth, height: window.innerHeight };
+  measureSoon();
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(measureRefreshRate, 250);
+}
+
+function onVisibilityChange() {
+  if (document.hidden) {
+    stopRefreshMeasure();
+    postToWorker({ type: 'active', active: false });
+  } else {
+    postToWorker({ type: 'active', active: viewActive && !isDetail.value });
+    if (viewActive && !isDetail.value) scheduleRefreshMeasure();
+  }
+}
+
+function stopRefreshMeasure() {
+  cancelAnimationFrame(refreshRaf);
+  clearTimeout(refreshTimer);
+  refreshRaf = 0;
+  refreshTimer = 0;
+  refreshLast = 0;
+  refreshSamples = [];
+}
+
+function resetReturnVeil() {
+  veilAnimation?.cancel();
+  veilAnimation = null;
+  veilPlaying = false;
+  returnVeilStarted = 0;
+  if (veilEl.value) veilEl.value.style.opacity = '0';
+}
+
+function playReturnVeil() {
+  if (reducedMotion() || !isCoverFlightActive() || getCoverFlightMode() !== 'exit' || veilPlaying) return;
+  const el = veilEl.value;
+  if (!el) return;
+  veilPlaying = true;
+  if (!returnVeilStarted) returnVeilStarted = performance.now();
+  const elapsed = performance.now() - returnVeilStarted;
+  el.style.opacity = '1';
+  veilAnimation = el.animate(
+    [{ opacity: 1 }, { opacity: 0 }],
+    {
+      delay: Math.max(0, 100 - elapsed),
+      duration: Math.max(500, 980 - Math.max(0, elapsed - 100)),
+      easing: 'cubic-bezier(0.4, 0, 0.2, 1)',
+      fill: 'backwards',
+    }
+  );
+  veilAnimation.finished.then(() => {
+    el.style.opacity = '0';
+    veilAnimation = null;
+  }).catch(() => {});
+}
+
+// 点击照片进入详情：索引网格不是"啪"一下消失，而是作为固定覆层淡出到纸色。
+// 结构上 v-show 仍保持显示（catalogLeaving），并临时改成 fixed 覆在详情舞台
+// 之上（否则两页各 100dvh 会把文档撑高）。飞行层在更高层，照片照常飞。
+function cancelCatalogFade() {
+  catalogFade?.cancel();
+  catalogFade = null;
+  // 兜底：finish 后被置 null 的那条动画仍可能带着 fill:forwards 压在元素上，
+  // 单靠 style.opacity='' 盖不过它 —— 必须把元素上残留的动画一起取消。
+  if (catalogEl.value) {
+    catalogEl.value.getAnimations?.().forEach((a) => a.cancel());
+    catalogEl.value.style.opacity = '';
+  }
+  catalogLeaving.value = false;
+}
+
+function playEntryFade() {
+  if (reducedMotion()) return;
+  const el = catalogEl.value;
+  if (!el || typeof el.animate !== 'function') return;
+  cancelCatalogFade();
+  catalogLeaving.value = true;
+  nextTick(() => {
+    const node = catalogEl.value;
+    // 下一拍之前已经退回目录（或再次触发）：不要再开一条新的淡出
+    if (!node || !catalogLeaving.value) {
+      catalogLeaving.value = false;
+      if (node) node.style.opacity = '';
+      return;
+    }
+    node.style.opacity = '1';
+    const animation = node.animate(
+      [{ opacity: 1 }, { opacity: 0 }],
+      { duration: ENTRY_FADE_MS, easing: 'cubic-bezier(0.4, 0, 0.2, 1)', fill: 'forwards' }
+    );
+    catalogFade = animation;
+    animation.finished.then(() => {
+      // ⚠ 必须 cancel：fill:forwards 会让网格永久停在 opacity 0，
+      // 回归后 cancelCatalogFade 又找不到这条动画（已被置空），整页就"消失"了。
+      animation.cancel();
+      if (catalogFade === animation) catalogFade = null;
+      catalogLeaving.value = false;
+      if (catalogEl.value) catalogEl.value.style.opacity = '';
+    }).catch(() => {});
+  });
+}
+
+function readClearColor() {
+  const el = gridBox.value;
+  const probe = el || document.documentElement;
+  let c = getComputedStyle(probe).backgroundColor;
+  if (!c || c === 'rgba(0, 0, 0, 0)' || c === 'transparent') c = getComputedStyle(document.body).backgroundColor;
+  const m = /rgba?\(([\d.]+)[ ,]+([\d.]+)[ ,]+([\d.]+)/.exec(c || '');
+  if (m) return [Number(m[1]) / 255, Number(m[2]) / 255, Number(m[3]) / 255];
+  return [0.98, 0.98, 0.97]; // paper
+}
+
+function buildPattern() {
+  const tiles = [];
+  for (const a of albums.value) {
+    const person = albumPerson(a);
+    for (const p of albumPhotos(a)) {
+      tiles.push({ src: p.src, person, index: p.index, slug: `${person}::${p.index}` });
+    }
+  }
+  if (!tiles.length) return false;
+  for (let i = tiles.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [tiles[i], tiles[j]] = [tiles[j], tiles[i]];
+  }
+  patternCols = Math.min(8, Math.max(3, Math.round(Math.sqrt(tiles.length * 1.6))));
+  patternRows = Math.max(2, Math.ceil(tiles.length / patternCols));
+  patternCells = [];
+  for (let i = 0; i < patternCols * patternRows; i += 1) patternCells.push(tiles[i % tiles.length]);
+  patternEpoch.value += 1;
+  return true;
+}
+
+function onWorkerMessage(ev) {
+  const msg = ev.data;
+  switch (msg.type) {
+    case 'init-ok':
+      gridMode.value = true;
+      if (pendingFocusSlug) {
+        // pattern 消息先于 focus 入队，worker 收到时图案已经建好
+        postToWorker({ type: 'focus', slug: pendingFocusSlug });
+        pendingFocusSlug = '';
+      }
+      updateLensBar();
+      trackLens(1600);
+      if (uiReady.value) playGridEntrance();
+      else entrancePending = true;
+      break;
+    case 'error':
+      gridFailed.value = true;
+      gridMode.value = false;
+      teardownWorker();
+      break;
+    case 'scroll':
+      gridScroll.x = msg.x;
+      gridScroll.y = msg.y;
+      break;
+    default:
+      break;
+  }
+}
+
+// 首次进场：每一格照片按随机顺序**原位**淡入（worker 的 mode 3，只动 alpha，
+// 位置不位移）。只在第一次访问时播；之后 reload 或再次进入都不再触发
+// （localStorage 记一次）。直接打开 /photography 时网格会在品牌遮罩背后
+// 初始化，所以等 uiReady（遮罩揭开）再开演，否则用户看不到。
+const ENTRANCE_SEEN_KEY = 'lip:photography-entrance-v1';
+let entrancePlayed = false;
+let entrancePending = false;
+
+function entranceSeen() {
+  try { return localStorage.getItem(ENTRANCE_SEEN_KEY) === '1'; } catch { return false; }
+}
+
+function markEntranceSeen() {
+  try { localStorage.setItem(ENTRANCE_SEEN_KEY, '1'); } catch { /* 隐私模式忽略 */ }
+}
+
+function playGridEntrance() {
+  if (entrancePlayed || !worker || !gridMode.value || !viewActive || isDetail.value) return;
+  entrancePlayed = true;
+  entrancePending = false;
+  if (entranceSeen()) return;
+  markEntranceSeen();
+  if (reducedMotion()) return;
+  postToWorker({ type: 'entrance', scatter: 1.0, fade: 0.8 });
+}
+
+watch(uiReady, (ready) => {
+  if (ready && entrancePending) playGridEntrance();
+});
+
+function startGrid() {
+  if (worker || gridFailed.value) return;
+  const canvas = gridCanvas.value;
+  const box = gridBox.value;
+  if (!canvas || !box) return;
+  if (typeof OffscreenCanvas === 'undefined' || !canvas.transferControlToOffscreen) {
+    gridFailed.value = true;
+    return;
+  }
+  // 复用 setup 阶段建好的 pattern：详情页的邻图与 worker 画出来的必须是同一份，
+  // 否则"点进 A、退回来 A 却在别处"。只有没建过时才现洗一次。
+  if (!patternCells.length && !buildPattern()) {
+    gridFailed.value = true;
+    return;
+  }
+  try {
+    worker = new Worker(new URL('../workers/grid.worker.js', import.meta.url), { type: 'module' });
+  } catch {
+    worker = null;
+    gridFailed.value = true;
+    return;
+  }
+  worker.onmessage = onWorkerMessage;
+  worker.onerror = () => {
+    gridFailed.value = true;
+    gridMode.value = false;
+    teardownWorker();
+  };
+  gridLayout = layoutFor(box.clientWidth || 1200);
+  gridSize.width = box.clientWidth;
+  gridSize.height = box.clientHeight;
+  const off = canvas.transferControlToOffscreen();
+  transferred = true;
+  // canvas 必须走 transfer 列表：结构化克隆 OffscreenCanvas 会抛 DataCloneError
+  // DPR（参考站 §4.3）：桌面 min(dpr,2)；粗指针且短边 <768 降到 min(dpr,1.5)
+  const coarse = matchMedia('(pointer: coarse)').matches;
+  const minSide = Math.min(window.innerWidth, window.innerHeight);
+  worker.postMessage({
+    type: 'init',
+    canvas: off,
+    clear: readClearColor(),
+    dpr: Math.min(window.devicePixelRatio || 1, coarse && minSide < 768 ? 1.5 : 2),
+    supersample: 1,
+    width: box.clientWidth,
+    height: box.clientHeight,
+    reducedMotion: reducedMotion(),
+  }, [off]);
+  postToWorker({
+    type: 'pattern',
+    columns: patternCols,
+    rows: patternRows,
+    cells: patternCells,
+    centre: { column: Math.floor(patternCols / 2), row: Math.floor(patternRows / 2) },
+    fade: false,
+    reducedMotion: reducedMotion(),
+  });
+  postToWorker({ type: 'refreshRate', rate: refreshRate });
+  measureRefreshRate();
+
+  gridRo = new ResizeObserver(() => {
+    const b = gridBox.value;
+    if (!b || !b.clientWidth) return;
+    if (b.clientWidth === gridSize.width && b.clientHeight === gridSize.height) return;
+    gridSize.width = b.clientWidth;
+    gridSize.height = b.clientHeight;
+    gridLayout = layoutFor(b.clientWidth);
+    postToWorker({ type: 'resize', width: b.clientWidth, height: b.clientHeight });
+    trackLens(200);
+  });
+  gridRo.observe(box);
+  // wheel 必须 preventDefault（否则整页跟着滚），passive:false 只能手动挂
+  box.addEventListener('wheel', onGridWheel, { passive: false });
+  wheelBound = box;
+
+  lensScrollHandler = () => {
+    if (!lensRaf) lensRaf = requestAnimationFrame(() => { lensRaf = 0; updateLensBar(); });
+  };
+  window.addEventListener('scroll', lensScrollHandler, { passive: true });
+
+  themeObserver = new MutationObserver(() => postToWorker({ type: 'clear', clear: readClearColor() }));
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+}
+
+function teardownWorker() {
+  clearGridInput();
+  gridRo?.disconnect();
+  gridRo = null;
+  if (wheelBound) {
+    wheelBound.removeEventListener('wheel', onGridWheel);
+    wheelBound = null;
+  }
+  if (lensScrollHandler) window.removeEventListener('scroll', lensScrollHandler);
+  lensScrollHandler = null;
+  themeObserver?.disconnect();
+  themeObserver = null;
+  if (worker) {
+    postToWorker({ type: 'dispose' });
+    worker.terminate();
+    worker = null;
+  }
+  transferred = false;
+  gridMode.value = false;
+  clearLens();
+}
+
+// 导航胶囊 → worker lens 矩形（README §三 B：canvas 就绪后关掉 CSS 玻璃）
+function lensPillEl() {
+  return document.querySelector('.nav-pill');
+}
+
+/** 胶囊真正可见的程度：胶囊自己的入场淡入 × 头部层的显隐
+ *  （X 键收 chrome、品牌遮罩收尾都会把 #header 淡到 0）。 */
+function lensVisibility(pill) {
+  const header = pill.closest('#header');
+  if (!header || !header.classList.contains('is-ready')) return 0;
+  if (document.documentElement.classList.contains('is-chrome-hidden')) return 0;
+  if (document.querySelector('.shell')?.classList.contains('bd-taking-cover')) return 0;
+  const headerOpacity = Number.parseFloat(getComputedStyle(header).opacity) || 0;
+  const pillOpacity = Number.parseFloat(getComputedStyle(pill).opacity) || 0;
+  return headerOpacity * pillOpacity;
+}
+
+function postLensBar(bar) {
+  const key = bar
+    ? [bar.left, bar.top, bar.width, bar.height].map((v) => Math.round(v * 2) / 2).join('|')
+    : '';
+  if (key === lensLastBar) return;
+  lensLastBar = key;
+  postToWorker({ type: 'lens', bar });
+}
+
+/** 让 worker 的玻璃矩形和胶囊的实际位置/显隐一致。
+ *  胶囊没真正露出来时宁可先不上 lens —— 否则会在胶囊飞入之前，
+ *  在它"将来的位置"先画出一块折射色块。 */
+function updateLensBar() {
+  const pill = lensPillEl();
+  if (!pill) return;
+  const show = Boolean(worker) && gridMode.value && viewActive && !isDetail.value
+    && lensVisibility(pill) >= 0.95;
+  pill.classList.toggle('ph-lens-on', show);
+  if (!show) {
+    if (worker) postLensBar(null);
+    return;
+  }
+  const box = gridBox.value?.getBoundingClientRect();
+  if (!box || !box.width || !box.height) {
+    postLensBar(null);
+    return;
+  }
+  const p = pill.getBoundingClientRect();
+  postLensBar({
+    left: p.left - box.left,
+    top: p.top - box.top,
+    width: p.width,
+    height: p.height,
+  });
+}
+
+/** 入场淡入/收 chrome 这类过渡期间逐帧跟一次，过渡结束就停。 */
+function trackLens(ms = 1200) {
+  if (!worker) return;
+  lensTrackUntil = Math.max(lensTrackUntil, performance.now() + ms);
+  if (lensTrackRaf) return;
+  const tick = () => {
+    lensTrackRaf = 0;
+    updateLensBar();
+    if (worker && performance.now() < lensTrackUntil) {
+      lensTrackRaf = requestAnimationFrame(tick);
+    }
+  };
+  lensTrackRaf = requestAnimationFrame(tick);
+}
+
+function clearLens() {
+  cancelAnimationFrame(lensTrackRaf);
+  lensTrackRaf = 0;
+  lensTrackUntil = 0;
+  lensLastBar = '';
+  lensPillEl()?.classList.remove('ph-lens-on');
+}
+
+// 胶囊尺寸会变（当前板块标签、返回按钮、字体加载），头部/根节点的类会变
+// （is-ready 入场、is-chrome-hidden、bd-taking-cover）—— 都重新对齐一次。
+function setupLensWatchers() {
+  const pill = lensPillEl();
+  const header = pill?.closest('#header');
+  const shell = document.querySelector('.shell');
+  lensHeaderObserver?.disconnect();
+  lensHeaderObserver = new MutationObserver(() => trackLens(1200));
+  lensHeaderObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  if (header) lensHeaderObserver.observe(header, { attributes: true, attributeFilter: ['class'] });
+  if (shell) lensHeaderObserver.observe(shell, { attributes: true, attributeFilter: ['class'] });
+
+  lensPillRo?.disconnect();
+  if (pill && typeof ResizeObserver !== 'undefined') {
+    lensPillRo = new ResizeObserver(() => trackLens(200));
+    lensPillRo.observe(pill);
+  }
+  if (document.fonts?.ready?.then) {
+    document.fonts.ready.then(() => trackLens(400)).catch(() => {});
+  }
+}
+
+// 命中测试（主线程，README §四）
+function tileAt(clientX, clientY) {
+  const box = gridBox.value?.getBoundingClientRect();
+  if (!box || !patternCells.length) return null;
+  const x = clientX - box.left;
+  const y = clientY - box.top;
+  if (x < 0 || y < 0 || x > box.width || y > box.height) return null;
+  const col = Math.round((x - box.width / 2 - gridScroll.x) / gridLayout.pitchX);
+  const row = Math.round((y - box.height / 2 + gridScroll.y) / gridLayout.pitchY);
+  const tcx = box.width / 2 + col * gridLayout.pitchX + gridScroll.x;
+  const tcy = box.height / 2 + row * gridLayout.pitchY - gridScroll.y;
+  if (Math.abs(x - tcx) > gridLayout.tileW / 2 || Math.abs(y - tcy) > gridLayout.tileH / 2) return null;
+  const cell = patternCells[mod(row, patternRows) * patternCols + mod(col, patternCols)];
+  if (!cell) return null;
+  return {
+    cell,
+    rect: { left: box.left + tcx - gridLayout.tileW / 2, top: box.top + tcy - gridLayout.tileH / 2, width: gridLayout.tileW, height: gridLayout.tileH },
   };
 }
 
-// 每个槽位固定一个打乱后的位置：切换内容时窗户不会整面重排。
-const slotOrder = computed(() => {
-  const count = slotCount.value;
-  const arr = [...Array(count).keys()];
-  const random = mulberry32(0x5eed1234 + count);
-  for (let i = arr.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
+function clearHover() {
+  cancelAnimationFrame(hoverRaf);
+  hoverRaf = 0;
+  hoverPoint = null;
+  hoverTimers.forEach(clearTimeout);
+  hoverTimers = [];
+  hoverTile = null;
+  clearBlockCursorHot();
+}
+
+function onGridPointerDown(e) {
+  if (returnLocked.value || !gridMode.value || (e.button !== undefined && e.button !== 0)) return;
+  drag = {
+    id: e.pointerId,
+    sx: e.clientX, sy: e.clientY,
+    lastX: e.clientX, lastY: e.clientY,
+    t: Date.now(), moved: 0,
+    touch: e.pointerType !== 'mouse',
+    samples: [],
+  };
+  try { gridBox.value?.setPointerCapture?.(e.pointerId); } catch { /* 合成事件没有真实指针，继续无捕获拖拽 */ }
+  postToWorker({ type: 'pointerDown', touch: drag.touch });
+  clearHover();
+  gridCursor.value = 'grabbing';
+}
+
+function onGridPointerMove(e) {
+  if (returnLocked.value) {
+    drag = null;
+    gridCursor.value = 'grab';
+    return;
   }
-  return arr;
+  if (drag && e.pointerId === drag.id) {
+    const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [e];
+    let dx = 0;
+    let dy = 0;
+    for (const ev of events) {
+      dx += ev.clientX - drag.lastX;
+      dy += ev.clientY - drag.lastY;
+      drag.lastX = ev.clientX;
+      drag.lastY = ev.clientY;
+    }
+    const factor = drag.touch ? 0.6 : 1;
+    dx *= factor;
+    dy *= factor;
+    drag.moved = Math.max(drag.moved, Math.abs(e.clientX - drag.sx) + Math.abs(e.clientY - drag.sy));
+    if (dx || dy) {
+      queueGridInput('drag', dx, dy);
+      const now = performance.now();
+      drag.samples.push({ t: now, x: dx, y: dy });
+      while (drag.samples.length > 1 && now - drag.samples[0].t > 80) drag.samples.shift();
+    }
+  } else if (gridMode.value) {
+    hoverPoint = { x: e.clientX, y: e.clientY };
+    if (!hoverRaf) {
+      hoverRaf = requestAnimationFrame(() => {
+        hoverRaf = 0;
+        const point = hoverPoint;
+        hoverPoint = null;
+        if (point && !drag && !returnLocked.value) updateHover(point.x, point.y);
+      });
+    }
+  }
+}
+
+function onGridPointerUp(e) {
+  if (returnLocked.value) {
+    drag = null;
+    gridCursor.value = 'grab';
+    return;
+  }
+  if (!drag || e.pointerId !== drag.id) return;
+  const d = drag;
+  drag = null;
+  flushGridInput();
+  gridCursor.value = 'grab';
+  const elapsed = Date.now() - d.t;
+  const isClick = d.moved < 6 && elapsed < 500;
+  let impulse = null;
+  if (!isClick && d.samples.length >= 2) {
+    const first = d.samples[0];
+    const last = d.samples[d.samples.length - 1];
+    const span = Math.max(last.t - first.t, 1);
+    const vx = (last.x - first.x) / span; // px / ms
+    const vy = (last.y - first.y) / span;
+    impulse = {
+      x: vx * THROW_MUL * (1000 / 60),
+      y: -vy * THROW_MUL * (1000 / 60), // worker: targetY -= dy，惯性要同号延续
+      maxViewports: 3,
+      lerp: d.touch ? 0.15 : 0.075,
+    };
+  }
+  postToWorker({ type: 'pointerUp', impulse });
+  if (isClick) {
+    // 点击即冻结当前可见位置：解码期间不要让惯性把原图块从飞行层底下移走。
+    postToWorker({ type: 'scrollTo', x: gridScroll.x, y: gridScroll.y });
+    const hit = tileAt(e.clientX, e.clientY);
+    if (hit) selectTile(hit);
+  }
+}
+
+function onGridWheel(e) {
+  if (!gridMode.value) return;
+  e.preventDefault();
+  if (returnLocked.value) return;
+  const clamp = (v) => Math.max(-180, Math.min(180, v));
+  queueGridInput('wheel', clamp(e.deltaX), clamp(e.deltaY));
+}
+
+function updateHover(cx, cy) {
+  const hit = tileAt(cx, cy);
+  const same = hit && hoverTile && hit.cell.slug === hoverTile.cell.slug
+    && Math.round(hit.rect.top) === Math.round(hoverTile.rect.top);
+  if (same) return;
+  clearHover();
+  hoverTile = hit;
+  gridCursor.value = hit ? 'zoom-in' : 'grab';
+  if (!hit) return;
+  setBlockCursorHot(gridBox.value, true);
+  const cell = hit.cell;
+  hoverTimers.push(setTimeout(() => { // 150ms：先把当前图备成详情可用的缩略图
+    preloadPhoto(cell.person, cell.index);
+  }, HOVER_PREFETCH));
+  hoverTimers.push(setTimeout(() => { // 再 150ms：本册相邻的缩略
+    const p = (photoCache.get(cell.person) || [])[cell.index];
+    if (!p) return;
+    preloadPhoto(cell.person, cell.index - 1);
+    preloadPhoto(cell.person, cell.index + 1);
+  }, HOVER_PREFETCH * 2));
+}
+
+function selectTile(hit) {
+  openAlbumFlight(hit.cell.person, hit.cell.index, hit.rect);
+}
+
+// 封面起飞（README §五 1)）：1100ms glide + 280ms 交接；reduced-motion 直接跳。
+async function openAlbumFlight(person, index, rect) {
+  const token = ++openAlbumFlightToken;
+  pendingEnterIndex = index;
+  let flightStarted = false;
+  const slug = `${person}::${index}`;
+  if (!reducedMotion() && rect && rect.width && rect.height) {
+    const list = photoCache.get(person) || [];
+    const photoEntry = list[index] || {};
+    const src = photoEntry.src || photoEntry.fullSrc || '';
+    const knownSize = photoSize(person, index);
+    flightStarted = beginCoverFlight({
+      src,
+      slug,
+      mode: 'enter',
+      rect,
+      naturalWidth: knownSize?.width || 0,
+      naturalHeight: knownSize?.height || 0,
+    });
+    if (flightStarted) {
+      const size = await decodeCoverFlight();
+      if (token !== openAlbumFlightToken) return;
+      rememberPhotoSize(person, index, size);
+      // 详情首帧直接使用飞行层这张图，避免缩略图/原图升级导致落点比例再次变化。
+      stageSrcOverride.value = { key: slug, src };
+    }
+  }
+  if (token !== openAlbumFlightToken) return;
+  if (flightStarted && (!isCoverFlightActive() || getCoverFlightMode() !== 'enter' || getCoverFlightSlug() !== slug)) {
+    stageSrcOverride.value = { key: '', src: '' };
+    return;
+  }
+  clearHover();
+  skipNextPageTransition();
+  router.push(photoRoute(person, index));
+}
+
+// DOM 回退拼贴：见文件头部 buildFallbackTiles / openTile
+
+// 回归落点与参考站一致：worker 已在不可见时把最后选中的照片对准视口中心。
+function landExitFlight() {
+  if (!isCoverFlightActive() || getCoverFlightMode() !== 'exit') return;
+  const finish = async () => {
+    if (!isCoverFlightActive()) return;
+    const box = gridBox.value?.getBoundingClientRect();
+    if (!gridMode.value || !box) {
+      hideCoverFlight();
+      returnLocked.value = false;
+      return;
+    }
+    await decodeCoverFlight();
+    if (!isCoverFlightActive()) return;
+    const img = stageImgEl.value;
+    if (img) img.style.visibility = 'hidden';
+    // 落点按当前盒子宽现算：停留详情期间窗口可能变过，缓存的 gridLayout 会过期。
+    const layout = layoutFor(box.width || window.innerWidth);
+    animateCoverFlightTo(
+      {
+        left: box.left + box.width / 2 - layout.tileW / 2,
+        top: box.top + box.height / 2 - layout.tileH / 2,
+        width: layout.tileW,
+        height: layout.tileH,
+      },
+      {
+        duration: FLIGHT_S,
+        ease: FLIGHT_EASE,
+        onComplete: () => handOverCoverFlight(HANDOVER_MS, () => { returnLocked.value = false; }),
+      }
+    );
+  };
+  requestAnimationFrame(finish);
+}
+
+// ════════════════════════════ 详情：空间网格 ════════════════════════════
+const stageEl = ref(null);
+const stageImgEl = ref(null);
+const viewIndex = ref(0);
+// 平移每帧直接写 transform，避免 Vue 为 3–5 个 cell 重跑组件更新。
+const pan = { x: 0, y: 0 };
+const flightMask = ref(false);
+const coverBox = ref(null);
+let pendingEnterIndex = 0;
+let openAlbumFlightToken = 0;
+let flightEnterToken = 0;
+let flightPending = null;
+let springRaf = 0;
+let glideRaf = 0;
+let measureRaf = 0;
+let settleTimer = 0;
+let suppressClick = false;
+let dDrag = null;
+let stageRo = null;
+
+const photo = computed(() => detailPhotos.value[viewIndex.value] || null);
+
+// 切图过程中说明文字的"提前量"：照片滑进来时名字/日期就跟着走，
+// 而不是等 900ms 滑完、路由落定后才换 —— 后者看起来就像"加载完才更新"。
+const captionOverride = ref(null);
+const captionPhoto = computed(() => {
+  const override = captionOverride.value;
+  if (override) {
+    const cached = (photoCache.get(override.person) || [])[override.index];
+    if (cached) return cached;
+  }
+  return photo.value;
 });
 
-const slots = computed(() => {
-  const bySlot = new Map();
-  wallItems.value.forEach((item, i) => bySlot.set(slotOrder.value[i], item));
-  return Array.from({ length: slotCount.value }, (_, i) => bySlot.get(i) || null);
+function captionTargetFor(axis, delta) {
+  const next = spatialNeighbor(axis, delta);
+  if (next) captionOverride.value = { person: next.person, index: next.index };
+  return next;
+}
+
+watch([activePerson, viewIndex], ([person, index]) => {
+  const override = captionOverride.value;
+  if (override && override.person === person && override.index === index) captionOverride.value = null;
 });
 
-const gapSlots = computed(() => {
-  const empty = [];
-  for (let i = 0; i < slotCount.value; i += 1) if (!slots.value[i]) empty.push(i);
-  const n = Math.min(WALL_GAPS, empty.length);
-  const out = new Set();
-  for (let i = 0; i < n; i += 1) {
-    out.add(empty[Math.floor(((i + 0.5) * empty.length) / n)]);
+function syncDetailIndex() {
+  if (!isDetail.value || !activeAlbum.value) return;
+  const requested = routePhotoIndex.value ?? pendingEnterIndex ?? 0;
+  const index = Math.max(0, Math.min(requested, detailPhotos.value.length - 1));
+  viewIndex.value = index;
+  pendingEnterIndex = 0;
+  const name = detailPhotos.value[index]?.name;
+  if (name && activePhotoName.value !== name) router.replace(photoRoute(activePerson.value, index));
+}
+
+const DIRECTIONS = [
+  { axis: 'x', delta: -1, dc: -1, dr: 0 },
+  { axis: 'x', delta: 1, dc: 1, dr: 0 },
+  { axis: 'y', delta: -1, dc: 0, dr: -1 },
+  { axis: 'y', delta: 1, dc: 0, dr: 1 },
+];
+
+function spatialNeighbor(axis, delta) {
+  const person = activePerson.value;
+  const index = viewIndex.value;
+  const slug = `${person}::${index}`;
+  // 始终优先用无限拼贴 pattern（四面环绕，任何方向都有邻图）。深链直接进详情、
+  // WebGL 不可用时 pattern 也已在 setup 里建好；只有完全没有照片时才退回 DOM 列表。
+  void patternEpoch.value;
+  if (patternCells.length) {
+    const at = patternCells.findIndex((cell) => cell.slug === slug);
+    if (at < 0) return null;
+    const col = at % patternCols;
+    const row = Math.floor(at / patternCols);
+    const next = patternCells[mod(row + (axis === 'y' ? delta : 0), patternRows) * patternCols
+      + mod(col + (axis === 'x' ? delta : 0), patternCols)];
+    if (!next || next.slug === slug) return null;
+    return next;
+  }
+
+  const columns = columnsFor(window.innerWidth);
+  const at = fallbackTiles.value.findIndex((tile) => tile.person === person && tile.index === index);
+  if (at < 0) return null;
+  const col = at % columns;
+  const row = Math.floor(at / columns);
+  const nextCol = col + (axis === 'x' ? delta : 0);
+  const nextRow = row + (axis === 'y' ? delta : 0);
+  if (nextCol < 0 || nextCol >= columns || nextRow < 0) return null;
+  const next = fallbackTiles.value[nextRow * columns + nextCol];
+  if (!next || (next.person === person && next.index === index)) return null;
+  return next;
+}
+
+// 当前格 + 首页拼贴中实际位于上下左右的四张邻图。
+const cells = computed(() => {
+  if (!activeAlbum.value) return [];
+  const out = [{
+    key: `${activePerson.value}::${viewIndex.value}`,
+    person: activePerson.value,
+    index: viewIndex.value,
+    dc: 0, dr: 0, cur: true,
+  }];
+  for (const direction of DIRECTIONS) {
+    const next = spatialNeighbor(direction.axis, direction.delta);
+    if (!next) continue;
+    out.push({
+      key: `${next.person}::${next.index}`,
+      person: next.person,
+      index: next.index,
+      dc: direction.dc,
+      dr: direction.dr,
+    });
   }
   return out;
 });
 
-const wallVisible = computed(() => wallItems.value.length > 0);
-
-// ── 缩略图 ──────────────────────────────────────────────────────────────
-// 压缩图本身仍有 3000px 宽，直接铺墙会同时解码十几张 9MP 位图。
-const thumbs = ref({});
-const coverThumbs = ref({});
-const loadedSrcs = ref(new Set());
-
-function markLoaded(src) {
-  if (!src || loadedSrcs.value.has(src)) return;
-  const next = new Set(loadedSrcs.value);
-  next.add(src);
-  loadedSrcs.value = next;
+function cellStyle(c) {
+  return {
+    transform: `translate3d(${(c.dc + pan.x) * 100}%, ${(c.dr + pan.y) * 100}%, 0)`,
+  };
 }
 
-function ensureThumb(map, src, width) {
-  if (!src || map.value[src]) return;
-  thumbUrl(src, width).then((url) => {
-    if (url) map.value = { ...map.value, [src]: url };
-  });
+function canStep(axis, delta) {
+  return Boolean(activeAlbum.value && spatialNeighbor(axis, delta));
 }
 
-function prepareImages() {
-  if (isDetail.value) {
-    for (const p of detailPhotos.value) ensureThumb(thumbs, p.src, 360);
-  } else {
-    for (const a of albums.value) {
-      const cover = coverOf(a);
-      if (cover) ensureThumb(coverThumbs, cover.src, 800);
-    }
+function neighborTitle(axis, delta) {
+  const next = spatialNeighbor(axis, delta);
+  if (!next) return '';
+  return (photoCache.get(next.person) || [])[next.index]?.name || next.person;
+}
+
+function setPan(axis, p) {
+  pan.x = axis === 'x' ? p : 0;
+  pan.y = axis === 'y' ? p : 0;
+  const plane = stageEl.value?.querySelector('.ph-plane');
+  if (!plane) return;
+  for (const el of plane.children) {
+    if (!el.classList.contains('ph-cell')) continue;
+    const dc = Number(el.dataset.dc) || 0;
+    const dr = Number(el.dataset.dr) || 0;
+    const x = ((dc + pan.x) * 100).toFixed(4);
+    const y = ((dr + pan.y) * 100).toFixed(4);
+    const transform = `translate3d(${x}%, ${y}%, 0)`;
+    if (el.style.transform !== transform) el.style.transform = transform;
   }
 }
 
-function thumbFor(item) {
-  return item.kind === 'album' ? (coverThumbs.value[item.src] || null) : (thumbs.value[item.src] || null);
+function cancelAnims() {
+  cancelAnimationFrame(springRaf);
+  cancelAnimationFrame(glideRaf);
+  cancelAnimationFrame(measureRaf);
+  springRaf = 0;
+  glideRaf = 0;
+  measureRaf = 0;
 }
 
-function onImgLoad(item, event) {
-  markLoaded(item.src);
-  const img = event?.target;
-  if (img) playGlitchReveal(img, img.closest('.win--filled'));
+// 橡皮筋（Ne(e, t, 0.55)：越界拖动渐近于 1 屏）
+function rubberband(prog) {
+  return (prog * 1 * RUBBER) / (1 + RUBBER * Math.abs(prog));
 }
 
-// ── 指针提示 ────────────────────────────────────────────────────────────
-const tipEl = ref(null);
-const wallRef = ref(null);
-const tip = ref({ visible: false, kicker: '', title: '' });
-const finePointer = ref(false);
-let tipRaf = 0;
-let tipX = 0;
-let tipY = 0;
-
-function moveTip(event) {
-  if (!tip.value.visible) return;
-  tipX = Math.min(event.clientX + 14, window.innerWidth - 180);
-  tipY = Math.min(event.clientY + 16, window.innerHeight - 54);
-  if (tipRaf) return;
-  tipRaf = requestAnimationFrame(() => {
-    tipRaf = 0;
-    const el = tipEl.value;
-    if (!el || !tip.value.visible) return;
-    el.style.transform = `translate3d(${tipX}px, ${tipY}px, 0)`;
-  });
+function commitPan(axis, delta) {
+  const next = spatialNeighbor(axis, delta);
+  if (!next) {
+    setPan(axis, 0);
+    return;
+  }
+  setPan(axis, 0);
+  if (next.person === activePerson.value) {
+    viewIndex.value = next.index;
+  } else {
+    pendingEnterIndex = next.index;
+  }
+  skipNextPageTransition();
+  router.replace(photoRoute(next.person, next.index));
+  scheduleRingPrefetch();
+  measureSoon();
 }
 
-function showTip(item, event) {
-  if (!finePointer.value) return;
-  tip.value = { visible: true, kicker: item.kicker, title: item.title };
-  moveTip(event);
+// 松手：临界阻尼弹簧（J()，ω = 2π/Mt，dt ≤ 1/30s，ε = 5e-4 / 0.01）
+function springRelease(axis, target, vel0) {
+  cancelAnims();
+  if (reducedMotion()) {
+    if (target !== 0) commitPan(axis, -Math.sign(target));
+    else setPan(axis, 0);
+    return;
+  }
+  const omega = (2 * Math.PI) / MT;
+  let x = axis === 'x' ? pan.x : pan.y;
+  let v = vel0;
+  const start = x;
+  let last = performance.now();
+  const step = (now) => {
+    const dt = Math.min((now - last) / 1000, 1 / 30);
+    last = now;
+    v += (-omega * omega * (x - target) - 2 * omega * v) * dt;
+    x += v * dt;
+    const reached = target !== 0
+      ? x * target >= 1 || (Math.abs(x - target) < 5e-4 && Math.abs(v) < 0.01)
+      : (start !== 0 && Math.sign(x) !== Math.sign(start) && x !== 0)
+        || (Math.abs(x) < 5e-4 && Math.abs(v) < 0.01);
+    if (reached) {
+      springRaf = 0;
+      if (target !== 0) commitPan(axis, -Math.sign(target));
+      else setPan(axis, 0);
+      return;
+    }
+    setPan(axis, x);
+    springRaf = requestAnimationFrame(step);
+  };
+  springRaf = requestAnimationFrame(step);
 }
 
-function hideTip() {
-  tip.value.visible = false;
+// 键盘 / 热区：bt=900ms，五次方缓动 Be()（m()）
+function glide(axis, delta) {
+  if (!canStep(axis, delta)) return;
+  if (flightMask.value) {
+    flightPending = { axis, delta };
+    return;
+  }
+  captionTargetFor(axis, delta);
+  cancelAnims();
+  const target = -delta;
+  if (reducedMotion()) {
+    commitPan(axis, delta);
+    return;
+  }
+  const from = axis === 'x' ? pan.x : pan.y;
+  const t0 = performance.now();
+  const step = (now) => {
+    const u = Math.min((now - t0) / BT, 1);
+    setPan(axis, from + (target - from) * QUINTIC(u));
+    if (u < 1) {
+      glideRaf = requestAnimationFrame(step);
+    } else {
+      glideRaf = 0;
+      commitPan(axis, delta);
+    }
+  };
+  glideRaf = requestAnimationFrame(step);
 }
 
-function enterWindow(item, event) {
-  setBlockCursorHot(event.currentTarget, true);
-  showTip(item, event);
+// ── 拖拽（指针事件驱动平移，main 即 [touch-action:pinch-zoom]）───────────
+function onStagePointerDown(e) {
+  if (!isDetail.value || !activeAlbum.value) return;
+  if (e.button !== undefined && e.button !== 0) return;
+  suppressClick = false;
+  if (flightMask.value) {
+    // 用户先动了：立刻交还页面（参考站 we()：waiting 阶段收到输入就解除遮罩）
+    flightMask.value = false;
+    hideCoverFlight();
+    if (flightPending) { const m = flightPending; flightPending = null; glide(m.axis, m.delta); }
+  }
+  cancelAnims();
+  dDrag = {
+    id: e.pointerId,
+    sx: e.clientX, sy: e.clientY,
+    moved: 0, axis: null, prog: 0,
+    samples: [],
+  };
+  // 合成事件（测试/脚本派发）的 pointerId 不是活动指针，会抛 NotFoundError
+  try { stageEl.value?.setPointerCapture?.(e.pointerId); } catch { /* 继续无捕获拖拽 */ }
 }
 
-function leaveWindow() {
-  clearBlockCursorHot();
-  hideTip();
+function onStagePointerMove(e) {
+  if (!dDrag || e.pointerId !== dDrag.id) return;
+  const dx = e.clientX - dDrag.sx;
+  const dy = e.clientY - dDrag.sy;
+  dDrag.moved = Math.max(dDrag.moved, Math.hypot(dx, dy));
+  if (!dDrag.axis) {
+    if (dDrag.moved < ST) return; // St：10px 之内不算拖
+    dDrag.axis = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
+  }
+  const vp = dDrag.axis === 'x' ? window.innerWidth : window.innerHeight;
+  let prog = (dDrag.axis === 'x' ? dx : dy) / vp;
+  const delta = -Math.sign(prog);
+  if (prog !== 0 && !canStep(dDrag.axis, delta)) prog = rubberband(prog);
+  prog = Math.max(-1.15, Math.min(1.15, prog));
+  dDrag.prog = prog;
+  setPan(dDrag.axis, prog);
+  const now = performance.now();
+  dDrag.samples.push({ t: now, p: prog });
+  while (dDrag.samples.length > 2 && now - dDrag.samples[0].t > VEL_WINDOW) dDrag.samples.shift();
 }
 
-// ── 打开 ────────────────────────────────────────────────────────────────
-function openPhoto(index, event = null) {
-  const list = detailPhotos.value.map(({ filename, src, fullSrc, date }) => ({
-    filename, src, fullSrc, date,
+function onStagePointerUp(e) {
+  if (!dDrag || e.pointerId !== dDrag.id) return;
+  const d = dDrag;
+  dDrag = null;
+  if (!d.axis || d.moved < ST) return; // 纯点击：交给 img 的 @click
+  suppressClick = true;
+  let vel = 0;
+  if (d.samples.length >= 2) {
+    const first = d.samples[0];
+    const last = d.samples[d.samples.length - 1];
+    const span = Math.max(last.t - first.t, 1);
+    vel = ((last.p - first.p) / span) * 1000; // 视口/秒
+  }
+  // be=0.998 外推（He/J）：投影过 0.5 屏且同向、且方向有邻格，才提交
+  const projected = d.prog + vel * (MOMENTUM / (1 - MOMENTUM)) / 1000;
+  const delta = -Math.sign(d.prog || 0);
+  const commit = d.prog !== 0
+    && Math.abs(projected) > 0.5
+    && Math.sign(projected) === Math.sign(d.prog)
+    && canStep(d.axis, delta);
+  // 拖拽松手决定要翻过去时，说明文字跟着已经露出来的那张走
+  if (commit) captionTargetFor(d.axis, delta);
+  springRelease(d.axis, commit ? Math.sign(d.prog) : 0, vel);
+}
+
+function onStageClick() {
+  if (suppressClick) return;
+  openInLightbox();
+}
+
+function openInLightbox() {
+  const p = photo.value;
+  if (!p) return;
+  const list = detailPhotos.value.map(({ filename, src, fullSrc, date, name }) => ({
+    filename, src, fullSrc, date, name,
   }));
-  if (!list[index]) return;
-
-  // 来源窗口（CoverFlight 的开/关都从这一格的图量矩形）
-  const el = event?.currentTarget || null;
-  const img = el?.querySelector?.('.win__img') || el?.querySelector?.('img') || null;
-  const r = (img || el)?.getBoundingClientRect?.();
+  const el = stageImgEl.value;
+  const r = el?.getBoundingClientRect?.();
   const from = r && r.width && r.height
     ? {
       rect: { left: r.left, top: r.top, width: r.width, height: r.height },
-      src: img?.currentSrc || img?.src || '',
-      aspect: img?.naturalWidth && img?.naturalHeight
-        ? img.naturalWidth / img.naturalHeight
-        : r.width / r.height,
+      src: el.currentSrc || el.src || '',
+      aspect: el.naturalWidth && el.naturalHeight ? el.naturalWidth / el.naturalHeight : r.width / r.height,
       sourceEl: el,
     }
     : null;
-
-  openLightbox(list, index, from);
+  openLightbox(list, viewIndex.value, from);
 }
 
-function openWindow(item, event = null) {
-  hideTip();
-  clearBlockCursorHot();
-  if (item.kind === 'album') {
-    router.push({ name: 'photography-person', params: { person: albumPerson(item.album) } });
-    return;
-  }
-  openPhoto(item.photoIndex, event);
+// ── 边缘热区：围着当前格的实测矩形（README §五 2) 的 D 计算）─────────────
+function measureCoverBox() {
+  const img = stageImgEl.value;
+  const stage = stageEl.value;
+  if (!img || !stage || !img.getBoundingClientRect().width) return;
+  const r = img.getBoundingClientRect();
+  const s = stage.getBoundingClientRect();
+  coverBox.value = {
+    left: r.left - s.left,
+    top: r.top - s.top,
+    width: r.width,
+    height: r.height,
+    sw: s.width,
+    sh: s.height,
+  };
 }
 
-// ── 首屏入场（和 GALLERY 一致）─────────────────────────────────────────
-const wallEntry = createWallEntry();
-let introPlayed = false;
-let introTimer = 0;
-let resizeTimer = 0;
-let detachTilt = null;
-
-function scheduleIntro() {
-  if (introPlayed) return;
-  introPlayed = true;
-  clearTimeout(introTimer);
-  introTimer = setTimeout(() => {
-    wallEntry.reset(wallRef.value);
-    wallEntry.prime(wallRef.value);
-    wallEntry.play(wallRef.value);
-  }, 1400);
-}
-
-function onWallResize() {
-  clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => resetWall(wallRef.value), 180);
-}
-
-function restartWall() {
-  clearTimeout(introTimer);
-  introPlayed = false;
-  wallEntry.reset(wallRef.value);
-  nextTick(() => {
-    requestAnimationFrame(() => {
-      wallEntry.prime(wallRef.value);
+function measureSoon() {
+  if (measureRaf) return;
+  measureRaf = requestAnimationFrame(() => {
+    measureRaf = requestAnimationFrame(() => {
+      measureRaf = 0;
+      measureCoverBox();
     });
   });
-  if (brandEntered.value) scheduleIntro();
 }
 
-// 索引 ↔ 详情是同一个组件实例（keep-alive 不按 fullPath 重建），
-// 墙的内容换了要重新准备缩略图、重播入场。
-watch([isDetail, activePerson], () => {
-  prepareImages();
-  restartWall();
+const zones = computed(() => {
+  const b = coverBox.value;
+  if (!b || isDetail.value !== true) return null;
+  return {
+    w: { left: '0px', top: '0px', width: `${Math.max(b.left, 0)}px`, bottom: '0px' },
+    e: { left: `${b.left + b.width}px`, top: '0px', right: '0px', bottom: '0px' },
+    n: { left: `${b.left}px`, top: '0px', width: `${b.width}px`, height: `${Math.max(b.top, 0)}px` },
+    s: { left: `${b.left}px`, top: `${b.top + b.height}px`, width: `${b.width}px`, bottom: '0px' },
+  };
 });
 
-watch(brandEntered, (v) => {
-  if (v) scheduleIntro();
+// ── 落定 400ms 后预取第二圈（Pt：qe = ±2 与对角）────────────────────────
+function scheduleRingPrefetch() {
+  clearTimeout(settleTimer);
+  const entering = isCoverFlightActive() && getCoverFlightMode() === 'enter';
+  const delay = PT_DEFER + (entering ? FLIGHT_S * 1000 + HANDOVER_MS : 0);
+  settleTimer = setTimeout(() => {
+    const warm = () => {
+      if (!viewActive || !isDetail.value) return;
+      preloadPhoto(activePerson.value, viewIndex.value);
+      for (const direction of DIRECTIONS) {
+        const next = spatialNeighbor(direction.axis, direction.delta);
+        if (next) preloadPhoto(next.person, next.index);
+      }
+    };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(warm, { timeout: 600 });
+    else warm();
+  }, delay);
+}
+
+// ── 入场：飞行层接管（cb().start + he() 的 waiting 流程）────────────────
+function scheduleFlightEnter() {
+  if (!isCoverFlightActive()) return;
+  if (getCoverFlightMode() !== 'enter') return;
+  const token = ++flightEnterToken;
+  const [p, idx] = String(getCoverFlightSlug() || '').split('::');
+  if (p !== activePerson.value) {
+    hideCoverFlight();
+    return;
+  }
+  viewIndex.value = Number(idx) || 0;
+  flightMask.value = true;
+  nextTick(() => requestAnimationFrame(async () => {
+    if (token !== flightEnterToken) return;
+    const img = stageImgEl.value;
+    if (img?.decode) await img.decode().catch(() => {});
+    if (token !== flightEnterToken) return;
+    if (!isCoverFlightActive()) {
+      stageSrcOverride.value = { key: '', src: '' };
+      flightMask.value = false;
+      return;
+    }
+    const el = stageImgEl.value;
+    if (!el) {
+      hideCoverFlight();
+      flightMask.value = false;
+      return;
+    }
+    measureCoverBox();
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) {
+      hideCoverFlight();
+      flightMask.value = false;
+      return;
+    }
+    animateCoverFlightTo(
+      { left: r.left, top: r.top, width: r.width, height: r.height },
+      {
+        duration: FLIGHT_S,
+        ease: FLIGHT_EASE,
+        onComplete: () => {
+          flightMask.value = false;
+          handOverCoverFlight(HANDOVER_MS, () => {
+            stageSrcOverride.value = { key: '', src: '' };
+            schedulePhotoWarm(activePerson.value, viewIndex.value);
+          });
+          measureSoon();
+          if (flightPending) {
+            const m = flightPending;
+            flightPending = null;
+            glide(m.axis, m.delta);
+          }
+        },
+      }
+    );
+  }));
+}
+
+// 退场飞行起手：把当前详情图交给飞行层，并让 worker 把同名格吸到视口中心。
+// Esc / 返回按钮 / 浏览器后退（路由守卫）共用；解码完成后才换页，避免露出空白飞行层。
+// 若是入场飞行途中被打断，直接以飞行层当前矩形续飞，避免画面跳一下。
+async function startExitFlight() {
+  if (isCoverFlightActive() && getCoverFlightMode() === 'exit') return true;
+  returnVeilStarted = performance.now();
+  const inFlight = isCoverFlightActive() ? getCoverFlightRect() : null;
+  const img = stageImgEl.value;
+  const r = inFlight || (img ? img.getBoundingClientRect() : null);
+  const slug = `${activePerson.value}::${viewIndex.value}`;
+  // 每次退场都重新对中（worker 侧 force focus）；网格还没起过就先记下来
+  if (gridMode.value) postToWorker({ type: 'focus', slug });
+  else pendingFocusSlug = slug;
+  if (reducedMotion() || !r || !r.width || !r.height || !gridMode.value) return false;
+  const photoEntry = (photoCache.get(activePerson.value) || [])[viewIndex.value] || {};
+  const currentSrc = img?.currentSrc || img?.src || getCoverFlightMeta().src || '';
+  const src = photoEntry.src || currentSrc;
+  const started = beginCoverFlight({
+    src,
+    slug,
+    mode: 'exit',
+    rect: { left: r.left, top: r.top, width: r.width, height: r.height },
+  });
+  if (!started) return false;
+  returnLocked.value = true;
+  await decodeCoverFlight();
+  return isCoverFlightActive() && getCoverFlightMode() === 'exit';
+}
+
+async function backToIndex() {
+  const started = await startExitFlight();
+  if (!started && isCoverFlightActive()) hideCoverFlight();
+  if (!started) returnLocked.value = false;
+  skipNextPageTransition();
+  router.push({ name: 'photography' });
+}
+
+// 浏览器后退 / 导航胶囊回目录不走 backToIndex，也要有同一趟回归飞行（README §5.1）
+onBeforeRouteLeave(async (to) => {
+  if (isDetail.value && to.name === 'photography' && !isCoverFlightActive()) {
+    const started = await startExitFlight();
+    if (!started && isCoverFlightActive()) hideCoverFlight();
+    if (!started) returnLocked.value = false;
+    skipNextPageTransition();
+  }
+  return true;
+});
+
+function onKeydown(e) {
+  if (!isDetail.value || !activeAlbum.value) return;
+  if (lightboxOpen.value) return;
+  if (e.key === 'ArrowRight') { e.preventDefault(); glide('x', 1); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); glide('x', -1); }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); glide('y', 1); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); glide('y', -1); }
+  else if (e.key === 'Escape') { e.preventDefault(); backToIndex(); }
+}
+
+// 邻格 / 当前张随时补热
+watch(viewIndex, (i) => {
+  const person = activePerson.value;
+  if (!(isCoverFlightActive() && getCoverFlightMode() === 'enter')) schedulePhotoWarm(person, i);
+  if (!dDrag) measureSoon();
+});
+
+watch(activePerson, () => {
+  syncDetailIndex();
+  for (let i = 0; i < Math.min(detailPhotos.value.length, 3); i += 1) preloadPhoto(activePerson.value, i);
+  scheduleFlightEnter();
+  scheduleRingPrefetch();
+});
+
+watch(activePhotoName, () => {
+  if (!isDetail.value || !activeAlbum.value) return;
+  syncDetailIndex();
+  scheduleRingPrefetch();
+});
+
+watch(isDetail, (toDetail) => {
+  if (toDetail) {
+    resetReturnVeil();
+    returnLocked.value = false;
+    suppressClick = false; // 上一次手势的抑制不跨进出延续（keep-alive 缓存作用域）
+    // 点封面进来时让索引网格淡出，而不是被 v-show 直接抽走
+    if (isCoverFlightActive() && getCoverFlightMode() === 'enter') playEntryFade();
+    postToWorker({ type: 'active', active: false });
+    updateLensBar();
+  } else {
+    cancelCatalogFade();
+    // 深链直接进详情再回来时索引网格还没建过：补建，init-ok 会把刚看的那张
+    // 照片（pendingFocusSlug）放到视口中心。
+    if (!worker && !gridFailed.value) nextTick(() => startGrid());
+    postToWorker({ type: 'active', active: viewActive });
+    updateLensBar();
+    trackLens(400);
+    playReturnVeil();
+    landExitFlight();
+    const img = stageImgEl.value;
+    if (img) img.style.visibility = '';
+  }
 });
 
 onMounted(() => {
-  finePointer.value = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
-  prepareImages();
-  detachTilt = attachCardTilt(wallRef.value);
-  window.addEventListener('resize', onWallResize);
+  window.addEventListener('keydown', onKeydown);
+  window.addEventListener('resize', scheduleRefreshMeasure);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  document.body.classList.add('ph-immersive');
+  setupLensWatchers();
+  if (isDetail.value) {
+    syncDetailIndex();
+    for (let i = 0; i < Math.min(detailPhotos.value.length, 3); i += 1) preloadPhoto(activePerson.value, i);
+    scheduleFlightEnter();
+    scheduleRingPrefetch();
+    stageRo = new ResizeObserver(measureSoon);
+    if (stageEl.value) stageRo.observe(stageEl.value);
+  } else {
+    nextTick(() => startGrid());
+  }
 });
 
 onActivated(() => {
-  prepareImages();
-  restartWall();
+  viewActive = true;
+  window.addEventListener('keydown', onKeydown);
+  window.addEventListener('resize', scheduleRefreshMeasure);
+  stageViewport.value = { width: window.innerWidth, height: window.innerHeight };
+  measureSoon();
+  document.body.classList.add('ph-immersive');
+  if (isDetail.value) {
+    for (let i = 0; i < Math.min(detailPhotos.value.length, 3); i += 1) preloadPhoto(activePerson.value, i);
+    scheduleFlightEnter();
+  } else {
+    if (!worker && !gridFailed.value) nextTick(() => startGrid());
+    measureRefreshRate();
+    if (!isCoverFlightActive()) returnLocked.value = false;
+    postToWorker({ type: 'active', active: true });
+    // 遮罩在别的页面揭开的话，回到索引时才补播进场
+    if (entrancePending) playGridEntrance();
+    updateLensBar();
+    trackLens(800);
+    playReturnVeil();
+    landExitFlight();
+  }
 });
 
 onDeactivated(() => {
-  // 和 GALLERY 一样：只停计时器，别在转场板还盖着的时候重置整面墙
-  clearTimeout(introTimer);
+  viewActive = false;
+  flightEnterToken += 1;
+  resetReturnVeil();
+  cancelCatalogFade();
+  returnLocked.value = false;
+  window.removeEventListener('keydown', onKeydown);
+  document.body.classList.remove('ph-immersive');
+  stopRefreshMeasure();
+  postToWorker({ type: 'active', active: false });
+  updateLensBar();
+  clearHover();
+  cancelAnims();
+  dDrag = null;
+  setPan('x', 0);
+  flightMask.value = false;
+  captionOverride.value = null;
+  stageSrcOverride.value = { key: '', src: '' };
+  const img = stageImgEl.value;
+  if (img) img.style.visibility = '';
 });
 
 onBeforeUnmount(() => {
+  resetReturnVeil();
+  cancelCatalogFade();
+  returnLocked.value = false;
+  window.removeEventListener('keydown', onKeydown);
+  window.removeEventListener('resize', scheduleRefreshMeasure);
+  document.removeEventListener('visibilitychange', onVisibilityChange);
+  document.body.classList.remove('ph-immersive');
+  stopRefreshMeasure();
+  teardownWorker();
+  clearHover();
+  cancelAnims();
+  clearTimeout(settleTimer);
+  stageRo?.disconnect();
+  lensHeaderObserver?.disconnect();
+  lensHeaderObserver = null;
+  lensPillRo?.disconnect();
+  lensPillRo = null;
+  clearLens();
   clearBlockCursorHot();
-  window.removeEventListener('resize', onWallResize);
-  clearTimeout(introTimer);
-  clearTimeout(resizeTimer);
-  cancelAnimationFrame(tipRaf);
-  wallEntry.reset(wallRef.value);
-  detachTilt?.();
 });
+
+const pad = (n) => String(n + 1).padStart(2, '0');
+const counterText = computed(() =>
+  `${pad(viewIndex.value)} / ${String(detailPhotos.value.length).padStart(2, '0')}`
+);
 </script>
 
 <template>
-  <main class="page active">
-    <section class="win-page">
-      <div class="win-inner">
-        <div class="win-header">
-          <button
-            v-if="isDetail"
-            class="win-header__side"
-            type="button"
-            @click="router.push({ name: 'photography' })"
-          >← photography</button>
-          <button
-            v-else
-            class="win-header__side"
-            type="button"
-            @click="router.push('/gallery')"
-          >gallery ↗</button>
+  <main class="page active ph-no-scroll">
+    <!-- ══════════ 索引：全屏无限拼贴（参考站首页骨架 fixed inset-0 overflow-hidden bg-paper，无页面 chrome）══════════
+         v-show（不是 v-if）：transferControlToOffscreen 之后 canvas 不能被卸载。
+         进入详情时立即隐藏，飞行层独占纸面；回归时由纸色 veil 遮住网格重排。 -->
+    <section
+      ref="catalogEl"
+      v-show="!isDetail || catalogLeaving"
+      class="ph-catalog"
+      :class="{ 'is-return-locked': returnLocked, 'is-fading': catalogLeaving }"
+    >
+      <!-- data-cursor-move：方块光标在这块面上显示四向箭头（可拖动拼贴） -->
+      <div
+        v-if="albums.length"
+        ref="gridBox"
+        class="ph-grid-box"
+        data-cursor-move
+        :class="{ 'is-live': gridMode, 'is-failed': gridFailed }"
+        :style="{ cursor: gridMode ? gridCursor : undefined }"
+        @pointerdown="onGridPointerDown"
+        @pointermove="onGridPointerMove"
+        @pointerup="onGridPointerUp"
+        @pointercancel="onGridPointerUp"
+      >
+        <canvas v-show="!gridFailed" ref="gridCanvas" class="ph-grid-canvas" :class="{ 'is-live': gridMode }" aria-label="Photography collage grid" role="img"></canvas>
+      </div>
 
-          <h1 class="win-header__title">{{ title }}</h1>
-
-          <span class="win-header__side win-header__side--end ph-count">
-            {{ isDetail ? `${detailPhotos.length} photos` : `${albums.length} ${albums.length === 1 ? 'person' : 'people'}` }}
-          </span>
-        </div>
-
-        <!-- 窗户墙：索引页一扇窗一个人，详情页一扇窗一张照片 -->
-        <div
-          v-if="wallVisible"
-          ref="wallRef"
-          class="win-wall ph-wall"
-          @pointermove.passive="moveTip"
-        >
-          <template v-for="(item, index) in slots" :key="index">
-            <div
-              v-if="!item"
-              :class="gapSlots.has(index) ? 'win-gap' : 'win win--empty ph-empty-window'"
-              :data-slot="index"
-              :style="{ '--win-i': index }"
-              aria-hidden="true"
-            />
-            <button
-              v-else
-              class="win win--filled ph-window"
-              :data-slot="index"
-              :style="{ '--win-i': index }"
-              type="button"
-              :aria-label="item.kind === 'album' ? `${item.title} · ${item.count} photos` : item.title"
-              @click="openWindow(item, $event)"
-              @pointerenter="enterWindow(item, $event)"
-              @pointerleave="leaveWindow"
-            >
+      <!-- DOM 回退拼贴：参考站 §3.4 降级分支（inset-0 overflow-auto 图块网格，无文字说明）；
+           隐藏时仍留在 DOM 供 SEO / 验收脚本点击 -->
+      <div v-if="albums.length" class="ph-grid" :hidden="gridMode">
+        <figure v-for="t in fallbackTiles" :key="`${t.person}-${t.index}`" class="ph-card">
+          <button class="ph-card__hit" type="button"
+            :data-photo-person="t.person"
+            :data-photo-index="t.index"
+            :data-photo-name="t.photoName"
+            :aria-label="`${t.name} — photograph ${t.index + 1}`"
+            @click="openTile(t, $event)">
+            <span class="ph-card__frame">
               <img
-                class="win__img"
-                :class="{ 'is-on': true, 'is-loaded': loadedSrcs.has(item.src) }"
-                :src="thumbFor(item)"
-                :alt="item.kind === 'album'
-                  ? `${item.title} — photography album, ${item.count} photos`
-                  : `${activePerson} — photograph ${item.title}`"
+                class="ph-card__img"
+                :src="t.src"
+                :alt="`${t.name} — photograph ${t.index + 1}`"
                 decoding="async"
+                loading="lazy"
                 draggable="false"
-                @load="onImgLoad(item, $event)"
               >
-              <span class="ph-window__label">
-                <span class="ph-window__name">{{ item.title }}</span>
-                <span v-if="item.kind === 'album'" class="ph-window__count">{{ item.count }} PHOTOS</span>
-              </span>
-            </button>
-          </template>
-        </div>
-
-        <div v-else-if="isDetail" class="ph-empty">
-          <span class="ph-empty__en">Not Found</span>
-          <span class="ph-empty__cn">No photography album for “{{ activePerson }}”</span>
-          <button class="ph-empty__back" type="button" @click="router.push({ name: 'photography' })">
-            ← back to photography
+            </span>
+            <span class="ph-card__meta ph-sr">{{ t.name }} · photo {{ t.index + 1 }}</span>
           </button>
-        </div>
+        </figure>
+      </div>
 
-        <div v-else class="ph-empty">
-          <span class="ph-empty__en">No Photography Yet</span>
-          <span class="ph-empty__cn">Upload photos in CMS under the Photography kind</span>
+      <div v-if="!albums.length" class="ph-empty">
+        <span class="ph-empty__en">No Photography Yet</span>
+        <span class="ph-empty__cn">Upload photos in CMS under the Photography kind</span>
+      </div>
+
+      <!-- 其他摄影师：旧版窗户墙档案页（入口之一；三点菜单里也有 ARCHIVE） -->
+      <router-link
+        v-if="!isDetail"
+        class="ph-others"
+        :to="{ name: 'photography-archive' }"
+      >OTHER PHOTOGRAPHERS <span aria-hidden="true">↗</span></router-link>
+    </section>
+
+    <div ref="veilEl" class="ph-return-veil" aria-hidden="true"></div>
+
+    <!-- ══════════ 详情：五层空间网格 ══════════ -->
+    <section
+      v-if="isDetail && activeAlbum"
+      ref="stageEl"
+      class="ph-stage"
+      :data-current-person="activePerson"
+      :data-current-index="viewIndex"
+      :data-current-photo="photo?.name"
+      @pointerdown="onStagePointerDown"
+      @pointermove="onStagePointerMove"
+      @pointerup="onStagePointerUp"
+      @pointercancel="onStagePointerUp"
+    >
+      <!-- 参考站详情无顶部 chrome：人名/计数/返回只保留给读屏与验收（sr-only） -->
+      <header class="ph-topbar ph-sr">
+        <button class="win-header__side" type="button" @click="backToIndex">← photography</button>
+        <h1 class="ph-person">{{ activeAlbum.name }}</h1>
+        <span class="ph-topbar__count">{{ counterText }}</span>
+      </header>
+
+      <div class="ph-plane">
+        <div
+          v-for="c in cells"
+          :key="c.key"
+          class="ph-cell"
+          :class="{ 'ph-cell--cur': c.cur, 'is-masked': c.cur && flightMask }"
+          :data-dc="c.dc"
+          :data-dr="c.dr"
+          :style="cellStyle(c)"
+        >
+          <!-- ⚠ 每格只用一个 <img>（不要 cur / 邻格两个分支）：
+               邻格翻到当前格时同一元素被复用，不会重建解码、闪一帧空白。 -->
+          <img
+            :ref="(el) => { if (el && c.cur) stageImgEl = el; }"
+            class="ph-photo"
+            :src="stageSrc(c)"
+            :style="photoStyle(c.person, c.index)"
+            :width="photoSize(c.person, c.index)?.width"
+            :height="photoSize(c.person, c.index)?.height"
+            :alt="c.cur ? `${c.person} — ${(photoCache.get(c.person) || [])[c.index]?.name || ''}` : ''"
+            :aria-hidden="c.cur ? null : 'true'"
+            decoding="async"
+            draggable="false"
+            @click="c.cur && onStageClick()"
+            @load="rememberPhotoSize(c.person, c.index, $event.target); measureSoon()"
+          >
         </div>
       </div>
 
-      <div ref="tipEl" class="win-tip" :class="{ visible: tip.visible }" aria-hidden="true">
-        <span class="win-tip__kicker">{{ tip.kicker }}</span>
-        <span class="win-tip__title">{{ tip.title }}</span>
+      <!-- 边缘热区：贴当前格的实测矩形，目标与首页拼贴的空间邻位一致 -->
+      <template v-if="zones">
+        <button v-if="canStep('x', -1)" class="ph-zone ph-zone--w" type="button"
+          :style="zones.w"
+          :title="neighborTitle('x', -1)"
+          :data-target-person="spatialNeighbor('x', -1)?.person"
+          :data-target-index="spatialNeighbor('x', -1)?.index"
+          data-cursor-direction="left"
+          aria-label="Previous photo" aria-keyshortcuts="ArrowLeft"
+          @pointerdown.stop
+          @click="glide('x', -1)" />
+        <button v-if="canStep('x', 1)" class="ph-zone ph-zone--e" type="button"
+          :style="zones.e"
+          :title="neighborTitle('x', 1)"
+          :data-target-person="spatialNeighbor('x', 1)?.person"
+          :data-target-index="spatialNeighbor('x', 1)?.index"
+          data-cursor-direction="right"
+          aria-label="Next photo" aria-keyshortcuts="ArrowRight"
+          @pointerdown.stop
+          @click="glide('x', 1)" />
+        <button v-if="canStep('y', -1)" class="ph-zone ph-zone--n" type="button"
+          :style="zones.n"
+          :title="neighborTitle('y', -1)"
+          :data-target-person="spatialNeighbor('y', -1)?.person"
+          :data-target-index="spatialNeighbor('y', -1)?.index"
+          data-cursor-direction="up"
+          aria-label="Previous photo" aria-keyshortcuts="ArrowUp"
+          @pointerdown.stop
+          @click="glide('y', -1)" />
+        <button v-if="canStep('y', 1)" class="ph-zone ph-zone--s" type="button"
+          :style="zones.s"
+          :title="neighborTitle('y', 1)"
+          :data-target-person="spatialNeighbor('y', 1)?.person"
+          :data-target-index="spatialNeighbor('y', 1)?.index"
+          data-cursor-direction="down"
+          aria-label="Next photo" aria-keyshortcuts="ArrowDown"
+          @pointerdown.stop
+          @click="glide('y', 1)" />
+      </template>
+
+      <footer class="ph-caption">
+        <span class="ph-caption__name">{{ captionPhoto?.name }}</span>
+        <span v-if="captionPhoto?.date" class="ph-caption__date">{{ captionPhoto.date }}</span>
+      </footer>
+    </section>
+
+    <!-- 空态 -->
+    <section v-else-if="isDetail" class="win-page">
+      <div class="ph-empty">
+        <span class="ph-empty__en">Not Found</span>
+        <span class="ph-empty__cn">No photography album for “{{ activePerson }}”</span>
+        <button class="ph-empty__back" type="button" @click="router.push({ name: 'photography' })">
+          ← back to photography
+        </button>
       </div>
     </section>
   </main>
 </template>
 
 <style scoped>
-.ph-count {
-  text-align: right;
+/* ══ 索引 ═══════════════════════════════════════════════════════════════ */
+/* 参考站首页骨架（§2/§3.4）：fixed inset-0 overflow-hidden bg-paper 的全屏画布，
+   页面上没有任何 chrome——标题、导语、计数、提示文字全部不存在 */
+.ph-catalog {
+  position: relative;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+/* 进入详情的那 ~0.5s：索引网格作为固定覆层叠在详情舞台上方淡出。
+   详情舞台自己铺着纸色底，所以视觉上就是网格渐隐到纸面。 */
+.ph-catalog.is-fading {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  pointer-events: none;
+  will-change: opacity;
+}
+
+/* 其他摄影师的入口：角落一行 mono 小字，和详情页说明文字同一档墨色 */
+.ph-others {
+  position: fixed;
+  right: 36px;
+  bottom: 24px;
+  z-index: 5;
+  pointer-events: auto;
   font-family: 'JetBrains Mono', ui-monospace, monospace;
   font-size: 11px;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--text-secondary);
+  letter-spacing: 0.12em;
+  color: color-mix(in srgb, var(--text-primary) 30%, transparent);
+  text-decoration: none;
+  transition: color 0.3s ease;
 }
 
-/* GALLERY 是 16 列（照片多、窗格小）；摄影是 4:3 横图，列数放宽一些。 */
-.win-wall.ph-wall {
-  grid-template-columns: repeat(8, minmax(0, 1fr));
-  gap: 14px;
+.ph-others:hover {
+  color: var(--text-primary);
 }
 
-/* 4:3 横窗，不用默认的 3:4 竖窗 */
-.win-wall.ph-wall .win,
-.win-wall.ph-wall .win--empty,
-.win-wall.ph-wall .win-gap {
-  aspect-ratio: 4 / 3;
+@media (max-width: 700px) {
+  .ph-others {
+    right: 18px;
+    bottom: 16px;
+  }
+}
+.ph-return-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+  background: var(--bg);
+  opacity: 0;
+}
+.ph-catalog.is-return-locked .ph-grid-box,
+.ph-catalog.is-return-locked .ph-grid {
+  cursor: default !important;
+  user-select: none;
 }
 
-.ph-window__label {
+/* 视觉隐藏但保留给读屏与验收脚本 */
+.ph-sr {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.ph-grid-box {
+  position: relative;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--bg);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ph-grid-box.is-live {
+  cursor: grab;
+}
+
+.ph-grid-box.is-failed {
+  height: 0;
+}
+
+/* 首次进场的逐格显现在 worker 的 shader 里做（mode 3），画布本身不做动画：
+   索引进出详情靠 v-show 切换，画布一旦重显就会重播 CSS 动画。 */
+.ph-grid-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* DOM 回退拼贴：参考站 §3.4 降级分支——inset-0 overflow-auto 的同款几何图块网格 */
+.ph-grid {
+  --ph-cols: 7;
+  --ph-gap: calc(100% * (64 / 216) / var(--ph-cols));
   position: absolute;
-  left: 3px;
-  bottom: 3px;
-  z-index: 4;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 4px 7px;
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: none;
+  padding: 84px 24px 24px;
+  display: grid;
+  grid-template-columns: repeat(var(--ph-cols), minmax(0, 1fr));
+  gap: var(--ph-gap);
+  align-content: start;
+}
+
+/* author 的 display:grid 优先级高于 UA 的 [hidden]{display:none}——
+   不上这条，worker 接管后回退层会继续叠在 WebGL 画布下面露出第二套照片 */
+.ph-grid[hidden] {
+  display: none;
+}
+
+@media (max-width: 1023px) {
+  .ph-grid { --ph-cols: 5; }
+}
+
+@media (max-width: 639px) {
+  .ph-grid { --ph-cols: 3; }
+}
+
+.ph-card {
+  margin: 0;
+  min-width: 0;
+}
+
+.ph-card__hit {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: zoom-in;
+}
+
+.ph-card__frame {
+  display: block;
+  width: 100%;
+  aspect-ratio: 0.7616375206694393;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--text-primary) 5%, var(--bg));
+}
+
+.ph-card__img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.6s var(--ease-glide, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.ph-card__img--pending {
+  opacity: 0;
+}
+
+/* 参考站降级网格的图块只有 zoom-in 光标，没有缩放/文字反馈（§3.4） */
+
+@media (max-width: 560px) {
+  .ph-grid {
+    padding: 76px 12px 12px;
+  }
+}
+
+/* ══ 详情：五层空间网格 ════════════════════════════════════════════════ */
+.ph-no-scroll {
+  overflow: hidden;
+  height: 100dvh;
+}
+
+.ph-stage {
+  position: relative;
+  height: 100dvh;
   background: var(--bg);
   color: var(--text-primary);
-  opacity: 0;
+  /* 参考站 main：[touch-action:pinch-zoom]，平移由 pointer 事件接管 */
+  touch-action: pinch-zoom;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 顶部 chrome 不存在（参考站 §3.5）：.ph-topbar 已挂 ph-sr，只留给读屏与验收 */
+
+.ph-plane {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.ph-cell {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform;
+}
+
+.ph-cell--cur {
+  z-index: 2;
+}
+
+.ph-cell.is-masked .ph-photo {
+  visibility: hidden;
+}
+
+/* 参考站封面显示尺寸（§4.5 sizes 的显示侧对应）：尽量占 80vw×88dvh 内接框 */
+.ph-photo {
+  max-width: min(80vw, 1500px);
+  max-height: 88dvh;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  cursor: zoom-in;
+}
+
+/* 四向热区：位置由当前格的实测矩形给出；光标是参考站那种方向箭头 */
+.ph-zone {
+  position: absolute;
+  z-index: 20;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: none;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+/* 系统光标是方块光标接管前的兜底；箭头颜色必须跟着主题走，
+   否则深色主题下黑箭头压在黑底照片上看不见。 */
+.ph-zone--w { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Cpath d='M17 5 8 14l9 9' fill='none' stroke='%23000' stroke-width='1.6'/%3E%3C/svg%3E") 14 14, w-resize; }
+.ph-zone--e { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Cpath d='M11 5l9 9-9 9' fill='none' stroke='%23000' stroke-width='1.6'/%3E%3C/svg%3E") 14 14, e-resize; }
+.ph-zone--n { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Cpath d='M5 17l9-9 9 9' fill='none' stroke='%23000' stroke-width='1.6'/%3E%3C/svg%3E") 14 14, n-resize; }
+.ph-zone--s { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Cpath d='M5 11l9 9 9-9' fill='none' stroke='%23000' stroke-width='1.6'/%3E%3C/svg%3E") 14 14, s-resize; }
+
+:global(html.dark) .ph-zone--w { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Cpath d='M17 5 8 14l9 9' fill='none' stroke='%23fff' stroke-width='1.6'/%3E%3C/svg%3E") 14 14, w-resize; }
+:global(html.dark) .ph-zone--e { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Cpath d='M11 5l9 9-9 9' fill='none' stroke='%23fff' stroke-width='1.6'/%3E%3C/svg%3E") 14 14, e-resize; }
+:global(html.dark) .ph-zone--n { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Cpath d='M5 17l9-9 9 9' fill='none' stroke='%23fff' stroke-width='1.6'/%3E%3C/svg%3E") 14 14, n-resize; }
+:global(html.dark) .ph-zone--s { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Cpath d='M5 11l9 9 9-9' fill='none' stroke='%23fff' stroke-width='1.6'/%3E%3C/svg%3E") 14 14, s-resize; }
+
+/* 参考站详情的说明文字：ink-30 小字固定在左下角（bottom-6 left-9，§3.5） */
+.ph-caption {
+  position: absolute;
+  inset: auto auto 24px 36px;
+  z-index: 25;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
   pointer-events: none;
-  transition: opacity 0.2s ease;
+  /* 全局 footer{border-top;padding} 会漏进这个 <footer>，左下角因此多出一条横线 */
+  padding: 0;
+  border: 0;
+  text-align: left;
 }
 
-.ph-window:hover .ph-window__label {
-  opacity: 1;
-}
-
-.ph-window__name {
-  font-family: 'Oswald', sans-serif;
-  font-weight: 600;
-  font-size: 0.86rem;
-  line-height: 1;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-
-.ph-window__count {
+.ph-caption__name {
   font-family: 'JetBrains Mono', ui-monospace, monospace;
-  font-size: 9px;
-  letter-spacing: 0.1em;
-  color: var(--text-secondary);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: color-mix(in srgb, var(--text-primary) 30%, transparent);
 }
 
-/* 触屏没有 hover：名字常显，否则点进去之前不知道这是谁 */
-@media (hover: none) {
-  .ph-window__label { opacity: 1; }
+.ph-caption__date {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: color-mix(in srgb, var(--text-primary) 30%, transparent);
+}
+
+@media (max-width: 700px) {
+  .ph-caption { inset: auto auto 16px 18px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ph-card__img { transition: none; }
 }
 
 /* ── 空状态 ───────────────────────────────────────────────────────────── */
@@ -520,40 +2145,28 @@ onBeforeUnmount(() => {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
+</style>
 
-/* ── 响应式：列数逐档收窄，保证 4:3 窗格还能看清 ───────────────────── */
-@media (max-width: 1100px) {
-  .win-wall.ph-wall {
-    grid-template-columns: repeat(7, minmax(0, 1fr));
-    gap: 12px;
-  }
+<style>
+/* PHOTOGRAPHY 路由（索引全屏拼贴 + 详情单屏空间网格）：整站页脚挂在 main 外面，
+   会把文档撑出滚动条——参考站两种骨架都是固定视口，页脚必须让位。
+   keep-alive 下 :has(.ph-catalog) 会泄漏到其他页面，所以用生命周期挂 body 类。 */
+body.ph-immersive .site-footer {
+  display: none;
 }
 
-@media (max-width: 900px) {
-  .win-wall.ph-wall {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 10px;
-  }
+/* 参考站骨架是纯净视口：左下头像塔在这里让位。
+   音乐播放器（含进度条 / 展开遮罩）保留 —— 用户需要在摄影页也能控制音乐。 */
+body.ph-immersive .author-tower {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: opacity 0.6s ease;
 }
 
-@media (max-width: 700px) {
-  .win-wall.ph-wall {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 8px;
-  }
-}
-
-@media (max-width: 520px) {
-  .win-wall.ph-wall {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-  .win-page { padding: 96px 14px 190px; }
-  .win-header { gap: 10px; margin-bottom: 24px; }
-  .win-header__title { font-size: 1.45rem; }
-  .ph-count { display: none; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ph-window__label { transition: none; }
+/* lens 玻璃接管时（README §三 B）：WebGL canvas 就绪 → 关掉导航胶囊的 CSS 玻璃，
+   折射由 worker 的 lens shader 画在同一块画面上。 */
+.nav-pill.ph-lens-on {
+  --nav-blur: none !important;
+  background: transparent !important;
 }
 </style>

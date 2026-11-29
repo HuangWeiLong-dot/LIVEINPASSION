@@ -3,6 +3,10 @@
 //
 // 输入是路由名 + 参数 + CMS 快照，输出这一页要写进 <head> 的所有内容。
 
+import { PHOTO_OWNER, photoName } from '../data/photoUtils.js';
+
+export { PHOTO_OWNER };
+
 export const SITE = 'https://liveinpassion.me';
 export const SITE_NAME = 'LIVEINPASSION';
 export const AUTHOR = 'Huang Wei Long';
@@ -40,7 +44,11 @@ export const STATIC_PAGES = {
   },
   photography: {
     title: `Photography — ${SITE_NAME}`,
-    description: 'Photography work by Huang Wei Long, grouped by the person in the frame.',
+    description: 'An immersive collage of photography by Huang Wei Long.',
+  },
+  'photography-archive': {
+    title: `Photography · Archive — ${SITE_NAME}`,
+    description: 'Guest photography in the LIVEINPASSION archive — other photographers, one window wall.',
   },
   life: {
     title: `Life — ${SITE_NAME}`,
@@ -173,6 +181,7 @@ const STATIC_CRUMBS = {
   'me-gallery': [['Home', '/'], ['Me', '/me'], ['Gallery', '/me/gallery']],
   gallery: [['Home', '/'], ['Gallery', '/gallery']],
   photography: [['Home', '/'], ['Photography', '/photography']],
+  'photography-archive': [['Home', '/'], ['Photography', '/photography'], ['Archive', '/photography/archive']],
   life: [['Home', '/'], ['Life', '/life']],
   'me-organization': [['Home', '/'], ['Me', '/me'], ['Organization', '/me/organization']],
 };
@@ -181,11 +190,12 @@ const STATIC_CRUMBS = {
  * @param {string} name 路由名
  * @param {Record<string, any>} params 路由参数
  * @param {{slug:string,title:string,body:string,date?:string,cardDate?:string,image?:{src:string,fullSrc?:string}}[]} posts
- * @param {{kind:string,person?:string,r2Prefix?:string,name?:string,photos?:{src:string}[]}[]} albums
+ * @param {{kind:string,person?:string,r2Prefix?:string,name?:string,photos?:{src:string,filename?:string}[]}[]} albums
  */
 export function resolveSeo(name, params, posts = [], albums = []) {
   const slug = String(params?.slug || '');
   const person = String(params?.person || '');
+  const requestedPhoto = String(params?.photo || '');
   const kind = String(params?.kind || 'journal');
   const path = name === 'home' ? '/' : pathOf(name, params);
   const url = canonicalOf(path);
@@ -272,16 +282,25 @@ export function resolveSeo(name, params, posts = [], albums = []) {
         jsonLd: baseGraph(webPage('Photography', 'Photography album', url)),
       };
     }
-    const title = `${album.name || person} — Photography · ${SITE_NAME}`;
-    const description = `${album.photos.length} photographs of ${album.name || person}, shot by ${AUTHOR}.`;
-    const image = album.photos[0]?.src || defaultImage;
+    const selectedPhoto = album.photos.find((p) => photoName(p.filename) === requestedPhoto);
+    const displayPhoto = selectedPhoto || album.photos[0];
+    const photoLabel = selectedPhoto ? photoName(selectedPhoto.filename) : '';
+    const title = photoLabel
+      ? `${photoLabel} — ${album.name || person} · ${SITE_NAME}`
+      : `${album.name || person} — Photography · ${SITE_NAME}`;
+    const description = photoLabel
+      ? `${photoLabel}, a photograph of ${album.name || person} by ${AUTHOR}.`
+      : `${album.photos.length} photographs of ${album.name || person}, shot by ${AUTHOR}.`;
+    const image = displayPhoto?.src || defaultImage;
+    const crumbs = [['Home', '/'], ['Photography', '/photography'], [album.name || person, `/photography/${encodeURIComponent(person)}`]];
+    if (photoLabel) crumbs.push([photoLabel, path]);
     return {
       path,
       url,
       title,
       description,
       image,
-      preloadImage: album.photos[0]?.src,
+      preloadImage: displayPhoto?.src,
       jsonLd: baseGraph({
         ...webPage(title, description, url, 'CollectionPage'),
         about: { '@type': 'Person', name: album.name || person },
@@ -292,7 +311,39 @@ export function resolveSeo(name, params, posts = [], albums = []) {
           numberOfItems: album.photos.length,
           image: album.photos.slice(0, 8).map((p) => p.src),
         },
-      }, [['Home', '/'], ['Photography', '/photography'], [album.name || person, path]]),
+      }, crumbs),
+    };
+  }
+
+  if (name === 'photography-archive-person') {
+    const album = albums
+      .filter((a) => a.kind === 'photography' && a.photos?.length)
+      .find((a) => albumPerson(a) === person);
+    const label = album?.name || person || 'Photography';
+    const title = `${label} — Photography Archive · ${SITE_NAME}`;
+    const description = album
+      ? `${album.photos.length} photographs of ${label} in the LIVEINPASSION photography archive.`
+      : `Photography archive for ${label}.`;
+    const image = album?.photos?.[0]?.src || defaultImage;
+    return {
+      path,
+      url,
+      title,
+      description,
+      image,
+      preloadImage: album?.photos?.[0]?.src,
+      noindex: !album,
+      jsonLd: baseGraph({
+        ...webPage(title, description, url, 'CollectionPage'),
+        mainEntity: album ? {
+          '@type': 'ImageGallery',
+          name: `${label} — Photography Archive`,
+          numberOfItems: album.photos.length,
+          image: album.photos.slice(0, 8).map((p) => p.src),
+        } : undefined,
+      }, [
+        ['Home', '/'], ['Photography', '/photography'], ['Archive', '/photography/archive'], [label, path],
+      ]),
     };
   }
 
@@ -330,6 +381,7 @@ export function resolveSeo(name, params, posts = [], albums = []) {
 function pathOf(name, params) {
   const slug = String(params?.slug || '');
   const person = String(params?.person || '');
+  const photo = String(params?.photo || '');
   const kind = String(params?.kind || 'journal');
   switch (name) {
     case 'echoes': return '/echoes';
@@ -338,7 +390,9 @@ function pathOf(name, params) {
     case 'me-gallery': return '/me/gallery';
     case 'gallery': return '/gallery';
     case 'photography': return '/photography';
-    case 'photography-person': return `/photography/${encodeURIComponent(person)}`;
+    case 'photography-person': return `/photography/${encodeURIComponent(person)}${photo ? `/${encodeURIComponent(photo)}` : ''}`;
+    case 'photography-archive': return '/photography/archive';
+    case 'photography-archive-person': return `/photography/archive/${encodeURIComponent(person)}`;
     case 'life': return '/life';
     case 'life-archive': return `/life/archive/${kind}`;
     case 'me-organization': return '/me/organization';

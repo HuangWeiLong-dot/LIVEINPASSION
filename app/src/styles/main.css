@@ -256,6 +256,76 @@
             transform: none;
         }
 
+        .nav-lens-defs {
+            position: absolute;
+            width: 0;
+            height: 0;
+            overflow: hidden;
+            pointer-events: none;
+        }
+
+        .nav-lens-clip,
+        .nav-lens {
+            display: none;
+        }
+
+        @media (prefers-reduced-transparency: no-preference) {
+            @supports (filter: url(#nav-liquid-lens)) and (backdrop-filter: blur(1px)) {
+                .nav-pill.nav-liquid {
+                    --nav-surface: color-mix(in oklab, var(--bg) 24%, transparent);
+                    isolation: isolate;
+                    background: transparent;
+                    box-shadow: none;
+                    -webkit-backdrop-filter: none;
+                    backdrop-filter: none;
+                }
+
+                :root.dark .nav-pill.nav-liquid {
+                    --nav-surface: color-mix(in oklab, var(--bg) 20%, transparent);
+                }
+
+                /* Chromium 忽略 backdrop-filter 中的 URL；中层只扭曲采样到的背景。 */
+                .nav-lens-clip {
+                    position: absolute;
+                    inset: 0;
+                    z-index: 0;
+                    display: block;
+                    overflow: hidden;
+                    pointer-events: none;
+                }
+
+                .nav-lens {
+                    position: absolute;
+                    inset: 0;
+                    display: block;
+                    filter: url(#nav-liquid-lens);
+                }
+
+                .nav-lens__surface {
+                    position: absolute;
+                    inset: 0;
+                    -webkit-backdrop-filter: blur(3px) saturate(1.7);
+                    backdrop-filter: blur(3px) saturate(1.7);
+                }
+
+                /* 玻璃底色和描边不参与扭曲，保证导航轮廓始终稳定。 */
+                .nav-pill.nav-liquid::after {
+                    content: '';
+                    position: absolute;
+                    inset: 0;
+                    z-index: 0;
+                    pointer-events: none;
+                    background: var(--nav-surface);
+                    box-shadow: inset 0 0 0 1px var(--nav-border-color);
+                }
+
+                .nav-pill.nav-liquid > :not(.nav-lens-clip) {
+                    position: relative;
+                    z-index: 1;
+                }
+            }
+        }
+
         .nav-item {
             position: relative;
             z-index: 1;
@@ -577,6 +647,46 @@
             flex-direction: column;
             width: 100%;
             gap: 6px;
+        }
+
+        /* 每一行默认一个入口；PHOTO + ARCHIVE 那一行并排（"平行"），各占一半 */
+        .nav-curtain__row {
+            display: flex;
+            flex-direction: column;
+            width: 100%;
+            min-width: 0;
+        }
+
+        .nav-curtain__row.is-pair {
+            flex-direction: row;
+            gap: 6px;
+        }
+
+        .nav-curtain__row.is-pair .nav-curtain__link {
+            flex: 1 1 0;
+            min-width: 0;
+        }
+
+        .nav-curtain__row.is-pair .nav-curtain__label {
+            white-space: nowrap;
+        }
+
+        /* 并排的两个入口之间一条竖线：分成两格，而不是两个孤零零的词 */
+        .nav-curtain__row.is-pair .nav-curtain__link + .nav-curtain__link::before {
+            content: '';
+            position: absolute;
+            left: -3px;
+            top: 14%;
+            bottom: 14%;
+            width: 1px;
+            background: var(--nav-curtain-line);
+        }
+
+        /* 320–420px：一行里塞两个大词，字号要收一点，保持并排不折行 */
+        @media (max-width: 420px) {
+            .nav-curtain__row.is-pair .nav-curtain__label {
+                font-size: clamp(1.5rem, 7.2vw, 2rem);
+            }
         }
 
         .nav-curtain__link {
@@ -5078,6 +5188,14 @@
             opacity: 0;
             visibility: hidden;
             transition: opacity 0.35s ease, visibility 0s linear 0.35s;
+        }
+
+        /* 固定精选面板会横切页脚字标；带状态类以压过组件的 scoped 选择器。 */
+        html.footer-revealed .home-showcase.is-ready,
+        html.footer-revealed .home-showcase.is-collapsed {
+            opacity: 0;
+            visibility: hidden;
+            transition: opacity 0.3s ease, visibility 0s linear 0.3s;
         }
 
         @keyframes fadeInUp {

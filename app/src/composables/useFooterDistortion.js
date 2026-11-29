@@ -16,6 +16,13 @@ const RADIUS = 0.25;
 const STRENGTH = 0.15;
 const RELAX = 0.88;
 const SHIFT = 0.03;
+// 左右各留 4% 贴图余量，避免 3% 的 UV 扭曲采样越界后拉断首尾字形。
+const FIT_WIDTH = 0.92;
+
+// 1× 屏也以 1.5× 绘制，文字缩回 CSS 尺寸时由浏览器再做一次平滑滤波。
+function getPixelRatio() {
+  return Math.min(Math.max(window.devicePixelRatio || 1, 1.5), 2);
+}
 
 export async function createFooterDistortion(canvas, { getColor, onReady } = {}) {
   if (!canvas) return null;
@@ -32,13 +39,11 @@ export async function createFooterDistortion(canvas, { getColor, onReady } = {})
       canvas,
       antialias: true,
       alpha: true,
-      // canvas 里的字是"直通 alpha"（文字颜色 + 透明背景）；默认的
-      // premultipliedAlpha 会把边缘半透明像素当成已经乘过 alpha，
-      // 字边就会出现一圈毛刺/锯齿。显式关掉，让浏览器按 straight alpha 合成。
+      // 片元输出 straight alpha，关闭预乘避免半透明字边被重复相乘。
       premultipliedAlpha: false,
       powerPreference: 'high-performance',
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(getPixelRatio());
     renderer.setClearColor(0x000000, 0);
   } catch {
     return null;
@@ -66,22 +71,23 @@ export async function createFooterDistortion(canvas, { getColor, onReady } = {})
   let wordTex = null;
 
   function makeWordTexture() {
-    const w = Math.max(2, Math.round(canvas.clientWidth * Math.min(window.devicePixelRatio || 1, 2)));
-    const h = Math.max(2, Math.round(canvas.clientHeight * Math.min(window.devicePixelRatio || 1, 2)));
+    const pixelRatio = getPixelRatio();
+    const w = Math.max(2, Math.round(canvas.clientWidth * pixelRatio));
+    const h = Math.max(2, Math.round(canvas.clientHeight * pixelRatio));
     const off = document.createElement('canvas');
     off.width = w;
     off.height = h;
     const ctx = off.getContext('2d');
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = (getColor && getColor()) || '#1A1A1A';
+    ctx.fillStyle = '#fff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    // 把字标铺满整条画布：字号从大到小试，直到宽度塞得下
+    // 把字标铺满整条画布：字号从大到小试，直到宽度塞得下（见 FIT_WIDTH 的余量）
     let size = h * 1.8;
     for (; size > 8; size -= 2) {
       ctx.font = `700 ${size}px Oswald, "Arial Narrow", sans-serif`;
-      if (ctx.measureText(TEXT).width <= w * 0.98) break;
+      if (ctx.measureText(TEXT).width <= w * FIT_WIDTH) break;
     }
     ctx.font = `700 ${size}px Oswald, "Arial Narrow", sans-serif`;
     ctx.fillText(TEXT, w / 2, h * 0.52);
@@ -100,10 +106,15 @@ export async function createFooterDistortion(canvas, { getColor, onReady } = {})
     material.uniforms.uTex.value = wordTex;
   }
 
+  function updateColor() {
+    material.uniforms.uColor.value.set((getColor && getColor()) || '#1A1A1A');
+  }
+
   const material = new THREE.ShaderMaterial({
     uniforms: {
       uData: { value: dataTex },
       uTex: { value: null },
+      uColor: { value: new THREE.Color('#1A1A1A') },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -115,11 +126,14 @@ export async function createFooterDistortion(canvas, { getColor, onReady } = {})
     fragmentShader: `
       uniform sampler2D uData;
       uniform sampler2D uTex;
+      uniform vec3 uColor;
       varying vec2 vUv;
       void main() {
         // 字节贴图：0..1 解码回 -1..1
         vec2 offset = texture2D(uData, vUv).rg * 2.0 - 1.0;
-        gl_FragColor = texture2D(uTex, vUv - ${SHIFT} * offset);
+        float alpha = texture2D(uTex, vUv - ${SHIFT} * offset).a;
+        gl_FragColor = vec4(uColor, alpha);
+        #include <colorspace_fragment>
       }
     `,
   });
@@ -127,13 +141,21 @@ export async function createFooterDistortion(canvas, { getColor, onReady } = {})
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
   scene.add(quad);
 
+  let ready = false;
   function resize() {
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
     if (!w || !h) return;
+    const pixelRatio = getPixelRatio();
+    if (renderer.getPixelRatio() !== pixelRatio) renderer.setPixelRatio(pixelRatio);
     renderer.setSize(w, h, false);
     ensureTexture();
+    updateColor();
     renderer.render(scene, camera);
+    if (!ready) {
+      ready = true;
+      onReady?.();
+    }
   }
 
   // 指针：记录归一化位置和每帧速度
@@ -214,6 +236,7 @@ export async function createFooterDistortion(canvas, { getColor, onReady } = {})
 
   function redraw() {
     ensureTexture();
+    updateColor();
     renderer.render(scene, camera);
   }
 
@@ -221,7 +244,6 @@ export async function createFooterDistortion(canvas, { getColor, onReady } = {})
   resize();
   // Oswald 可能还没就绪：字体加载完再画一次，避免第一帧是回退字体
   document.fonts?.ready.then(() => redraw()).catch(() => {});
-  onReady?.();
 
   return {
     start,

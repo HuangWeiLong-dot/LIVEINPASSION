@@ -21,6 +21,9 @@ const { isDark } = useTheme();
 const el = ref(null);
 const visible = ref(false);
 const autoHot = ref(false);
+const direction = ref('');
+// 四向拖拽面（PHOTOGRAPHY 拼贴）：光标四边各出一枚箭头
+const move = ref(false);
 const finePointer = ref(false);
 const reducedMotion = ref(false);
 
@@ -65,6 +68,9 @@ function flush() {
   // 命中判定放在这一帧里做一次，不是每个 pointermove 都做：
   // 一帧里可能来好几个 move，而 closest() 要走一遍整条祖先链。
   autoHot.value = !!(hit && hit.closest && hit.closest(HOT));
+  const directionZone = hit?.closest?.('[data-cursor-direction]');
+  direction.value = directionZone?.dataset.cursorDirection || '';
+  move.value = !!(hit && hit.closest && hit.closest('[data-cursor-move]'));
   // 别人举的旗（首页人格卡 / 主体）也在这时候复核一遍：
   // 元素被摘出文档、指针挪开了，都在这条路上回收。
   readBlockCursorHot();
@@ -89,6 +95,8 @@ function onMove(event) {
 function hide() {
   visible.value = false;
   autoHot.value = false;
+  direction.value = '';
+  move.value = false;
   clearBlockCursorHot(); // 顺手把别人举的旗放下，否则会留一个放大的定格
   setHtmlClass(false);
 }
@@ -110,6 +118,8 @@ function syncMotion(event) {
 const route = useRoute();
 watch(() => route.fullPath, () => {
   autoHot.value = false;
+  direction.value = '';
+  move.value = false;
   clearBlockCursorHot();
 });
 
@@ -153,12 +163,23 @@ onBeforeUnmount(() => {
       :class="{
         'is-visible': visible,
         'is-active': blockCursorHot || autoHot,
+        'has-direction': Boolean(direction),
+        'has-move': move,
         'is-dark': isDark,
         'is-still': reducedMotion,
       }"
       aria-hidden="true"
     >
-      <span class="block-cursor__dot" />
+      <span class="block-cursor__dot">
+        <span class="block-cursor__arrow" :data-direction="direction" />
+        <!-- 可四向拖拽的面（PHOTOGRAPHY 拼贴）：方块四边各一枚箭头 -->
+        <span class="block-cursor__move">
+          <span class="block-cursor__arrow" data-direction="up" />
+          <span class="block-cursor__arrow" data-direction="down" />
+          <span class="block-cursor__arrow" data-direction="left" />
+          <span class="block-cursor__arrow" data-direction="right" />
+        </span>
+      </span>
     </div>
   </Teleport>
 </template>
@@ -178,10 +199,16 @@ onBeforeUnmount(() => {
   /* 底色变量必须**自带**，不能像别的规则那样从别处继承 —— 这个元素被 Teleport
      到 body 了，不是任何页面的后代。 */
   --block-cursor-ink: #000000; /* 亮色模式：纯黑方块 */
+  /* 箭头画在方块**外面**，颜色要对着页面底色取反：亮色主题黑箭头、暗色主题白箭头。
+     再给一层方块色的细描边，箭头压在照片上也不会糊进背景。 */
+  --block-cursor-arrow: #000000;
+  --block-cursor-arrow-halo: rgba(255, 255, 255, 0.9);
 }
 
 .block-cursor.is-dark {
   --block-cursor-ink: #ffffff; /* 暗色模式：纯白方块 */
+  --block-cursor-arrow: #ffffff;
+  --block-cursor-arrow-halo: rgba(0, 0, 0, 0.9);
 }
 
 .block-cursor.is-visible {
@@ -189,6 +216,7 @@ onBeforeUnmount(() => {
 }
 
 .block-cursor__dot {
+  position: relative;
   display: block;
   width: 10px;
   height: 10px;
@@ -197,11 +225,91 @@ onBeforeUnmount(() => {
      近黑的灰、而不是黑），明暗两个主题下都不干脆，还不如直接给死。 */
   background: var(--block-cursor-ink);
   transform: translate(-50%, -50%) scale(1);
-  transition: transform 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: transform 0.28s cubic-bezier(0.4, 0, 0.2, 1), width 0.28s cubic-bezier(0.4, 0, 0.2, 1), height 0.28s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .block-cursor.is-active .block-cursor__dot {
   transform: translate(-50%, -50%) scale(1.5);
+}
+
+.block-cursor__arrow {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  opacity: 0;
+  color: var(--block-cursor-arrow);
+  /* 描边取方块色：亮色主题黑箭头带白边、暗色主题白箭头带黑边 */
+  filter: drop-shadow(0 0 1px var(--block-cursor-arrow-halo));
+}
+
+.block-cursor__arrow::before {
+  content: '';
+  position: absolute;
+  left: 1px;
+  top: 1px;
+  width: 6px;
+  height: 6px;
+  border-top: 1.5px solid currentColor;
+  border-right: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+
+/* 箭头贴在方块外侧、朝指针要去的方向；3px 缝隙让它和方块读成一组 */
+.block-cursor__arrow[data-direction='right'] {
+  left: calc(100% + 3px);
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.block-cursor__arrow[data-direction='left'] {
+  right: calc(100% + 3px);
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.block-cursor__arrow[data-direction='up'] {
+  bottom: calc(100% + 3px);
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.block-cursor__arrow[data-direction='down'] {
+  top: calc(100% + 3px);
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.block-cursor__arrow[data-direction='left']::before { transform: rotate(-135deg); }
+.block-cursor__arrow[data-direction='up']::before { transform: rotate(-45deg); }
+.block-cursor__arrow[data-direction='down']::before { transform: rotate(135deg); }
+
+.block-cursor.has-direction .block-cursor__dot {
+  width: 22px;
+  height: 22px;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+/* ⚠ 只点亮"单一方向"那枚箭头（dot 的直接子元素）：四向箭头在 __move 里，
+   详情页 has-direction 时不能跟着一起显出来。 */
+.block-cursor.has-direction .block-cursor__dot > .block-cursor__arrow {
+  opacity: 1;
+}
+
+/* 四向拖拽面（PHOTOGRAPHY 拼贴）：方块四边各出一枚箭头，
+   沿用方向箭头的主题配色与描边，告诉用户这里可以朝任意方向拖。
+   整体比单方向箭头小一号：22px 的组成缩到 0.75，方块约 16.5px。 */
+.block-cursor__move {
+  display: contents;
+}
+
+.block-cursor.has-move .block-cursor__dot {
+  width: 22px;
+  height: 22px;
+  transform: translate(-50%, -50%) scale(0.75);
+}
+
+.block-cursor.has-move .block-cursor__move .block-cursor__arrow {
+  opacity: 1;
 }
 
 /* 关掉动效：方块照旧跟着指针走（那是 1:1 跟手，本来就不是动画），

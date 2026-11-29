@@ -89,15 +89,14 @@ function enterNoMusic() {
   enter();
 }
 
-// 字体就绪（带兜底时限）。两步缺一不可：
-//   ① 先等字体 CSS 应用上 —— 它到位之前 @font-face 根本不存在，fonts.ready 秒兑现；
-//   ② 再把首屏用到的那几款字**显式 load 一遍** —— 元素还没显示的话这些字压根没被
-//      请求过，fonts.ready 同样秒兑现（它就是"当前挂起的加载都完成了"）。
-// 最后再赛一个 2.5s 的死线：网慢时宁可让字先出来、允许跳一次，也不能一直空着。
+// 字体就绪（带兜底时限）。字体 CSS / woff2 现在随应用一起同源加载
+// （@fontsource，见 main.js），@font-face 在挂载时已经存在；这里把首屏
+// 用到的那几款字**显式 load 一遍** —— 元素还没显示的话这些字压根没被请求过，
+// document.fonts.ready 会秒兑现（它就是"当前挂起的加载都完成了"）。
+// 最后赛一个 2.5s 的死线：网慢时宁可让字先出来、允许跳一次，也不能一直空着。
 async function waitForFonts() {
   const timeout = new Promise((r) => setTimeout(r, 2500));
   const fonts = (async () => {
-    await (window.__fontCSSReady || Promise.resolve());
     const f = document.fonts;
     if (!f?.load) return;
     await Promise.all([
@@ -144,21 +143,6 @@ onBeforeUnmount(() => {
   >
     <div class="brand__bg" aria-hidden="true" />
 
-    <!-- 预载期间：已下载的封面在字背后慢慢拼成一颗圆形球（越下越多、越显） -->
-    <div
-      v-if="sitePreload.active"
-      class="brand__collage"
-      aria-hidden="true"
-      :style="{ '--collage-progress': sitePreload.progress }"
-    >
-      <span
-        v-for="(url, i) in sitePreload.loadedUrls"
-        :key="`c${i}`"
-        class="brand__collage__tile"
-      >
-        <img :src="url" alt="" decoding="async" crossorigin="anonymous" draggable="false">
-      </span>
-    </div>
     <!-- ⚠ 这行大字也要挂在 ready 上。它原来是"一直就画"，于是首屏必然先用
          兜底字体画一遍、等 Oswald 到了再换一次 —— 整屏只有这一个字，那一下很跳。
          is-ready 以前只管 ENTER 按钮，所以那套"等字体"其实没管到字。 -->
@@ -365,20 +349,21 @@ onBeforeUnmount(() => {
   --brand-ink: #ffffff;
 }
 
-/* 刷新过场的问题：句子比 LIVEINPASSION 长，允许按词折行、字号收一档 */
+/* 刷新过场的问题：**始终一行** —— 字号按视口收，长句也不折行、不超出屏幕 */
 .brand__solid.is-question {
-  width: min(88vw, 1120px);
-  font-size: clamp(1.6rem, 5.6vw, 6rem);
+  width: auto;
+  max-width: 92vw;
+  font-size: clamp(0.9rem, 4vw, 4.2rem);
   line-height: 1.06;
-  letter-spacing: 0.04em;
-  white-space: normal;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
   text-align: center;
 }
 
 @media (max-width: 768px) {
   .brand__solid.is-question {
-    width: min(90vw, 560px);
-    font-size: clamp(1.4rem, 7.4vw, 2.7rem);
+    max-width: 94vw;
+    font-size: clamp(0.85rem, 4.4vw, 2.2rem);
     letter-spacing: 0.02em;
   }
 }
@@ -510,36 +495,6 @@ onBeforeUnmount(() => {
   color: #fff;
 }
 
-/* 字背后的图片拼贴：已下载的封面拼成一颗圆形球，越下越多、越显。 */
-.brand__collage {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  display: grid;
-  grid-template-columns: repeat(9, 1fr);
-  grid-auto-rows: 1fr;
-  gap: 1px;
-  opacity: calc(0.05 + var(--collage-progress, 0) * 0.0017);
-  transform: scale(calc(0.92 + var(--collage-progress, 0) * 0.0008));
-  -webkit-mask-image: radial-gradient(circle closest-side at 50% 50%, #000 8%, rgba(0, 0, 0, 0.6) 42%, transparent 70%);
-  mask-image: radial-gradient(circle closest-side at 50% 50%, #000 8%, rgba(0, 0, 0, 0.6) 42%, transparent 70%);
-  pointer-events: none;
-  transition: opacity 0.5s ease, transform 0.5s ease;
-}
-
-.brand__collage__tile {
-  overflow: hidden;
-}
-
-.brand__collage__tile img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-  filter: grayscale(1) contrast(1.15);
-  opacity: 0.7;
-}
-
 /* 加载读数：百分比 · 数量 · 预计剩余 + SKIP */
 .brand__loadmeta {
   position: absolute;
@@ -638,8 +593,8 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: center;
   width: 100%;
-  /* 两份首尾相接；滚掉一整份的高度就是无缝回卷 */
-  animation: brand-ticker 24s linear infinite;
+  /* 两份首尾相接；滚掉一整份的高度就是无缝回卷（48s：慢到来得及读） */
+  animation: brand-ticker 48s linear infinite;
 }
 
 .brand__ticker-item {

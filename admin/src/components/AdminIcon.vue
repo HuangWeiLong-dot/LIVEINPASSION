@@ -42,6 +42,10 @@ defineProps({
       <path d="M19 6l-1 14H6L5 6" />
       <path d="M10 11v6M14 11v6" />
     </template>
+    <template v-else-if="name === 'pencil'">
+      <path d="M4 20h4l10-10a2.8 2.8 0 0 0-4-4L4 16v4" />
+      <path d="M13.5 6.5l4 4" />
+    </template>
   </svg>
 </template>
 

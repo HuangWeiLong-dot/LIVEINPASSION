@@ -39,7 +39,8 @@ onBeforeUnmount(() => registerCoverFlight(null, null));
   pointer-events: none;
   opacity: 0;
   background: transparent;
-  will-change: left, top, width, height;
+  contain: layout paint;
+  will-change: transform, opacity;
 }
 
 .cover-flight img {

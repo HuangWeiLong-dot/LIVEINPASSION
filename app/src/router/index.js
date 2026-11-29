@@ -13,6 +13,8 @@ import MeView from '../views/MeView.vue';
 import MeGalleryView from '../views/MeGalleryView.vue';
 import GalleryView from '../views/GalleryView.vue';
 import PhotographyView from '../views/PhotographyView.vue';
+import PhotographyArchiveView from '../views/PhotographyArchiveView.vue';
+import { PHOTO_OWNER } from '../data/photoUtils.js';
 import LifeView from '../views/LifeView.vue';
 import LifeArchiveView from '../views/LifeArchiveView.vue';
 import OrganizationView from '../views/OrganizationView.vue';
@@ -36,9 +38,19 @@ const routes = [
   { path: '/me', name: 'me', component: MeView },
   { path: '/me/gallery', name: 'me-gallery', component: MeGalleryView },
   { path: '/gallery', name: 'gallery', component: GalleryView },
-  // 摄影作品：索引 + 按人名分组（person 同时是 CMS 里 photography 相册的人名）
+  // 摄影作品：站主本人走沉浸式拼贴（/photography），其他摄影师走旧版窗户墙档案。
   { path: '/photography', name: 'photography', component: PhotographyView },
-  { path: '/photography/:person', name: 'photography-person', component: PhotographyView },
+  { path: '/photography/archive', name: 'photography-archive', component: PhotographyArchiveView },
+  { path: '/photography/archive/:person', name: 'photography-archive-person', component: PhotographyArchiveView },
+  {
+    path: '/photography/:person/:photo?',
+    name: 'photography-person',
+    component: PhotographyView,
+    // 老书签 /photography/HanYong 这类地址落到档案页，而不是站主页的 Not Found
+    beforeEnter: (to) => (to.params.person && to.params.person !== PHOTO_OWNER
+      ? { name: 'photography-archive-person', params: { person: to.params.person } }
+      : true),
+  },
   { path: '/life', name: 'life', component: LifeView },
   { path: '/life/archive/:kind', name: 'life-archive', component: LifeArchiveView },
   { path: '/me/organization', name: 'me-organization', component: OrganizationView },

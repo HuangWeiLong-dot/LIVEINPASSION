@@ -28,7 +28,6 @@ export const coverFlightState = reactive({
 let hostEl = null;
 let imgEl = null;
 let timeline = null;
-let rect = null;
 let meta = {};
 let safetyTimer = 0;
 
@@ -64,10 +63,16 @@ export function setCoverFlightMode(mode, slug = '') {
 
 /** 当前飞行矩形的快照（被打断时用来接着飞） */
 export function getCoverFlightRect() {
-  return rect ? { ...rect } : null;
+  return readRect();
 }
 
-/** 起飞时带过来的附加信息（自然尺寸 / 列表底色 / 来源格） */
+export async function decodeCoverFlight() {
+  const img = imgEl;
+  if (!img?.decode) return { width: 0, height: 0 };
+  await img.decode().catch(() => {});
+  return { width: img.naturalWidth || 0, height: img.naturalHeight || 0 };
+}
+
 export function getCoverFlightMeta() {
   return { ...meta };
 }
@@ -79,11 +84,10 @@ function readRect() {
 }
 
 function applyRect(r) {
-  hostEl.style.left = `${r.left}px`;
-  hostEl.style.top = `${r.top}px`;
   hostEl.style.width = `${r.width}px`;
   hostEl.style.height = `${r.height}px`;
-  rect = { left: r.left, top: r.top, width: r.width, height: r.height };
+  // 用 GSAP 自己的 transform 缓存初始化起点，避免上一次飞行的 x/y 被带到下一次。
+  gsap.set(hostEl, { x: r.left, y: r.top, force3D: true });
 }
 
 /**
@@ -117,7 +121,6 @@ export function beginCoverFlight({
   timeline?.kill();
   timeline = null;
   clearTimeout(safetyTimer);
-
   meta = {
     src,
     naturalWidth,
@@ -155,14 +158,14 @@ export function liftCoverFlightTo(targetRect, { duration = 0.24, ease = 'power1.
   if (!coverFlightState.active || !hostEl || !targetRect) return;
   timeline?.kill();
   timeline = gsap.to(hostEl, {
-    left: targetRect.left,
-    top: targetRect.top,
+    x: targetRect.left,
+    y: targetRect.top,
     width: targetRect.width,
     height: targetRect.height,
     duration,
     ease,
+    force3D: true,
     overwrite: true,
-    onUpdate: () => { rect = readRect(); },
   });
 }
 
@@ -178,8 +181,8 @@ export function animateCoverFlightTo(targetRect, { duration = 0.8, ease = 'power
   }
   timeline?.kill();
   timeline = gsap.to(hostEl, {
-    left: targetRect.left,
-    top: targetRect.top,
+    x: targetRect.left,
+    y: targetRect.top,
     width: targetRect.width,
     height: targetRect.height,
     // 归档里的非当前篇是 0.38 的预览：封面往那儿落的时候要跟着一起暗下来，
@@ -187,10 +190,9 @@ export function animateCoverFlightTo(targetRect, { duration = 0.8, ease = 'power
     opacity,
     duration,
     ease,
+    force3D: true,
     overwrite: true,
-    onUpdate: () => { rect = readRect(); },
     onComplete: () => {
-      rect = readRect();
       timeline = null;
       onComplete?.();
     },
@@ -213,10 +215,33 @@ export function installCoverFlight(router) {
     if (mode === 'enter'
       && to.name === 'echo-detail'
       && String(to.params?.slug || '') === slug) return true;
+    // PHOTOGRAPHY：slug 形如 `<person>::<photoIndex>`，入场允许跨到同一个人的相册
+    if (mode === 'enter'
+      && to.name === 'photography-person'
+      && String(slug || '').startsWith(`${to.params?.person}::`)) return true;
     // 用 route name 而不是 path：GitHub Pages 上是 /echoes/（带尾斜杠）。
-    if (mode === 'exit' && to.name === 'echoes') return true;
+    if (mode === 'exit' && (to.name === 'echoes' || to.name === 'photography')) return true;
     hideCoverFlight();
     return true;
+  });
+}
+
+/**
+ * 交接：参考站 cb().handOver() —— 飞行层 280ms 线性淡出，底下的页面同帧交还。
+ * 调用方要在调这个之前一帧把自己的图亮出来（mask 解除）。
+ */
+export function handOverCoverFlight(durationMs = 280, onComplete = null) {
+  if (!hostEl || !coverFlightState.active) {
+    onComplete?.();
+    return;
+  }
+  timeline?.kill();
+  timeline = gsap.to(hostEl, {
+    opacity: 0,
+    duration: Math.max(durationMs, 1) / 1000,
+    ease: 'none',
+    overwrite: true,
+    onComplete: () => { timeline = null; hideCoverFlight(); onComplete?.(); },
   });
 }
 
@@ -232,8 +257,9 @@ export function hideCoverFlight() {
   if (hostEl) {
     hostEl.style.display = 'none';
     hostEl.style.opacity = '0';
+    gsap.set(hostEl, { clearProps: 'transform' });
+    hostEl.style.transform = 'none';
   }
   if (imgEl) imgEl.style.transform = 'none';
-  rect = null;
   meta = {};
 }

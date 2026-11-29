@@ -30,14 +30,24 @@ const revealed = ref(false);
 const webgl = ref(false);
 
 let observer = null;
+let resizeObserver = null;
 let distortion = null;
 let creating = false;
 let disposed = false;
 let resizeTimer = 0;
 
 function onResize() {
+  updateReveal();
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => distortion?.resize(), 180);
+}
+
+function updateReveal() {
+  const spacer = revealEl.value;
+  if (!spacer) return;
+  const rect = spacer.getBoundingClientRect();
+  const height = Math.max(0, Math.min(rect.height, window.innerHeight - rect.top));
+  document.documentElement.style.setProperty('--footer-reveal', `${height}px`);
 }
 
 async function ensureDistortion() {
@@ -62,12 +72,22 @@ onMounted(() => {
     revealed.value = true;
   } else {
     observer = new IntersectionObserver(
-      (entries) => { revealed.value = entries[0]?.isIntersecting || false; },
+      (entries) => {
+        revealed.value = entries[0]?.isIntersecting || false;
+        updateReveal();
+      },
       { threshold: 0.01 }
     );
     if (revealEl.value) observer.observe(revealEl.value);
   }
+  updateReveal();
   window.addEventListener('resize', onResize);
+  window.addEventListener('scroll', updateReveal, { passive: true });
+  // PHOTOGRAPHY 会隐藏页脚，恢复显示时不一定会触发 window.resize。
+  if ('ResizeObserver' in window && bandEl.value) {
+    resizeObserver = new ResizeObserver(onResize);
+    resizeObserver.observe(bandEl.value);
+  }
   // 提前把 WebGL 字标准备好：等滚到页尾才创建的话，会先看到一帧
   // HTML 兜底字标、再被 canvas 替换 —— 那一下就是闪烁。
   requestAnimationFrame(() => { ensureDistortion(); });
@@ -86,15 +106,18 @@ watch(revealed, (visible) => {
 });
 
 watch(isDark, () => {
-  // 等 CSS 变量换完再重画字标贴图
-  requestAnimationFrame(() => distortion?.redraw());
+  // toggle() 已同步换好根类名；等下一帧会让新底色先配上旧字色，出现白底白字。
+  distortion?.redraw();
 });
 
 onBeforeUnmount(() => {
   disposed = true;
   document.documentElement.classList.remove('footer-revealed');
   observer?.disconnect();
+  resizeObserver?.disconnect();
   window.removeEventListener('resize', onResize);
+  window.removeEventListener('scroll', updateReveal);
+  document.documentElement.style.removeProperty('--footer-reveal');
   clearTimeout(resizeTimer);
   distortion?.dispose();
   distortion = null;
@@ -158,9 +181,8 @@ onBeforeUnmount(() => {
   left: 0;
   right: 0;
   bottom: 0;
-  /* 页面内容（.page，z-index 1）盖住它；但必须高于 body 背景——
-     BLOGS 页给 html/body 单独设了底色，负 z-index 会被那层底色吃掉。 */
-  z-index: 0;
+  /* 保持固定层级避免页尾跳层；未滚到的区域由裁切隐藏。 */
+  z-index: 50;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
@@ -169,6 +191,7 @@ onBeforeUnmount(() => {
   background: var(--text-primary);
   color: var(--bg);
   overflow: hidden;
+  clip-path: inset(calc(100% - var(--footer-reveal, 0px)) 0 0);
   pointer-events: none;
 }
 
@@ -184,7 +207,7 @@ onBeforeUnmount(() => {
   height: 100%;
 }
 
-/* WebGL 不可用时的兜底字标；画布就绪后藏掉 */
+/* WebGL 不可用时的兜底字标；按最宽回退字体缩放，避免无 Oswald 时裁掉两端。 */
 .site-footer__wordmark {
   position: absolute;
   inset: 0;
@@ -193,7 +216,7 @@ onBeforeUnmount(() => {
   justify-content: center;
   font-family: 'Oswald', sans-serif;
   font-weight: 700;
-  font-size: clamp(2.4rem, 13.5vw, 16rem);
+  font-size: clamp(2rem, 11.5vw, 13rem);
   line-height: 0.78;
   letter-spacing: -0.018em;
   white-space: nowrap;
@@ -220,7 +243,8 @@ onBeforeUnmount(() => {
   letter-spacing: 0.18em;
   text-transform: uppercase;
   color: var(--bg);
-  opacity: 0.68;
+  /* 暗色页脚上的 9px 灰字对比不足，提高到 0.8 同时保留次级层级。 */
+  opacity: 0.8;
   white-space: nowrap;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;

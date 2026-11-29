@@ -35,6 +35,7 @@ const {
   next,
   onImageSettled,
 } = useLightbox();
+const route = useRoute();
 const imgEl = ref(null);
 const rootEl = ref(null);
 const stageEl = ref(null);
@@ -104,6 +105,8 @@ const dateLabel = computed(() => {
   if (!item) return '';
   return item.date || photoDate(item.filename) || '';
 });
+// 照片名（CMS 里可命名/改名）：调用方没给 name 时整块不渲染，不影响其它画廊
+const nameLabel = computed(() => currentItem.value?.name || '');
 const rollKey = computed(() => `${index.value}|${dateLabel.value}`);
 const showSkeleton = computed(() => !loaded.value && !failed.value);
 const pad = (n) => String(n).padStart(2, '0');
@@ -145,6 +148,13 @@ function revealIfNeeded() {
   const key = img.getAttribute('src') || '';
   if (!key || key === revealedFor) return;
   revealedFor = key;
+  // PHOTOGRAPHY 的详情/档案里不做故障揭示：逐张翻看时每次切图都抖一遍太吵。
+  // 上一次（可能是其它画廊）留下的画布若还在舞台里，顺手摘掉，
+  // 否则它会盖在当前这张照片上 —— 灯箱是全局单例，元素不会重建。
+  if (route.name === 'photography-person' || route.name === 'photography-archive-person') {
+    stageEl.value?.querySelectorAll('.fx-glitch').forEach((node) => node.remove());
+    return;
+  }
   playGlitchReveal(img, stageEl.value);
 }
 
@@ -289,7 +299,6 @@ function onResize() {
 
 // 灯箱是全局单例：换路由时（比如从 GALLERY 直接点头部去 HOME）必须自己收起，
 // 否则大图会跟着站点一直挂着，飞行层也可能被遗留在新页面上。
-const route = useRoute();
 watch(() => route.fullPath, () => {
   if (!isOpen.value) return;
   closingFlight.value = false;
@@ -396,9 +405,10 @@ onUnmounted(() => {
         <div class="lightbox-close-area" id="lightboxCloseArea" @click="requestClose"></div>
       </div>
 
-      <!-- 照片下方：日期 + 位置。日期切换时上下滚动交换（参照 oumahi.art） -->
-      <div v-if="dateLabel" class="lightbox-meta" aria-live="polite">
-        <div class="lightbox-date">
+      <!-- 照片下方：名字 + 日期 + 计数。日期切换时上下滚动交换（参照 oumahi.art） -->
+      <div v-if="dateLabel || nameLabel" class="lightbox-meta" aria-live="polite">
+        <span v-if="nameLabel" class="lightbox-name">{{ nameLabel }}</span>
+        <div v-if="dateLabel" class="lightbox-date">
           <transition name="lb-roll">
             <span :key="rollKey" class="lightbox-date__text">{{ dateLabel }}</span>
           </transition>
@@ -419,5 +429,19 @@ onUnmounted(() => {
 
 .lightbox.is-flight .lightbox-skeleton {
   opacity: 0 !important;
+}
+
+/* 照片名：比日期暗一档，长名字截断，避免把居中的日期挤跑 */
+.lightbox-name {
+  max-width: 34vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: rgba(255, 255, 255, 0.4);
+}
+
+@media (max-width: 700px) {
+  .lightbox-name {
+    max-width: 28vw;
+  }
 }
 </style>

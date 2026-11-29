@@ -188,6 +188,12 @@ export function installPageTransition(router) {
     const readingFlow = ['life', 'life-archive'];
     if (readingFlow.includes(to.name) && readingFlow.includes(from.name)) return true;
 
+    // PHOTOGRAPHY 索引 ⇄ 详情（含换册）演的是共享封面飞行 + 层间滑行，再叠整屏
+    // 板子只会和飞行重叠。放在路由层：浏览器后退、logo、导航胶囊这些不经过
+    // 组件里 skipNextPageTransition 的路径也要豁免。
+    const photographyFlow = ['photography', 'photography-person'];
+    if (photographyFlow.includes(to.name) && photographyFlow.includes(from.name)) return true;
+
     // 字和方向都要在开演之前定下来 —— 组件的 watcher 是同步的，runId 一加它就开演。
     transitionLabel.value = sectionLabelFor(to);
     transitionQuestion.value = pickBrandQuestion();

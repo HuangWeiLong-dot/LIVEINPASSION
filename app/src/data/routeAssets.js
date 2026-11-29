@@ -12,6 +12,7 @@ import { mePhotos, mePhotoByName } from './mePhotos.js';
 import albumContent from './content/albums.json';
 import { showcaseData } from './showcase.js';
 import { useMeGallery } from '../composables/useMeGallery.js';
+import { PHOTO_OWNER, photoName } from './photoUtils.js';
 
 // 单次预取上限。18 张 ≈ 一个首屏多一点，手机上也不会把流量吃光。
 const MAX = 18;
@@ -45,6 +46,14 @@ function photographyAlbums() {
   return (albumContent.albums || []).filter(
     (a) => a.kind === 'photography' && a.photos?.length
   );
+}
+
+function ownerPhotographyAlbums() {
+  return photographyAlbums().filter((a) => personOf(a) === PHOTO_OWNER);
+}
+
+function archivePhotographyAlbums() {
+  return photographyAlbums().filter((a) => personOf(a) !== PHOTO_OWNER);
 }
 
 function personOf(album) {
@@ -127,8 +136,20 @@ export function routeAssets(to) {
       return meGalleryMonth();
 
     case 'photography':
-      // 索引页每扇窗是相册封面
-      return head(photographyAlbums().map((a) => {
+      // 沉浸式拼贴只展示站主的作品：首屏就是这批压缩图
+      return head(ownerPhotographyAlbums().flatMap((a) => (a.photos || []).map(srcOf)));
+
+    case 'photography-person': {
+      const person = String(to.params.person || '');
+      const requestedPhoto = String(to.params.photo || '');
+      const photos = photographyAlbums().find((a) => personOf(a) === person)?.photos || [];
+      const selected = photos.find((p) => photoName(p.filename) === requestedPhoto) || photos[0];
+      return head([selected, ...photos.filter((p) => p !== selected).slice(0, 2)].map(srcOf));
+    }
+
+    case 'photography-archive':
+      // 旧版窗户墙：每扇窗是相册封面（非站主）
+      return head(archivePhotographyAlbums().map((a) => {
         if (a.coverPhotoId) {
           const hit = (a.photos || []).find((p) => p.id === a.coverPhotoId);
           if (hit) return srcOf(hit);
@@ -136,10 +157,10 @@ export function routeAssets(to) {
         return srcOf((a.photos || [])[0]);
       }));
 
-    case 'photography-person': {
+    case 'photography-archive-person': {
       const person = String(to.params.person || '');
-      const album = photographyAlbums().find((a) => personOf(a) === person);
-      return head((album?.photos || []).map(srcOf));
+      const photos = archivePhotographyAlbums().find((a) => personOf(a) === person)?.photos || [];
+      return head(photos.map(srcOf), 8);
     }
 
     // home 的随机画廊要等组件挂载才知道抽了哪 12 张；LIFE 等页面没有图片；

@@ -2096,24 +2096,23 @@ onBeforeUnmount(() => {
    继承值，深色那套永远不生效。绑一个由 isDark 驱动的类就没有这个问题。 */
 .hero-concept {
   --hero-bg: #fafafa;
-  /* 次级字（人格标签、正下方那行小字）在亮色下要更实一点：
-     50% 的黑压在浅底 + 封面球上，10–11px 的小字几乎读不出来 */
-  --hero-fg: rgba(0, 0, 0, 0.68);
+  /* 小字会压在深色封面上，0.68 仍发虚；提高透明度并加粗后才稳定可读。 */
+  --hero-fg: rgba(0, 0, 0, 0.74);
   --hero-fg-strong: rgba(0, 0, 0, 0.95);
-  /* 背景主字（LIVEINPASSION）的浓度：它是底纹，但 7.5% 的黑在 #fafafa 上
-     只剩 #ececec，等于没有。亮色给到 0.16 才立得住，暗色保持原来的 7.5%。 */
-  --wordmark-opacity: 0.16;
+  /* 背景字标是底纹，但 7.5% 的黑在 #fafafa 上几乎不可见。 */
+  --wordmark-opacity: 0.18;
   --hero-noise-opacity: 0.05;
   /* 背景球的浓度。整颗球先合成、再整体乘这个不透明度 —— 卡片相互重叠时
      不会越叠越亮（参考站那种实体球才压得住主体，也不会变成一团糊影）。
-     照片是去色的，压在白底上比压在黑底上更容易"化掉"，所以亮色给到 0.38
-     （暗色 0.42，球在近黑底上要更实一点才看得出来）。 */
-  --sphere-card-opacity: 0.38;
-  --sphere-wire: rgba(0, 0, 0, 0.2);
-  --sphere-frame: rgba(0, 0, 0, 0.16);
+     照片是去色的，压在白底上比压在黑底上更容易"化掉"，所以亮色给到 0.44；
+     暗色 0.46，球在近黑底上要更实一点才看得出来。 */
+  --sphere-card-opacity: 0.44;
+  --sphere-wire: rgba(0, 0, 0, 0.24);
+  --sphere-frame: rgba(0, 0, 0, 0.2);
   --sphere-card-bg: rgba(255, 255, 255, 0.28);
-  /* 亮色底上的封面要再压暗一点才立得住（白底 + 低不透明度很容易化掉） */
-  --sphere-img-filter: grayscale(1) contrast(1.05) brightness(0.82);
+  /* 亮色底上的封面要再压暗一点才立得住（白底 + 低不透明度很容易化掉）。
+     只提 opacity 不提对比的话，封面会糊成一团灰 —— 对比度和亮度一起压。 */
+  --sphere-img-filter: grayscale(1) contrast(1.14) brightness(0.78);
   /* 球外的氛围：亮色是"纸边发白"的暗角，暗色是参考站那种黑场暗角 */
   --hero-vignette: rgba(250, 250, 250, 0.72);
   --hero-scanline: rgba(0, 0, 0, 0.01);
@@ -2152,15 +2151,18 @@ onBeforeUnmount(() => {
 
 .hero-concept.is-dark {
   --hero-bg: #000000;
-  --hero-fg: rgba(255, 255, 255, 0.52);
+  --hero-fg: rgba(255, 255, 255, 0.6);
   --hero-fg-strong: rgba(255, 255, 255, 0.95);
-  --wordmark-opacity: 0.075;
+  /* 7.5% 的白压在纯黑上只剩 #131313，字标等于没画。0.11 在暗底上
+     既看得出来是一层底纹，又不会跟主体的粒子抢注意力。 */
+  --wordmark-opacity: 0.11;
   --hero-noise-opacity: 0.042;
-  --sphere-card-opacity: 0.42;
-  --sphere-wire: rgba(255, 255, 255, 0.32);
-  --sphere-frame: rgba(255, 255, 255, 0.2);
+  --sphere-card-opacity: 0.46;
+  --sphere-wire: rgba(255, 255, 255, 0.38);
+  --sphere-frame: rgba(255, 255, 255, 0.24);
   --sphere-card-bg: rgba(0, 0, 0, 0.42);
-  --sphere-img-filter: grayscale(1) contrast(1.05);
+  /* 暗底人像本来就偏黑，只提对比度把灰雾压掉；不再压亮度，否则一整颗球全黑 */
+  --sphere-img-filter: grayscale(1) contrast(1.14);
   --hero-vignette: rgba(0, 0, 0, 0.62);
   --hero-scanline: rgba(255, 255, 255, 0.022);
 }
@@ -2245,14 +2247,14 @@ onBeforeUnmount(() => {
   display: flex;
   padding-top: 0.85rem;
   font-family: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
-  font-weight: 400;
+  font-weight: 500;
   font-size: 11px;
   letter-spacing: 0.42em;
   text-transform: uppercase;
   white-space: nowrap;
   color: var(--hero-fg);
   /* 同 .persona__label：那行小字也会压在球上 */
-  text-shadow: 0 0 4px var(--hero-bg), 0 0 10px var(--hero-bg);
+  text-shadow: 0 0 3px var(--hero-bg), 0 0 8px var(--hero-bg), 0 0 14px var(--hero-bg);
 }
 
 /* 单个字：先摆在下方、透明，进到位才实。最后一个字后面那段字距不算进宽度，
@@ -2506,12 +2508,14 @@ onBeforeUnmount(() => {
   left: 0;
   font-family: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
   font-size: 10px;
+  font-weight: 500;
   letter-spacing: 0.16em;
   text-transform: uppercase;
   white-space: nowrap;
   color: var(--hero-fg);
-  /* 人格标签压在封面球上：给一圈背景色阴影，明暗两种主题下都还读得出来 */
-  text-shadow: 0 0 4px var(--hero-bg), 0 0 10px var(--hero-bg);
+  /* 人格标签压在封面球上：给一圈背景色阴影，明暗两种主题下都还读得出来。
+     球现在更实了，晕圈也得多一层，否则笔画边缘会和照片咬在一起。 */
+  text-shadow: 0 0 3px var(--hero-bg), 0 0 8px var(--hero-bg), 0 0 14px var(--hero-bg);
   transition: color 0.35s ease;
 }
 

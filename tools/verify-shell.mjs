@@ -169,13 +169,20 @@ const check = (label, ok, detail = '') => {
     const headerHome = JSON.parse(await evaluate(`JSON.stringify((function(){
       var h = document.getElementById('header');
       var p = document.querySelector('.nav-pill');
+      var lens = p.querySelector('.nav-lens');
+      var surface = p.querySelector('.nav-lens__surface');
       var r = h.getBoundingClientRect();
       var cs = getComputedStyle(p);
+      var glass = surface ? getComputedStyle(surface) : null;
+      var tint = getComputedStyle(p, '::after');
       var cur = document.querySelector('.nav-current');
       return {
         left: Math.round(r.left), right: Math.round(innerWidth - r.right), top: Math.round(r.top),
-        pillBg: cs.backgroundColor,
-        pillBlur: cs.backdropFilter || cs.webkitBackdropFilter || 'none',
+        pillBg: tint.backgroundColor,
+        pillBlur: glass ? (glass.backdropFilter || glass.webkitBackdropFilter || 'none') : (cs.backdropFilter || cs.webkitBackdropFilter || 'none'),
+        pillFilter: cs.filter,
+        lensFilter: lens ? getComputedStyle(lens).filter : 'none',
+        tintFilter: tint.filter,
         current: cur ? cur.textContent.trim() : '',
         dots: !!document.querySelector('.nav-dots'),
         back: !!document.getElementById('backLink')
@@ -185,7 +192,7 @@ const check = (label, ok, detail = '') => {
     check('导航悬浮在顶部且水平居中', Math.abs(headerHome.left - headerHome.right) <= 1 && headerHome.top === 0, `left=${headerHome.left} right=${headerHome.right} top=${headerHome.top}`);
     check('首页不显示当前板块、没有返回键', headerHome.current === '' && headerHome.back === false, `current="${headerHome.current}" back=${headerHome.back}`);
     check('条里有三个点', headerHome.dots === true);
-    check('条面有毛玻璃或底色', headerHome.pillBlur !== 'none' || !/rgba\(0, 0, 0, 0\)/.test(headerHome.pillBg), `blur=${headerHome.pillBlur} bg=${headerHome.pillBg}`);
+    check('仅背景层应用液态扭曲，导航本体不变形', headerHome.lensFilter.includes('nav-liquid-lens') && headerHome.pillFilter === 'none' && headerHome.tintFilter === 'none' && headerHome.pillBlur !== 'none', `lens=${headerHome.lensFilter} nav=${headerHome.pillFilter} tint=${headerHome.tintFilter} blur=${headerHome.pillBlur}`);
     // 撑高页面再滚动：头部是 fixed 的悬浮条，滚动时不应该跟着走
     await evaluate(`(function () {
       var spacer = document.createElement('div');
@@ -231,9 +238,12 @@ const check = (label, ok, detail = '') => {
 
     console.log('\n跨路由不卸载:');
     await evaluate(`window.__audioEl = document.getElementById('audioPlayer'); window.__audioEl.__probe = 'kept'; document.getElementById('audioPlayer').currentTime = 1; 1`);
-    await evaluate(`window.history.pushState({}, '', '/blogs'); window.dispatchEvent(new PopStateEvent('popstate')); 1`);
-    // /blogs 会重定向到 /echoes，转场板子演完才换路由 —— 给足时间
-    for (let i = 0; i < 20 && (await evaluate(`location.pathname`)) === '/'; i++) await sleep(200);
+    // 走真实入口：三个点 → 窗帘里的 ECHOES（popstate 在这版 vue-router 上不触发导航）
+    await evaluate(`document.querySelector('.nav-dots').click(); 1`);
+    await sleep(1300);
+    await evaluate(`[...document.querySelectorAll('.nav-curtain__link')].find(function (a) { return a.textContent.trim() === 'ECHOES'; }).click(); 1`);
+    // 转场板子演完才换路由 —— 给足时间
+    for (let i = 0; i < 30 && (await evaluate(`location.pathname`)) === '/'; i++) await sleep(200);
     await sleep(600);
     const nav = JSON.parse(await evaluate(`JSON.stringify({
       path: location.pathname,
@@ -244,23 +254,56 @@ const check = (label, ok, detail = '') => {
       brandGone: !!document.querySelector('.brand.is-gone'),
       backVisible: document.getElementById('backLink') ? getComputedStyle(document.getElementById('backLink')).display : null
     })`));
-    check('已切到 /echoes 且未整页刷新', nav.path === '/echoes' && nav.sameElement === true, nav.path);
+    check('已切到 /echoes 且未整页刷新', (nav.path === '/echoes' || nav.path === '/echoes/') && nav.sameElement === true, nav.path);
     check('audio 元素身份未变、进度保留', nav.probe === 'kept' && nav.currentTime >= 0.9, `currentTime=${nav.currentTime.toFixed(2)}`);
     check('条里显示当前板块 ECHOES', nav.current === 'ECHOES', `"${nav.current}"`);
-    check('返回按钮显示', nav.backVisible === 'inline-flex', nav.backVisible);
+    // 条是 flex 容器，inline-flex 的按钮会被 blockify 成 flex
+    check('返回按钮显示', nav.backVisible === 'flex', nav.backVisible);
     check('路由切换没有重新显示首屏遮罩', nav.brandGone === true);
 
+    console.log('\n页脚层级:');
+    await evaluate(`document.querySelector('.jb-viewdrawer__handle').click(); 1`);
+    await sleep(500);
+    await evaluate(`[...document.querySelectorAll('.jb-vthumb')].find(function (b) { return b.textContent.includes('WORLD'); }).click(); 1`);
+    for (let i = 0; i < 30 && !(await evaluate(`!!document.querySelector('.bw-stage')`)); i++) await sleep(200);
+    const footerBefore = await evaluate(`(() => { const s = getComputedStyle(document.querySelector('.site-footer__fixed')); return { z: s.zIndex, visibility: s.visibility }; })()`);
+    const revealFraction = () => evaluate(`(() => {
+      const spacer = document.querySelector('.site-footer__spacer').getBoundingClientRect();
+      return Math.max(0, Math.min(1, (innerHeight - spacer.top) / spacer.height));
+    })()`);
+    await evaluate(`window.scrollTo(0, (document.documentElement.scrollHeight - innerHeight) * 0.9); 1`);
+    await sleep(300);
+    const footerNearEnd = await evaluate(`getComputedStyle(document.querySelector('.site-footer__fixed')).visibility`);
+    const footerNearZ = await evaluate(`getComputedStyle(document.querySelector('.site-footer__fixed')).zIndex`);
+    const nearEndFraction = await revealFraction();
+    check('页脚保持固定，随滚动逐步露出而不是瞬间显示', footerNearEnd === 'visible' && nearEndFraction > 0.5 && nearEndFraction < 0.99, `90%=${nearEndFraction.toFixed(2)}`);
+    await evaluate(`window.scrollTo(0, document.documentElement.scrollHeight); 1`);
+    for (let i = 0; i < 30 && !(await evaluate(`document.documentElement.classList.contains('footer-revealed')`)); i++) await sleep(200);
+    const footerWorld = JSON.parse(await evaluate(`JSON.stringify({
+      revealed: document.documentElement.classList.contains('footer-revealed'),
+      footerZ: Number(getComputedStyle(document.querySelector('.site-footer__fixed')).zIndex),
+      footerVisibility: getComputedStyle(document.querySelector('.site-footer__fixed')).visibility,
+      worldZ: Number(getComputedStyle(document.querySelector('.bw-stage')).zIndex),
+      webgl: document.querySelector('.site-footer__fixed').classList.contains('has-webgl')
+    })`));
+    check('页脚层级稳定且始终压过 WORLD 固定画布', footerWorld.revealed && footerBefore.z === footerNearZ && footerNearZ === String(footerWorld.footerZ) && footerWorld.footerZ > footerWorld.worldZ, `top=${footerBefore.z} 90%=${footerNearZ} bottom=${footerWorld.footerZ} world=${footerWorld.worldZ}`);
+    check('WORLD 页尾 WebGL 页脚已就绪', footerWorld.webgl === true);
+    check('页脚始终位于视口底部，只露出滚动对应的区域', footerBefore.visibility === 'visible' && footerWorld.footerVisibility === 'visible' && await evaluate(`document.querySelector('.site-footer__fixed').getBoundingClientRect().bottom === innerHeight`), `top=${footerBefore.visibility} bottom=${footerWorld.footerVisibility}`);
+    await evaluate(`window.scrollTo(0, 0); 1`);
+    await sleep(300);
+    check('离开页尾后裁切归零，层级不变', Number(await evaluate(`getComputedStyle(document.querySelector('.site-footer__fixed')).zIndex`)) === footerWorld.footerZ && (await revealFraction()) === 0 && await evaluate(`getComputedStyle(document.querySelector('.site-footer__fixed')).clipPath`) !== 'none', `top=${footerBefore.z}`);
+
     console.log('\n主题切换:');
-    // 点击后要等 Vue 的重渲染（微任务）落地再读按钮 class，否则读到的是旧值
-    await evaluate(`document.getElementById('themeToggle').click(); 1`);
-    await sleep(120);
+    // 主题按钮在三个点打开的窗帘里；切换走通用转场，等 <html> 真正摘掉 dark
+    await evaluate(`document.querySelector('.nav-dots').click(); 1`);
+    await sleep(1300);
+    await evaluate(`document.querySelector('.nav-curtain .nav-tool[aria-label="Toggle theme"]').click(); 1`);
+    for (let i = 0; i < 30 && (await evaluate(`document.documentElement.classList.contains('dark')`)); i++) await sleep(200);
     const toggled = JSON.parse(await evaluate(`JSON.stringify({
       html: document.documentElement.className,
-      button: document.getElementById('themeToggle').className,
       stored: localStorage.getItem('themeState')
     })`));
     check('切换后 <html> 移除 dark', !toggled.html.includes('dark'), `"${toggled.html}"`);
-    check('按钮 class 同步', !toggled.button.includes('dark'), `"${toggled.button}"`);
     check('写入 localStorage 且格式不变', toggled.stored === '{"isDark":false}', String(toggled.stored));
 
     const failed = results.filter((r) => !r.ok);

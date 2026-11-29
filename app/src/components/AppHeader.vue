@@ -27,6 +27,56 @@ const { playerVisible, togglePlayer } = useMusicPlayer();
 const { switchTheme, uiReady } = useBrandOverlay();
 const { wallHidden } = useWallPref();
 const avatar = LOCAL_ASSETS.authorAvatar;
+const lensNoise = ref(null);
+const lensDisplacement = ref(null);
+let lensFrame = 0;
+let lensEnergy = 0;
+let lensTargetEnergy = 0;
+let lensLastMove = 0;
+
+function renderLensEnergy() {
+  const scale = 14 + lensEnergy * 12;
+  const frequencyX = 0.014 + lensEnergy * 0.003;
+  const frequencyY = 0.032 + lensEnergy * 0.006;
+  lensDisplacement.value?.setAttribute('scale', scale.toFixed(2));
+  lensNoise.value?.setAttribute(
+    'baseFrequency',
+    `${frequencyX.toFixed(3)} ${frequencyY.toFixed(3)}`,
+  );
+}
+
+function animateLens() {
+  lensTargetEnergy *= 0.9;
+  lensEnergy += (lensTargetEnergy - lensEnergy) * 0.22;
+  renderLensEnergy();
+  if (lensTargetEnergy > 0.003 || Math.abs(lensTargetEnergy - lensEnergy) > 0.003) {
+    lensFrame = requestAnimationFrame(animateLens);
+    return;
+  }
+  lensEnergy = 0;
+  lensTargetEnergy = 0;
+  renderLensEnergy();
+  lensFrame = 0;
+}
+
+function kickLens() {
+  if (!lensFrame) lensFrame = requestAnimationFrame(animateLens);
+}
+
+function onLensPointerMove(event) {
+  if (event.pointerType === 'touch' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const now = performance.now();
+  const elapsed = Math.max(8, now - (lensLastMove || now - 16));
+  const speed = Math.hypot(event.movementX || 0, event.movementY || 0) / elapsed;
+  lensTargetEnergy = Math.max(lensTargetEnergy * 0.65, Math.min(1, speed * 2.4));
+  lensLastMove = now;
+  kickLens();
+}
+
+function onLensPointerLeave() {
+  lensTargetEnergy = 0;
+  kickLens();
+}
 
 const isHome = computed(() => route.path === '/');
 
@@ -36,6 +86,7 @@ const activeKey = computed(() => {
   if (p === '/') return 'home';
   if (p.startsWith('/echoes')) return 'echoes';
   if (p.startsWith('/projection')) return 'film';
+  if (p.startsWith('/photography/archive')) return 'archive';
   if (p.startsWith('/photography') || p.startsWith('/gallery')) return 'photo';
   if (p.startsWith('/life')) return 'life';
   if (p.startsWith('/me')) return 'me';
@@ -46,15 +97,34 @@ const navItems = computed(() => [
   { key: 'echoes', label: 'ECHOES', to: '/echoes' },
   { key: 'film', label: 'FILM', to: '/projection' },
   { key: 'photo', label: 'PHOTO', to: '/photography' },
+  // PHOTOGRAPHY 的另一个入口：其他摄影师的旧版窗户墙档案
+  { key: 'archive', label: 'ARCHIVE', to: '/photography/archive' },
   { key: 'life', label: 'LIFE', to: '/life' },
   { key: 'me', label: virtue.value, to: '/me' },
 ]);
 
-// 窗帘里的入口：HOME 在最前，其余是各板块。
+// 窗帘里的入口：HOME 在最前，其余是各板块（ARCHIVE 跟在 PHOTO 后面）。
 const curtainItems = computed(() => [
   { key: 'home', label: 'HOME', to: '/' },
   ...navItems.value,
 ]);
+
+// PHOTO 与 ARCHIVE 在菜单里并排占同一行（"平行"，不是上下两行），
+// 其余入口仍各自一行。delay 保留全局错峰顺序。
+const curtainRows = computed(() => {
+  const rows = [];
+  let delay = 0;
+  for (const item of curtainItems.value) {
+    const entry = { ...item, delay: delay++ };
+    const last = rows[rows.length - 1];
+    if (item.key === 'archive' && last?.length === 1 && last[0].key === 'photo') {
+      last.push(entry);
+    } else {
+      rows.push([entry]);
+    }
+  }
+  return rows;
+});
 
 // 条里跟在字标后面的当前板块（首页不显示，字标本身就是当前页）。
 const currentLabel = computed(
@@ -123,6 +193,7 @@ onMounted(() => {
 onUnmounted(() => {
   document.removeEventListener('keydown', onKeydown);
   clearTimeout(curtainTimer);
+  cancelAnimationFrame(lensFrame);
   document.documentElement.classList.remove('nav-curtain-open');
 });
 </script>
@@ -133,7 +204,27 @@ onUnmounted(() => {
     :class="{ 'is-ready': uiReady }"
     :inert="!uiReady"
   >
-    <nav class="nav-pill" aria-label="Main navigation">
+    <svg class="nav-lens-defs" aria-hidden="true" focusable="false">
+      <filter id="nav-liquid-lens" x="-15%" y="-100%" width="130%" height="300%" color-interpolation-filters="sRGB">
+        <feTurbulence ref="lensNoise" type="fractalNoise" baseFrequency="0.014 0.032" numOctaves="2" seed="11" stitchTiles="stitch" result="noise" />
+        <feGaussianBlur in="noise" stdDeviation="0.35" result="smoothNoise" />
+        <feDisplacementMap ref="lensDisplacement" in="SourceGraphic" in2="smoothNoise" scale="14" xChannelSelector="R" yChannelSelector="G" />
+      </filter>
+    </svg>
+
+    <nav
+      class="nav-pill"
+      :class="{ 'nav-liquid': route.name !== 'photography' }"
+      aria-label="Main navigation"
+      @pointermove="onLensPointerMove"
+      @pointerleave="onLensPointerLeave"
+    >
+      <span v-if="route.name !== 'photography'" class="nav-lens-clip" aria-hidden="true">
+        <span class="nav-lens">
+          <span class="nav-lens__surface" />
+        </span>
+      </span>
+
       <button
         v-if="!isHome"
         id="backLink"
@@ -203,17 +294,24 @@ onUnmounted(() => {
           <p class="nav-curtain__eyebrow">MENU</p>
 
           <nav class="nav-curtain__links" aria-label="Sections">
-            <router-link
-              v-for="(item, i) in curtainItems"
-              :key="item.key"
-              :to="item.to"
-              class="nav-curtain__link"
-              :class="{ 'is-active': activeKey === item.key }"
-              :style="{ '--i': i }"
-              @click="closeCurtain"
+            <div
+              v-for="(row, ri) in curtainRows"
+              :key="ri"
+              class="nav-curtain__row"
+              :class="{ 'is-pair': row.length > 1 }"
             >
-              <span class="nav-curtain__label">{{ item.label }}</span>
-            </router-link>
+              <router-link
+                v-for="item in row"
+                :key="item.key"
+                :to="item.to"
+                class="nav-curtain__link"
+                :class="{ 'is-active': activeKey === item.key }"
+                :style="{ '--i': item.delay }"
+                @click="closeCurtain"
+              >
+                <span class="nav-curtain__label">{{ item.label }}</span>
+              </router-link>
+            </div>
           </nav>
 
           <div class="nav-curtain__tools">

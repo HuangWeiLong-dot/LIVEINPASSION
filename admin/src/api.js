@@ -49,6 +49,7 @@ export const albumApi = {
   remove: (id) => request(`/api/admin/albums/${id}`, { method: 'DELETE' }),
   photos: (id) => request(`/api/admin/albums/${id}/photos`),
   addPhotos: (id, photos) => request(`/api/admin/albums/${id}/photos`, { method: 'POST', body: JSON.stringify({ photos }) }),
+  updatePhoto: (photoId, data) => request(`/api/admin/albums/photos/${photoId}`, { method: 'PUT', body: JSON.stringify(data) }),
   removePhoto: (photoId) => request(`/api/admin/albums/photos/${photoId}`, { method: 'DELETE' }),
   reorder: (id, orders) => request(`/api/admin/albums/${id}/photos/reorder`, { method: 'PUT', body: JSON.stringify({ orders }) }),
 };

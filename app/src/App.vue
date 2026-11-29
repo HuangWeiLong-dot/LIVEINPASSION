@@ -118,8 +118,12 @@ watch(
     if (mode === 'enter'
       && route.name === 'echo-detail'
       && String(route.params.slug || '') === slug) return;
+    // PHOTOGRAPHY：slug 形如 `<person>::<photoIndex>`，只允许跨到同一个人的详情
+    if (mode === 'enter'
+      && route.name === 'photography-person'
+      && String(slug).startsWith(`${route.params.person}::`)) return;
     // 按 name 判断：Pages 的 /echoes/ 带尾斜杠，比 path 字符串会漏掉退场飞行。
-    if (mode === 'exit' && route.name === 'echoes') return;
+    if (mode === 'exit' && (route.name === 'echoes' || route.name === 'photography')) return;
     hideCoverFlight();
   }
 );

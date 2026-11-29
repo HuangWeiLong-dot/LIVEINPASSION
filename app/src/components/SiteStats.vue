@@ -224,6 +224,8 @@ function pathName(p) {
     '/me': 'ME',
     '/me/gallery': 'ME — GALLERY',
     '/gallery': 'GALLERY',
+    '/photography': 'PHOTOGRAPHY',
+    '/photography/archive': 'PHOTOGRAPHY — ARCHIVE',
     '/life': 'LIFE',
   };
   return names[p] || String(p).replace(/^\//, '').toUpperCase();

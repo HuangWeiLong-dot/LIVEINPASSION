@@ -119,6 +119,68 @@ async function deleteAlbum() {
   }
 }
 
+// photography 上传的默认名：<人名>_<YYYYMMDD>_<序号>.<ext>。
+// 日期段让前台 photoDate() 直接解析出展示日期；序号接续相册里同前缀的最大值。
+// 用户可在格子上改名，非 photography 相册保持原始文件名。
+function defaultPhotoName(album, file, batch) {
+  if (album.kind !== 'photography') return file.name;
+  const person = personSlug(album.person || String(album.r2Prefix || '').replace(/^photography\//, '')) || 'PHOTO';
+  const now = new Date();
+  const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+  const prefix = `${person}_${ymd}_`;
+  let max = 0;
+  for (const name of [...photos.value.map((p) => p.fileName), ...batch.map((r) => r.fileName)]) {
+    if (typeof name === 'string' && name.startsWith(prefix)) {
+      const n = parseInt(name.slice(prefix.length), 10);
+      if (Number.isFinite(n)) max = Math.max(max, n);
+    }
+  }
+  const dot = file.name.lastIndexOf('.');
+  const ext = dot > 0 ? file.name.slice(dot).toLowerCase() : '.jpg';
+  return `${prefix}${String(max + 1).padStart(2, '0')}${ext}`;
+}
+
+// D1 的 created_at 是 UTC "YYYY-MM-DD HH:MM:SS"，展示按北京时间（与前台一致）
+function uploadDay(createdAt) {
+  if (!createdAt) return '';
+  const d = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(createdAt)
+    ? new Date(createdAt.replace(' ', 'T') + 'Z')
+    : new Date(createdAt);
+  if (isNaN(d)) return '';
+  const bj = new Date(d.getTime() + 8 * 3600 * 1000);
+  const p2 = (n) => String(n).padStart(2, '0');
+  return `${bj.getUTCFullYear()}.${p2(bj.getUTCMonth() + 1)}.${p2(bj.getUTCDate())}`;
+}
+
+// 行内改名
+const renamingId = ref(null);
+const renameValue = ref('');
+
+function focusRenameInput(el) {
+  if (el) {
+    el.focus();
+    el.select();
+  }
+}
+
+function startRename(photo) {
+  renamingId.value = photo.id;
+  renameValue.value = photo.fileName;
+}
+
+async function saveRename(photo) {
+  if (renamingId.value !== photo.id) return;
+  const name = renameValue.value.trim();
+  renamingId.value = null;
+  if (!name || name === photo.fileName) return;
+  try {
+    await albumApi.updatePhoto(photo.id, { fileName: name });
+    photo.fileName = name;
+  } catch (e) {
+    alert(e.message);
+  }
+}
+
 async function onFileSelect(e) {
   const files = Array.from(e.target.files);
   if (!files.length) return;
@@ -138,7 +200,7 @@ async function onFileSelect(e) {
       const compressed = await compressImage(file);
       const result = await uploadApi.upload(file, compressed, uploadType(album));
       photoRecords.push({
-        fileName: file.name,
+        fileName: defaultPhotoName(album, file, photoRecords),
         originalKey: result.original.key,
         compressedKey: result.compressed ? result.compressed.key : null,
         sortOrder: photos.value.length + photoRecords.length,
@@ -334,13 +396,30 @@ onMounted(loadAlbums);
                @pointerdown="onCellPointerDown(idx, $event)">
             <img :src="p.compressedUrl || p.originalUrl" :alt="p.fileName" draggable="false"
                  loading="lazy" decoding="async" fetchpriority="low" />
-            <span class="photo-index">{{ padIndex(idx) }}</span>
-            <button class="photo-remove" title="Remove from album" aria-label="Remove from album" @click="removePhoto(p)"><AdminIcon name="x" :size="12" /></button>
+            <div v-if="renamingId === p.id" class="photo-rename">
+              <input
+                :ref="focusRenameInput"
+                v-model="renameValue"
+                type="text"
+                aria-label="Photo name"
+                @keydown.enter.prevent="saveRename(p)"
+                @keydown.esc.prevent="renamingId = null"
+                @blur="saveRename(p)"
+              />
+            </div>
+            <template v-else>
+              <span class="photo-name">{{ p.fileName }}</span>
+              <span class="photo-index">
+                {{ padIndex(idx) }}<template v-if="uploadDay(p.createdAt)"> · {{ uploadDay(p.createdAt) }}</template>
+              </span>
+              <button class="photo-rename-btn" title="Rename photo" aria-label="Rename photo" @click="startRename(p)"><AdminIcon name="pencil" :size="12" /></button>
+              <button class="photo-remove" title="Remove from album" aria-label="Remove from album" @click="removePhoto(p)"><AdminIcon name="x" :size="12" /></button>
+            </template>
           </div>
         </div>
 
         <div v-if="photos.length" class="drag-hint">
-          Drag to reorder (long-press on touch) — order is saved automatically
+          Drag to reorder (long-press on touch) — pencil renames · number & date = photo order / upload day
         </div>
       </section>
     </div>
@@ -561,6 +640,73 @@ onMounted(loadAlbums);
   letter-spacing: 0.1em;
   color: var(--text-secondary);
 }
+
+/* 照片名（可改名）：桌面悬停才显示，免得整墙都是文字 */
+.photo-name {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  max-width: calc(100% - 30px);
+  padding: 1px 6px;
+  background: var(--bg);
+  font-family: var(--font-mono);
+  font-size: 0.48rem;
+  line-height: 1.5;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+.photo-cell:hover .photo-name { opacity: 1; }
+
+.photo-rename {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 4;
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+}
+.photo-rename input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  border: 0;
+  background: transparent;
+  padding: 5px 6px;
+  font-family: var(--font-mono);
+  font-size: 0.55rem;
+  letter-spacing: 0.04em;
+  color: var(--text-primary);
+}
+.photo-rename input:focus { outline: none; }
+
+.photo-rename-btn {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  z-index: 3;
+  width: 24px;
+  height: 24px;
+  border: none;
+  background: var(--bg);
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: background-color 0.2s ease, color 0.2s ease, opacity 0.2s ease;
+}
+.photo-cell:hover .photo-rename-btn { opacity: 1; }
+.photo-rename-btn:focus-visible { opacity: 1; }
+.photo-rename-btn:hover { background: var(--text-primary); color: var(--bg); }
 .photo-remove {
   position: absolute;
   top: 0;
@@ -595,6 +741,15 @@ onMounted(loadAlbums);
     color: #fff;
     border-radius: 0 0 0 44px;
   }
+  .photo-rename-btn {
+    opacity: 1;
+    width: 44px;
+    height: 44px;
+    background: rgba(0, 0, 0, 0.45);
+    color: #fff;
+    border-radius: 44px 0 0 0;
+  }
+  .photo-name { opacity: 1; max-width: calc(100% - 50px); }
   .photo-cell:hover img { transform: none; }
 }
 

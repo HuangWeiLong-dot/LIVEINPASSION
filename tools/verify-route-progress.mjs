@@ -180,13 +180,24 @@ const consoleErrors = [];
 
     imageHits.length = 0;
     clickAt = Date.now();
-    const clicked = await evaluate(`(() => {
-      const a = document.querySelector('a[href="/echoes"]');
+    // 00187bf 之后板块链接都在幕布菜单里：先开三点菜单再点链接
+    const navTo = async (href) => evaluate(`(() => {
+      const a = document.querySelector('.nav-curtain a[href="${href}"]') || document.querySelector('a[href="${href}"]');
       if (!a) return false;
       window.__clickAt = performance.now();
       a.click();
       return true;
     })()`);
+    const openMenu = async () => {
+      await evaluate(`(() => {
+        const d = document.querySelector('.nav-dots') || document.querySelector('.menu-toggle');
+        if (d && d.getAttribute('aria-expanded') !== 'true') d.click();
+        return 1;
+      })()`);
+      await sleep(700);
+    };
+    await openMenu();
+    const clicked = await navTo('/echoes');
     check('找到并点击了 ECHOES 导航', clicked);
     // SPA 导航不会触发 frameNavigated，等转场（板书 + 滑走约 1.4s）走完
     await sleep(3200);
@@ -240,7 +251,8 @@ const consoleErrors = [];
         await sleep(35);
       }
     })();
-    await evaluate(`document.querySelector('a[href="/photography"]').click()`);
+    await openMenu();
+    await evaluate(`document.querySelector('.nav-curtain a[href="/photography"], a[href="/photography"]').click()`);
     await sleep(260);
     const lightBg = await evaluate(`(() => {
       document.documentElement.classList.remove('dark');
@@ -260,43 +272,58 @@ const consoleErrors = [];
     check('PHOTO 导航期间条子可见（主题采样有效）', sawThemeBar);
     check('亮/暗主题下条子颜色不同', Boolean(lightBg) && lightBg !== darkBg, `${lightBg} / ${darkBg}`);
 
-    // ── 4. 预取时机：PHOTO 索引 → 某位摄影师的详情页 ────────────────────
-    // 这组照片首页 Hero 不会加载，点击前不可能在缓存里。
-    // 若在点击后 600ms 内就出现整组照片的请求，说明预取发生在转场板子底下，
-    // 而不是等新页面挂载后由页面自己开始下载。
-    console.log('\n预取时机:');
+    // ── 4. 摄影流：索引 ⇄ 详情是页面内飞行，不出现顶部加载条 ──────────────
+    // 图片预取由 PhotographyView 自己负责（封面飞行前解码 + 详情挂载后预取
+    // 当前/邻格）。路由层再演一遍进度条，只会让每次翻照片都像重新加载页面。
+    console.log('\n摄影流（页面内切换）:');
     let hasWindow = false;
     for (let i = 0; i < 40 && !hasWindow; i++) {
-      hasWindow = await evaluate(`Boolean(document.querySelector('.ph-window'))`);
+      hasWindow = await evaluate(`Boolean(document.querySelector('.ph-card__hit'))`);
       if (!hasWindow) await sleep(150);
     }
+    const photoSamples = [];
+    let photoSampling = true;
+    const photoSampler = (async () => {
+      while (photoSampling) {
+        try { photoSamples.push(await evaluate(SNAPSHOT)); } catch {}
+        await sleep(35);
+      }
+    })();
     const enteredDetail = await evaluate(`(() => {
-      const b = document.querySelector('.ph-window');
+      const b = document.querySelector('.ph-card__hit');
       if (!b) return false;
       window.__clickAt = performance.now();
       b.click();
       return true;
     })()`);
-    await sleep(2600);
+    await sleep(2200);
+    photoSampling = false;
+    await photoSampler;
+    const barSeen = photoSamples.filter((s) => s && !s.missing && s.visible);
+    check('摄影索引 → 详情：不出现顶部加载条', enteredDetail && barSeen.length === 0,
+      `${barSeen.length} 帧可见`);
+
     const detailStats = await evaluate(`(() => {
       const clickAt = window.__clickAt || 0;
       const entries = performance.getEntriesByType('resource')
         .filter((e) => e.name.includes('/img/photography'))
         .map((e) => ({ i: e.initiatorType, t: Math.round(e.startTime) }));
       return {
+        path: location.pathname,
+        stage: Boolean(document.querySelector('.ph-stage')),
         total: entries.length,
         early: entries.filter((e) => e.t >= clickAt - 20 && e.t - clickAt < 600).length,
-        earlyImg: entries.filter((e) => e.i === 'img' && e.t >= clickAt - 20 && e.t - clickAt < 600).length,
         clickAt: Math.round(clickAt),
       };
     })()`);
-    check('进入摄影师详情：点击后 600ms 内开始预取整组照片',
-      enteredDetail && detailStats.early >= 6,
-      `${detailStats.early} 条（其中 new Image 预取 ${detailStats.earlyImg} 条）`);
+    check('详情页自己开始预取照片（不依赖进度条）',
+      enteredDetail && detailStats.stage && detailStats.total >= 3,
+      `${detailStats.total} 条（点击后 600ms 内 ${detailStats.early} 条）`);
 
     // ── 5. 无图片路由：条子退化成导航指示器，也要出现并收尾 ──────────────
     console.log('\n无图页面:');
-    await evaluate(`document.querySelector('a[href="/projection"]').click()`);
+    await openMenu();
+    await evaluate(`document.querySelector('.nav-curtain a[href="/projection"], a[href="/projection"]').click()`);
     const noAssetSamples = [];
     for (let i = 0; i < 55; i++) {
       try { noAssetSamples.push(await evaluate(SNAPSHOT)); } catch {}
