@@ -13,6 +13,7 @@
 // BLOGS 轨道和文章详情是固定全屏布局，没有可滚动的抽屉，用 compact 变体：
 // 字标和三句 Be 直接排成行内小字。
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { createFooterDistortion } from '../composables/useFooterDistortion.js';
 import { useTheme } from '../composables/useTheme.js';
 
@@ -23,6 +24,7 @@ const props = defineProps({
 const SLOGANS = ['Be Brave.', 'Be Genuine.', 'Be Humble.'];
 
 const { isDark } = useTheme();
+const route = useRoute();
 const revealEl = ref(null);
 const bandEl = ref(null);
 const canvasEl = ref(null);
@@ -92,6 +94,17 @@ onMounted(() => {
   // HTML 兜底字标、再被 canvas 替换 —— 那一下就是闪烁。
   requestAnimationFrame(() => { ensureDistortion(); });
 });
+
+// 换页瞬间先把抽屉收起：上一个页面滚到底时的 --footer-reveal 会被新页面
+// 第一帧直接继承，底部会闪出一条已经拉开的页脚（reduced-motion / 没板子时最明显）。
+// flush:'sync' 让它在路由提交、新页面绘制之前生效；DOM 换完再重新量一次。
+watch(() => route.fullPath, () => {
+  document.documentElement.style.setProperty('--footer-reveal', '0px');
+  document.documentElement.classList.remove('footer-revealed');
+  revealed.value = false;
+  distortion?.stop();
+  requestAnimationFrame(() => updateReveal());
+}, { flush: 'sync' });
 
 watch(revealed, (visible) => {
   if (props.compact) return;

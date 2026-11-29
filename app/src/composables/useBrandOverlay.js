@@ -113,6 +113,7 @@ export function useBrandOverlay() {
     // 选了 LIVE IN PASSION：先把全站图片拉下来，进度条画在首屏那行字上。
     // 这一步**挡在入场动画之前** —— 用户要的就是"下完再进"，避免浏览时逐张卡。
     // 刷新过场是自动的、没有用户选择，不再预载（缓存通常也已经有了）。
+    // 强制刷新绕过缓存时，靠 worker 自己加大并发把拼贴拉起来（见 grid.worker.js）。
     if (!refreshMode.value && preloadOn.value) {
       phase.value = 'loading';
       try {

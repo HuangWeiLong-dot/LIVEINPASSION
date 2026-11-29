@@ -405,7 +405,12 @@ const FILTER_IN_REDUCED = { scatter: 0, fade: 0.2 };     // et
 const UPLOAD_IDLE = 4;          // it：空闲帧上传张数
 const UPLOAD_DRAG = 1;          // st：拖拽中
 const UPLOAD_BUDGET = 4;        // rt：帧内上传时间预算 ms
-const MAX_TEXTURE_LOADS = 3;
+// 首屏一次并发拉 6 张：强制刷新（浏览器缓存被绕过）时 26 张压缩图只靠 worker
+// 自己下，并发 3 会让拼贴空白很久；6 能明显缩短首帧等待，内存也还稳。
+const MAX_TEXTURE_LOADS = 6;
+// 拼贴纹理的二级缓存。**强制刷新会绕过 HTTP 缓存，但不会清 Cache Storage**：
+// 第一次打开后把图片存进来，之后 Ctrl+F5 也能立即拿到纹理，而不是空白等网络。
+const TEXTURE_CACHE = 'lip-grid-textures-v1';
 const TEXTURE_DECODE_MAX = 1024;
 const REBUILD_DELAY = 80;
 const BAR_SETTLE = 50;          // T
@@ -771,11 +776,33 @@ class Engine {
   async loadTexture(entry, priority) {
     entry.requested = true;
     const generation = this.textureGeneration;
+    let blob = null;
+    // 先查 Cache Storage：硬刷新（绕过 HTTP 缓存）时这里还能命中上次的纹理
+    try {
+      const store = typeof caches !== 'undefined' ? await caches.open(TEXTURE_CACHE) : null;
+      const hit = store ? await store.match(entry.src) : null;
+      if (hit) blob = await hit.blob();
+    } catch {
+      blob = null;
+    }
+    if (!blob) {
+      try {
+        const res = await fetch(entry.src, { priority });
+        if (!res.ok) return;
+        if (typeof caches !== 'undefined') {
+          // ⚠ clone 必须**先**做：等 blob() 读完再 clone 会因 body 已 disturbed 而抛错。
+          const copy = res.clone();
+          caches.open(TEXTURE_CACHE)
+            .then((store) => store.put(entry.src, copy))
+            .catch(() => {});
+        }
+        blob = await res.blob();
+      } catch {
+        return;
+      }
+    }
     let bitmap = null;
     try {
-      const res = await fetch(entry.src, { priority });
-      if (!res.ok) return;
-      const blob = await res.blob();
       // 只解码到格子纹理的两倍边长，避免 9MP 原图全部驻留 Worker。
       const decodeWidth = Math.min(TEXTURE_DECODE_MAX, Math.ceil(Math.max(this.layout.tileW, this.layout.tileH) * this.dpr * this.supersample * 2));
       try {
@@ -783,7 +810,9 @@ class Engine {
       } catch {
         bitmap = await createImageBitmap(blob);
       }
-    } catch { return; }
+    } catch {
+      return;
+    }
     if (entry.disposed || generation !== this.textureGeneration) { bitmap?.close(); return; }
     this.uploadQueue.push({ entry, image: bitmap });
     this.invalidate();

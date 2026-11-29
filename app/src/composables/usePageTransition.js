@@ -167,6 +167,15 @@ export async function waitForSwap(from, capMs = 1500) {
  *
  * @param {import('vue-router').Router} router
  */
+// 页脚抽屉：上一个页面滚到底时的 --footer-reveal 会被新页面第一帧继承，
+// 底部会闪出一条已经拉开的页脚（reduced-motion / 没板子时最明显）。
+// 在"新页面即将挂载"这一刻先收拢，页脚挂载后的 IntersectionObserver 会重新量。
+function resetFooterDrawer() {
+  const root = document.documentElement;
+  root.style.setProperty('--footer-reveal', '0px');
+  root.classList.remove('footer-revealed');
+}
+
 export function installPageTransition(router) {
   router.beforeEach(async (to, from) => {
     // 首屏那次导航没有 from（START_LOCATION）—— 那一段由品牌遮罩负责
@@ -174,11 +183,15 @@ export function installPageTransition(router) {
     // 跳过标记必须在其它 early-return **之前**消耗，否则会漏到下一次导航
     if (skipOnce) {
       skipOnce = false;
+      resetFooterDrawer();
       return true;
     }
     // 点同一个链接（含重复点当前页）：没有画面切换，别演
     if (to.fullPath === from.fullPath) return true;
-    if (prefersReducedMotion()) return true;
+    if (prefersReducedMotion()) {
+      resetFooterDrawer();
+      return true;
+    }
 
     // LIFE ↔ 归档是同一条阅读流：从总览点归档卡片、或在归档内切 tab 都不演
     // 整屏板子。归档页自己有即时反馈（缓存 + 悬停预取），再盖一层 ARCHIVE
@@ -186,13 +199,19 @@ export function installPageTransition(router) {
     // ⚠ 放在路由层而不是组件的 @click 里：router-link 的内部 click 与 @click
     //   谁先跑并不稳定，靠 skipNextPageTransition 有可能来不及置位。
     const readingFlow = ['life', 'life-archive'];
-    if (readingFlow.includes(to.name) && readingFlow.includes(from.name)) return true;
+    if (readingFlow.includes(to.name) && readingFlow.includes(from.name)) {
+      resetFooterDrawer();
+      return true;
+    }
 
     // PHOTOGRAPHY 索引 ⇄ 详情（含换册）演的是共享封面飞行 + 层间滑行，再叠整屏
     // 板子只会和飞行重叠。放在路由层：浏览器后退、logo、导航胶囊这些不经过
     // 组件里 skipNextPageTransition 的路径也要豁免。
     const photographyFlow = ['photography', 'photography-person'];
-    if (photographyFlow.includes(to.name) && photographyFlow.includes(from.name)) return true;
+    if (photographyFlow.includes(to.name) && photographyFlow.includes(from.name)) {
+      resetFooterDrawer();
+      return true;
+    }
 
     // 字和方向都要在开演之前定下来 —— 组件的 watcher 是同步的，runId 一加它就开演。
     transitionLabel.value = sectionLabelFor(to);
@@ -204,6 +223,7 @@ export function installPageTransition(router) {
     transitionRunId.value = runId;
 
     await wait(IN_MS + labelTiming(transitionLabel.value).total);
+    resetFooterDrawer();
     return true;
   });
 
