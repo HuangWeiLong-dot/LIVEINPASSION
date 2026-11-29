@@ -96,7 +96,8 @@ function albumPhotos(album) {
       filename: p.filename,
       src: p.src,
       fullSrc: p.fullSrc,
-      date: photoDate(p.filename) || uploadDate(p.createdAt),
+      // 上传日期是权威值（改名也不会变）；旧快照没有 createdAt 时退回文件名里的日期
+      date: uploadDate(p.createdAt) || photoDate(p.filename),
       name: photoName(p.filename),
       index: i,
     })));

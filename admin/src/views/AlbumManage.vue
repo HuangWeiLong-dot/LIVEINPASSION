@@ -14,12 +14,41 @@ const error = ref('');
 
 // 新建相册
 const showNewAlbum = ref(false);
-const newAlbum = ref({ r2Prefix: '', name: '', kind: 'friend', person: '' });
+const newAlbum = ref({ r2Prefix: '', name: '', kind: 'friend', person: '', role: 'guest' });
+
+// 前台已把摄影拆成两个入口：
+//   MAIN  = 站主本人，进 /photography（沉浸式拼贴）
+//   GUEST = 其他人，进 /photography/archive（旧版窗户墙）
+// 站主相册全局只能有一个；这里用 role 在新建时把它区分开。
+const PHOTO_OWNER = 'HuangWeiLong';
+
+function albumPersonOf(album) {
+  return album?.person || String(album?.r2Prefix || '').replace(/^photography\//, '');
+}
+
+function isOwnerPhotography(album) {
+  return album?.kind === 'photography' && albumPersonOf(album) === PHOTO_OWNER;
+}
+
+const hasOwnerAlbum = computed(() => albums.value.some(isOwnerPhotography));
 
 // photography 相册：人名既是 /photography/:person 的路由段，也是 R2 子目录。
 // 填人名时自动把 R2 Prefix 拼成 photography/<人名>，用户仍可手动改。
 function personSlug(value) {
   return String(value || '').trim().replace(/\s+/g, '');
+}
+
+function onRoleChange() {
+  if (newAlbum.value.role === 'main') {
+    newAlbum.value.person = PHOTO_OWNER;
+    if (!newAlbum.value.name.trim()) newAlbum.value.name = PHOTO_OWNER;
+    return;
+  }
+  // 从 MAIN 切回 GUEST：把自动填进去的站主人名让出来，等用户填别人
+  if (newAlbum.value.person === PHOTO_OWNER) {
+    newAlbum.value.person = '';
+    newAlbum.value.r2Prefix = '';
+  }
 }
 
 watch(
@@ -30,6 +59,17 @@ watch(
     if (slug) newAlbum.value.r2Prefix = `photography/${slug}`;
   }
 );
+
+// 切到 photography 时给个合理默认：已有站主相册就只能建 GUEST，否则默认 MAIN
+watch(() => newAlbum.value.kind, (kind) => {
+  if (kind !== 'photography') return;
+  if (hasOwnerAlbum.value) {
+    newAlbum.value.role = 'guest';
+    return;
+  }
+  newAlbum.value.role = 'main';
+  onRoleChange();
+});
 
 // 上传前缀：photography 相册把照片写进 photography/<人名>/<yyyyMM>/，
 // 和相册的 r2Prefix 对齐；其它相册沿用原来的 album / me。
@@ -91,13 +131,24 @@ function selectAlbum(album) {
 async function createAlbum() {
   try {
     const payload = { ...newAlbum.value };
+    delete payload.role;
     if (payload.kind === 'photography') {
-      if (!payload.person.trim()) { alert('Person is required for photography albums'); return; }
-      if (!payload.r2Prefix.trim()) payload.r2Prefix = `photography/${personSlug(payload.person)}`;
-      if (!payload.name.trim()) payload.name = payload.person.trim();
+      if (newAlbum.value.role === 'main') {
+        if (hasOwnerAlbum.value) { alert('Main photography album already exists'); return; }
+        payload.person = PHOTO_OWNER;
+        payload.name = payload.name.trim() || PHOTO_OWNER;
+        payload.r2Prefix = `photography/${PHOTO_OWNER}`;
+      } else {
+        const slug = personSlug(payload.person);
+        if (!slug) { alert('Person is required for guest photography albums'); return; }
+        if (slug === PHOTO_OWNER) { alert(`${PHOTO_OWNER} must use the MAIN role`); return; }
+        payload.person = payload.person.trim();
+        if (!payload.r2Prefix.trim()) payload.r2Prefix = `photography/${slug}`;
+        if (!payload.name.trim()) payload.name = payload.person;
+      }
     }
     const res = await albumApi.create(payload);
-    newAlbum.value = { r2Prefix: '', name: '', kind: 'friend', person: '' };
+    newAlbum.value = { r2Prefix: '', name: '', kind: 'friend', person: '', role: 'guest' };
     showNewAlbum.value = false;
     await loadAlbums();
     activeAlbumId.value = res.id;
@@ -152,9 +203,17 @@ function uploadDay(createdAt) {
   return `${bj.getUTCFullYear()}.${p2(bj.getUTCMonth() + 1)}.${p2(bj.getUTCDate())}`;
 }
 
-// 行内改名
+// 行内改名：后缀（扩展名）属于文件身份，不允许改。
+// 输入框只编辑主体名；后缀作为固定尾巴展示，保存时由系统拼回去。
 const renamingId = ref(null);
 const renameValue = ref('');
+const renameExt = ref('');
+
+function splitPhotoName(fileName) {
+  const name = String(fileName || '');
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? { base: name.slice(0, dot), ext: name.slice(dot) } : { base: name, ext: '' };
+}
 
 function focusRenameInput(el) {
   if (el) {
@@ -164,15 +223,22 @@ function focusRenameInput(el) {
 }
 
 function startRename(photo) {
+  const { base, ext } = splitPhotoName(photo.fileName);
   renamingId.value = photo.id;
-  renameValue.value = photo.fileName;
+  renameValue.value = base;
+  renameExt.value = ext;
 }
 
 async function saveRename(photo) {
   if (renamingId.value !== photo.id) return;
-  const name = renameValue.value.trim();
+  const ext = renameExt.value;
+  let base = renameValue.value.trim();
+  // 用户在主体里手打了 ".jpg / .png" 一类尾巴：去掉，后缀始终以原文件为准
+  if (ext) base = base.replace(/\.[A-Za-z0-9]+$/, '').trim();
   renamingId.value = null;
-  if (!name || name === photo.fileName) return;
+  if (!base) return;
+  const name = `${base}${ext}`;
+  if (name === photo.fileName) return;
   try {
     await albumApi.updatePhoto(photo.id, { fileName: name });
     photo.fileName = name;
@@ -321,8 +387,14 @@ onMounted(loadAlbums);
           </select>
         </div>
         <div v-if="newAlbum.kind === 'photography'">
-          <label class="field-label">04 / Person</label>
-          <input v-model="newAlbum.person" placeholder="Han Yong" />
+          <label class="field-label">04 / Person & Role</label>
+          <div class="role-person">
+            <select v-model="newAlbum.role" @change="onRoleChange">
+              <option value="main" :disabled="hasOwnerAlbum">MAIN · /photography</option>
+              <option value="guest">GUEST · /photography/archive</option>
+            </select>
+            <input v-model="newAlbum.person" :disabled="newAlbum.role === 'main'" placeholder="Han Yong" />
+          </div>
         </div>
         <div class="new-album-actions">
           <button class="btn btn-primary" @click="createAlbum">Create</button>
@@ -344,6 +416,11 @@ onMounted(loadAlbums);
           <span class="album-item__body">
             <span class="album-item__name">{{ a.name }}</span>
             <span class="album-item__meta">{{ a.r2Prefix }} · {{ a.kind }}</span>
+            <span
+              v-if="a.kind === 'photography'"
+              class="album-item__badge"
+              :class="{ 'is-main': isOwnerPhotography(a) }"
+            >{{ isOwnerPhotography(a) ? 'MAIN' : 'ARCHIVE' }}</span>
           </span>
         </button>
         <div v-if="!albums.length" class="album-index__empty">No albums yet</div>
@@ -355,6 +432,9 @@ onMounted(loadAlbums);
           <div class="album-title">
             <span class="album-title-name">{{ activeAlbum.name }}</span>
             <span class="album-title-count">{{ photos.length }} Photos</span>
+            <span v-if="activeAlbum.kind === 'photography'" class="album-title-route">
+              {{ isOwnerPhotography(activeAlbum) ? '/photography · main' : '/photography/archive · guest' }}
+            </span>
           </div>
           <div class="album-toolbar-actions">
             <label class="btn btn-primary" :class="{ 'is-uploading': uploading }">
@@ -401,11 +481,12 @@ onMounted(loadAlbums);
                 :ref="focusRenameInput"
                 v-model="renameValue"
                 type="text"
-                aria-label="Photo name"
+                aria-label="Photo name (extension is fixed)"
                 @keydown.enter.prevent="saveRename(p)"
                 @keydown.esc.prevent="renamingId = null"
                 @blur="saveRename(p)"
               />
+              <span v-if="renameExt" class="photo-rename-ext" aria-hidden="true">{{ renameExt }}</span>
             </div>
             <template v-else>
               <span class="photo-name">{{ p.fileName }}</span>
@@ -419,7 +500,7 @@ onMounted(loadAlbums);
         </div>
 
         <div v-if="photos.length" class="drag-hint">
-          Drag to reorder (long-press on touch) — pencil renames · number & date = photo order / upload day
+          Drag to reorder (long-press on touch) — pencil renames (extension fixed) · number & date = photo order / upload day
         </div>
       </section>
     </div>
@@ -435,6 +516,10 @@ onMounted(loadAlbums);
   align-items: end;
 }
 .new-album-actions { padding-bottom: 1px; }
+/* photography：角色（MAIN / GUEST）和人名同一格，保持表单仍是 4 列 + 按钮 */
+.role-person { display: flex; gap: 6px; }
+.role-person select { flex: 0 0 auto; max-width: 46%; }
+.role-person input { flex: 1 1 auto; min-width: 0; }
 @media (max-width: 768px) {
   .new-album-grid { grid-template-columns: 1fr; }
 }
@@ -510,6 +595,28 @@ onMounted(loadAlbums);
 .album-item.is-active .album-item__meta,
 .album-item:hover .album-item__meta { color: var(--bg); opacity: 0.8; }
 
+/* 摄影相册的主 / 客标记：MAIN 进 /photography，ARCHIVE 进 /photography/archive */
+.album-item__badge {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 0.44rem;
+  letter-spacing: 0.12em;
+  color: var(--text-secondary);
+}
+.album-item__badge.is-main {
+  border-color: currentColor;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.album-item.is-active .album-item__badge,
+.album-item:hover .album-item__badge {
+  border-color: color-mix(in srgb, var(--bg) 55%, transparent);
+  color: var(--bg);
+}
+
 .album-content { flex: 1; min-width: 0; }
 
 .album-toolbar {
@@ -532,13 +639,15 @@ onMounted(loadAlbums);
   text-transform: uppercase;
   color: var(--text-primary);
 }
-.album-title-count {
+.album-title-count,
+.album-title-route {
   font-family: var(--font-mono);
   font-size: 0.54rem;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--text-secondary);
 }
+.album-title-route { letter-spacing: 0.08em; text-transform: none; }
 .album-toolbar-actions { display: flex; gap: 10px; }
 .album-toolbar-actions input { display: none; }
 .is-uploading { opacity: 0.6; cursor: wait; }
@@ -670,12 +779,15 @@ onMounted(loadAlbums);
   right: 0;
   bottom: 0;
   z-index: 4;
+  display: flex;
+  align-items: center;
   background: var(--bg);
   border-top: 1px solid var(--border);
 }
 .photo-rename input {
   display: block;
-  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
   box-sizing: border-box;
   border: 0;
   background: transparent;
@@ -686,6 +798,16 @@ onMounted(loadAlbums);
   color: var(--text-primary);
 }
 .photo-rename input:focus { outline: none; }
+/* 固定后缀：只读展示，保存时由系统拼回，用户改不到扩展名 */
+.photo-rename-ext {
+  flex: none;
+  padding-right: 6px;
+  font-family: var(--font-mono);
+  font-size: 0.55rem;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  user-select: none;
+}
 
 .photo-rename-btn {
   position: absolute;

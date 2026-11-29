@@ -9,7 +9,7 @@
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import albumContent from '../data/content/albums.json';
-import { PHOTO_OWNER, photoDate } from '../data/photoUtils.js';
+import { PHOTO_OWNER, photoDate, photoName, uploadDate } from '../data/photoUtils.js';
 import { thumbUrl } from '../composables/useThumbnails.js';
 import { useLightbox } from '../composables/useLightbox.js';
 import { createWallEntry } from '../composables/useWallEntry.js';
@@ -50,9 +50,11 @@ const detailPhotos = computed(() => {
   if (!album) return [];
   return album.photos.map((p, i) => ({
     filename: p.filename,
+    name: photoName(p.filename),
     src: p.src,
     fullSrc: p.fullSrc,
-    date: photoDate(p.filename),
+    // 上传日期是权威值（改名也不会变）；旧快照没有 createdAt 时退回文件名里的日期
+    date: uploadDate(p.createdAt) || photoDate(p.filename),
     index: i,
   }));
 });
@@ -72,7 +74,9 @@ const wallItems = computed(() => {
     return detailPhotos.value.map((p) => ({
       kind: 'photo',
       key: `p${p.index}`,
-      title: p.date || p.filename,
+      // 展示名（改名后的名字）为主，上传日期单独放一行
+      title: p.name || p.filename,
+      date: p.date,
       kicker: 'PHOTO',
       src: p.src,
       photoIndex: p.index,
@@ -226,8 +230,8 @@ function leaveWindow() {
 
 // ── 打开 ────────────────────────────────────────────────────────────────
 function openPhoto(index, event = null) {
-  const list = detailPhotos.value.map(({ filename, src, fullSrc, date }) => ({
-    filename, src, fullSrc, date,
+  const list = detailPhotos.value.map(({ filename, name, src, fullSrc, date }) => ({
+    filename, name, src, fullSrc, date,
   }));
   if (!list[index]) return;
 
@@ -379,7 +383,9 @@ onBeforeUnmount(() => {
               :data-slot="index"
               :style="{ '--win-i': index }"
               type="button"
-              :aria-label="item.kind === 'album' ? `${item.title} · ${item.count} photos` : item.title"
+              :aria-label="item.kind === 'album'
+                ? `${item.title} · ${item.count} photos`
+                : `${item.title}${item.date ? ` · uploaded ${item.date}` : ''}`"
               @click="openWindow(item, $event)"
               @pointerenter="enterWindow(item, $event)"
               @pointerleave="leaveWindow"
@@ -398,6 +404,7 @@ onBeforeUnmount(() => {
               <span class="ph-window__label">
                 <span class="ph-window__name">{{ item.title }}</span>
                 <span v-if="item.kind === 'album'" class="ph-window__count">{{ item.count }} PHOTOS</span>
+                <span v-else-if="item.date" class="ph-window__count">{{ item.date }}</span>
               </span>
             </button>
           </template>
