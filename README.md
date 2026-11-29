@@ -48,6 +48,26 @@
 （单文件 `index.html`）时期，早期提交只写了版本号，这里按改动内容补主要节点。每个条目的日期
 与 commit 一一对应。
 
+### update: 112 — 2026-11-29
+
+#### PHOTOGRAPHY 重做：站主拼贴 / 档案窗户墙、首屏进场与字体自托管
+
+- `/photography` 只保留 Huang WeiLong：WebGL 无限拼贴 + 单图详情（←/→/↑/↓ 四向空间切换）。其他人的摄影移到
+  `/photography/archive`（重构前的窗户墙样式，含人名索引与整组照片），老地址 `/photography/HanYong` 自动跳转。
+- 入口：三点菜单里 `PHOTO` 与 `ARCHIVE` 并排占一行、中间竖线分隔；拼贴页右下角另有 `OTHER PHOTOGRAPHERS ↗`。
+- 详情：切图不再弹顶部加载条；统一用压缩图展示，去掉“960 缩略 → 5MB 原图”的二次替换闪屏；邻格升为当前格时
+  复用同一个 `<img>`，名字/日期随滑动开始就切换；退场时 worker 每次都把当前照片吸回视口中心，飞行落点按实时
+  盒宽计算，深链返回会补建网格并 `pendingFocusSlug` 对中；进入详情时索引网格以 520ms 淡出到纸面。
+- 索引光标：拼贴面用方块 + 四向箭头提示可拖动；详情四向热区仍只显示当前方向的那一枚箭头。
+- 首屏进场：逐格**原位**随机淡入，只播一次（`lip:photography-entrance-v1` 记标记；reload / 再进入不重演，
+  `prefers-reduced-motion` 跳过）。
+- 首屏加载：站主摄影加入 QUICK 预载；移除加载期间背后逐渐成形的圆形图片拼贴；问题滚动 24s → 48s；
+  reload 过场的问题字强制单行并按视口缩放。
+- 字体：改用 `@fontsource` 自托管（Oswald 400–700 / Poppins 300–700 / JetBrains Mono 400/500，latin 子集），
+  删除 Google Fonts 的 dns-prefetch / preconnect / 预载；InPrivate 与无 Google 网络时不再退回系统默认字体。
+- 摄影页恢复音乐播放器（只保留头像塔、全站页脚让位）；CMS 相册管理、内容快照与 Worker 公开接口同步。
+- 验收：`tools/verify-photography.mjs` 46 项通过（拆分前最后一轮完整验证）；`grid.worker.js` 随应用打包。
+
 ### fix: 111.6 — 2026-11-25
 
 #### 提高诗意续写可读性并提供明确的插入 / 保存按钮
