@@ -24,7 +24,7 @@ function getPixelRatio() {
   return Math.min(Math.max(window.devicePixelRatio || 1, 1.5), 2);
 }
 
-export async function createFooterDistortion(canvas, { getColor, onReady } = {}) {
+export async function createFooterDistortion(canvas, { getColor, getBackground, onReady } = {}) {
   if (!canvas) return null;
   let THREE;
   try {
@@ -108,6 +108,7 @@ export async function createFooterDistortion(canvas, { getColor, onReady } = {})
 
   function updateColor() {
     material.uniforms.uColor.value.set((getColor && getColor()) || '#1A1A1A');
+    material.uniforms.uBg.value.set((getBackground && getBackground()) || '#FAFAFA');
   }
 
   const material = new THREE.ShaderMaterial({
@@ -115,6 +116,7 @@ export async function createFooterDistortion(canvas, { getColor, onReady } = {})
       uData: { value: dataTex },
       uTex: { value: null },
       uColor: { value: new THREE.Color('#1A1A1A') },
+      uBg: { value: new THREE.Color('#FAFAFA') },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -127,12 +129,16 @@ export async function createFooterDistortion(canvas, { getColor, onReady } = {})
       uniform sampler2D uData;
       uniform sampler2D uTex;
       uniform vec3 uColor;
+      uniform vec3 uBg;
       varying vec2 vUv;
       void main() {
         // 字节贴图：0..1 解码回 -1..1
         vec2 offset = texture2D(uData, vUv).rg * 2.0 - 1.0;
         float alpha = texture2D(uTex, vUv - ${SHIFT} * offset).a;
-        gl_FragColor = vec4(uColor, alpha);
+        // 画布输出**不透明**：背景直接用页脚底色填，字用页脚文字色。
+        // 不再依赖 WebGL canvas 的透明度合成 —— 主题切换 / 换页后出现过
+        // "白底白字"的页脚，就是透明合成在某些状态下不可靠。
+        gl_FragColor = vec4(mix(uBg, uColor, alpha), 1.0);
         #include <colorspace_fragment>
       }
     `,

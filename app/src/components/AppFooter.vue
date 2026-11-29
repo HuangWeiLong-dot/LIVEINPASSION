@@ -57,6 +57,7 @@ async function ensureDistortion() {
   creating = true;
   const inst = await createFooterDistortion(canvasEl.value, {
     getColor: () => (bandEl.value ? getComputedStyle(bandEl.value).color : '#1A1A1A'),
+    getBackground: () => (bandEl.value ? getComputedStyle(bandEl.value).backgroundColor : '#FAFAFA'),
     onReady: () => { webgl.value = true; },
   });
   creating = false;
