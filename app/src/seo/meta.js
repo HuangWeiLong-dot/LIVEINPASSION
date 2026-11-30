@@ -50,6 +50,11 @@ export const STATIC_PAGES = {
     title: `Photography · Archive — ${SITE_NAME}`,
     description: 'Guest photography in the LIVEINPASSION archive — other photographers, one window wall.',
   },
+  'photography-undeveloped': {
+    title: `Undeveloped — ${SITE_NAME}`,
+    description: 'A darkroom of frames that were never meant to be developed.',
+    noindex: true,
+  },
   life: {
     title: `Life — ${SITE_NAME}`,
     description: 'A running log of time, places and habits — what a year of living actually looks like.',
@@ -392,6 +397,7 @@ function pathOf(name, params) {
     case 'photography': return '/photography';
     case 'photography-person': return `/photography/${encodeURIComponent(person)}${photo ? `/${encodeURIComponent(photo)}` : ''}`;
     case 'photography-archive': return '/photography/archive';
+    case 'photography-undeveloped': return '/photography/undeveloped';
     case 'photography-archive-person': return `/photography/archive/${encodeURIComponent(person)}`;
     case 'life': return '/life';
     case 'life-archive': return `/life/archive/${kind}`;

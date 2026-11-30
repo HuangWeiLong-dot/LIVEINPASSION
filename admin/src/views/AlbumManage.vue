@@ -339,6 +339,19 @@ async function onFileSelect(e) {
   e.target.value = '';
 }
 
+// 显影开关：0 = 收起来，不在前台站点展示；1 = 展示。改完 DB 会触发站点重建。
+async function toggleVisible(photo) {
+  const next = photo.visible === 0 ? 1 : 0;
+  const prev = photo.visible;
+  photo.visible = next;
+  try {
+    await albumApi.updatePhoto(photo.id, { visible: next });
+  } catch (e) {
+    photo.visible = prev;
+    alert(e.message);
+  }
+}
+
 async function removePhoto(photo) {
   if (!(await askDeleteGuard(photo.fileName))) return;
   try {
@@ -519,11 +532,19 @@ onMounted(loadAlbums);
         <div v-else class="photo-grid" @contextmenu.prevent>
           <div v-for="(p, idx) in photos" :key="p.id"
                class="photo-cell"
-               :class="{ 'is-dragging': dragIndex === idx, 'is-drop-target': dragIndex !== null && dragOverIndex === idx && dragIndex !== idx }"
+               :class="{ 'is-dragging': dragIndex === idx, 'is-drop-target': dragIndex !== null && dragOverIndex === idx && dragIndex !== idx, 'is-unexposed': p.visible === 0 }"
                :data-idx="idx"
                @pointerdown="onCellPointerDown(idx, $event)">
             <img :src="p.compressedUrl || p.originalUrl" :alt="p.fileName" draggable="false"
                  loading="lazy" decoding="async" fetchpriority="low" />
+            <button
+              class="photo-eye"
+              type="button"
+              :aria-pressed="String(p.visible !== 0)"
+              :title="p.visible === 0 ? '显影：在站点展示' : '收起：不在站点展示'"
+              :aria-label="p.visible === 0 ? 'Show on site' : 'Hide from site'"
+              @click="toggleVisible(p)"
+            ><AdminIcon :name="p.visible === 0 ? 'eye-off' : 'eye'" :size="13" /></button>
             <span class="photo-name">{{ displayName(p.fileName) }}</span>
             <span class="photo-index">
               {{ padIndex(idx) }}<template v-if="uploadDay(p.createdAt)"> · {{ uploadDay(p.createdAt) }}</template>
@@ -534,7 +555,7 @@ onMounted(loadAlbums);
         </div>
 
         <div v-if="photos.length" class="drag-hint">
-          Drag to reorder (long-press on touch) — pencil opens the naming dialog (extension fixed) · number & date = photo order / upload day
+          Drag to reorder (long-press on touch) — eye = show / hide on site · pencil opens the naming dialog (extension fixed) · number & date = photo order / upload day
         </div>
       </section>
     </div>
@@ -1061,6 +1082,38 @@ onMounted(loadAlbums);
 .photo-remove:focus-visible { opacity: 1; }
 .photo-remove:hover { background: var(--danger); color: var(--bg); }
 
+/* 显影开关：格子左下角、索引上方；收起（visible=0）时常显、反色，图片压暗 */
+.photo-eye {
+  position: absolute;
+  left: 0;
+  bottom: 17px;
+  z-index: 3;
+  width: 24px;
+  height: 24px;
+  border: none;
+  background: var(--bg);
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: background-color 0.2s ease, color 0.2s ease, opacity 0.2s ease;
+}
+.photo-cell:hover .photo-eye { opacity: 1; }
+.photo-eye:focus-visible { opacity: 1; }
+.photo-eye:hover { background: var(--text-primary); color: var(--bg); }
+.photo-cell.is-unexposed { border-style: dashed; }
+.photo-cell.is-unexposed .photo-eye {
+  opacity: 1;
+  background: var(--text-primary);
+  color: var(--bg);
+}
+.photo-cell.is-unexposed img {
+  opacity: 0.28;
+  filter: grayscale(1);
+}
+
 /* 触屏：没有 hover，24px 隐形按钮既点不到也会误触 —— 常显并放大到可点尺寸 */
 @media (hover: none) {
   .photo-remove {
@@ -1079,6 +1132,15 @@ onMounted(loadAlbums);
     background: rgba(0, 0, 0, 0.45);
     color: #fff;
     border-radius: 44px 0 0 0;
+  }
+  .photo-eye {
+    opacity: 1;
+    width: 44px;
+    height: 44px;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.45);
+    color: #fff;
+    border-radius: 0 44px 0 0;
   }
   .photo-name { opacity: 1; max-width: calc(100% - 50px); }
   .photo-cell:hover img { transform: none; }

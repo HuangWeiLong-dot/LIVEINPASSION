@@ -139,6 +139,50 @@ const curtainOpen = ref(false);
 const curtainMounted = ref(false);
 let curtainTimer = null;
 
+// 隐藏暗房：在幕布里悬停 PHOTO 约 1.5s，字会被"显影"从左填满，
+// 满了才露出 /photography/undeveloped 的小开关。移开就复位。
+const PHOTO_HOLD_MS = 1500;
+const photoFill = ref(0);
+const undevReady = ref(false);
+let photoHoldRaf = 0;
+let photoHoldStart = 0;
+
+function startPhotoHold() {
+  if (undevReady.value) return;
+  cancelAnimationFrame(photoHoldRaf);
+  photoHoldStart = performance.now();
+  const tick = () => {
+    const progress = Math.min(1, (performance.now() - photoHoldStart) / PHOTO_HOLD_MS);
+    photoFill.value = progress * 100;
+    if (progress >= 1) {
+      undevReady.value = true;
+      photoFill.value = 100;
+      photoHoldRaf = 0;
+      return;
+    }
+    photoHoldRaf = requestAnimationFrame(tick);
+  };
+  photoHoldRaf = requestAnimationFrame(tick);
+}
+
+function cancelPhotoHold() {
+  cancelAnimationFrame(photoHoldRaf);
+  photoHoldRaf = 0;
+  if (!undevReady.value) photoFill.value = 0;
+}
+
+function resetPhotoHold() {
+  cancelAnimationFrame(photoHoldRaf);
+  photoHoldRaf = 0;
+  photoFill.value = 0;
+  undevReady.value = false;
+}
+
+function goUndeveloped() {
+  closeCurtain();
+  router.push({ name: 'photography-undeveloped' });
+}
+
 function openCurtain() {
   if (curtainOpen.value) return;
   clearTimeout(curtainTimer);
@@ -160,6 +204,8 @@ function toggleCurtain() {
 
 watch(curtainOpen, (open) => {
   document.documentElement.classList.toggle('nav-curtain-open', open);
+  // 幕布收起后隐藏入口也收回去；下次还得重新显影
+  if (!open) resetPhotoHold();
 });
 
 // 汉堡里的动作统一收起面板：按完应该直接看到结果。
@@ -308,11 +354,22 @@ onUnmounted(() => {
                 :class="{ 'is-active': activeKey === item.key }"
                 :style="{ '--i': item.delay }"
                 @click="closeCurtain"
+                @pointerenter="item.key === 'photo' && startPhotoHold()"
+                @pointerleave="item.key === 'photo' && cancelPhotoHold()"
               >
-                <span class="nav-curtain__label">{{ item.label }}</span>
+                <span
+                  class="nav-curtain__label"
+                  :class="{ 'nav-curtain__label--fill': item.key === 'photo' && photoFill > 0 }"
+                  :style="item.key === 'photo' ? { '--photo-fill': `${photoFill}%` } : null"
+                >{{ item.label }}</span>
               </router-link>
             </div>
           </nav>
+
+          <!-- 显影完成后才出现的隐藏入口 -->
+          <div v-if="undevReady" class="nav-undev">
+            <button type="button" @click.stop="goUndeveloped">UNDEVELOPED ↗</button>
+          </div>
 
           <div class="nav-curtain__tools">
             <img class="nav-curtain__avatar" :src="avatar" alt="Author Avatar">

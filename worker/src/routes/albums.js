@@ -132,12 +132,13 @@ app.put('/photos/:photoId', requireAccessAuth, async (c) => {
   if (!existing) return c.json({ error: 'Photo not found' }, 404);
 
   await db.prepare(
-    `UPDATE photos SET file_name=?, original_key=?, compressed_key=?, sort_order=? WHERE id=?`
+    `UPDATE photos SET file_name=?, original_key=?, compressed_key=?, sort_order=?, visible=? WHERE id=?`
   ).bind(
     body.fileName || existing.file_name,
     body.originalKey || existing.original_key,
     body.compressedKey !== undefined ? body.compressedKey : existing.compressed_key,
     body.sortOrder !== undefined ? body.sortOrder : existing.sort_order,
+    body.visible !== undefined ? (body.visible ? 1 : 0) : (existing.visible === 0 ? 0 : 1),
     photoId
   ).run();
   c.executionCtx.waitUntil(triggerRebuild(c.env, `photo ${photoId} updated`).catch(() => {}));
@@ -195,6 +196,8 @@ function rowToPhoto(row) {
     height: row.height,
     sizeBytes: row.size_bytes,
     sortOrder: row.sort_order,
+    // 显影开关：老库没有这一列时按"展示"处理
+    visible: row.visible === 0 ? 0 : 1,
     createdAt: row.created_at,
   };
 }

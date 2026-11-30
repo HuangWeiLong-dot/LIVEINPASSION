@@ -14,6 +14,7 @@ import MeGalleryView from '../views/MeGalleryView.vue';
 import GalleryView from '../views/GalleryView.vue';
 import PhotographyView from '../views/PhotographyView.vue';
 import PhotographyArchiveView from '../views/PhotographyArchiveView.vue';
+import PhotographyUndevelopedView from '../views/PhotographyUndevelopedView.vue';
 import { PHOTO_OWNER } from '../data/photoUtils.js';
 import LifeView from '../views/LifeView.vue';
 import LifeArchiveView from '../views/LifeArchiveView.vue';
@@ -40,6 +41,8 @@ const routes = [
   { path: '/gallery', name: 'gallery', component: GalleryView },
   // 摄影作品：站主本人走沉浸式拼贴（/photography），其他摄影师走旧版窗户墙档案。
   { path: '/photography', name: 'photography', component: PhotographyView },
+  // 隐藏暗房：只能从幕布里长按 PHOTO 打开，展示 CMS 收起的照片（模糊）
+  { path: '/photography/undeveloped', name: 'photography-undeveloped', component: PhotographyUndevelopedView },
   { path: '/photography/archive', name: 'photography-archive', component: PhotographyArchiveView },
   { path: '/photography/archive/:person', name: 'photography-archive-person', component: PhotographyArchiveView },
   {

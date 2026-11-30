@@ -342,7 +342,8 @@ app.get('/albums', async (c) => {
     `SELECT * FROM albums ORDER BY sort_order ASC, created_at ASC`
   ).all();
   const photos = await db.prepare(
-    `SELECT * FROM photos ORDER BY sort_order ASC, id ASC`
+    // 只下发"已显影"的照片；老库没有 visible 列时按可见处理
+    `SELECT * FROM photos WHERE COALESCE(visible, 1) = 1 ORDER BY sort_order ASC, id ASC`
   ).all();
 
   const photosByAlbum = {};
@@ -369,6 +370,42 @@ app.get('/albums', async (c) => {
     sortOrder: a.sort_order,
     photos: photosByAlbum[a.id] || [],
   }));
+
+  return c.json({ albums: result });
+});
+
+// 未显影照片（visible = 0）：只给隐藏页 /photography/undeveloped 用。
+// 返回结构与 /albums 相同，但只含"收起来"的照片；不在任何导航/站点地图里出现。
+app.get('/albums/hidden', async (c) => {
+  const db = c.env.DB;
+  const albums = await db.prepare(
+    `SELECT * FROM albums ORDER BY sort_order ASC, created_at ASC`
+  ).all();
+  const photos = await db.prepare(
+    `SELECT * FROM photos WHERE COALESCE(visible, 1) = 0 ORDER BY sort_order ASC, id ASC`
+  ).all();
+
+  const photosByAlbum = {};
+  for (const p of photos.results) {
+    if (!photosByAlbum[p.album_id]) photosByAlbum[p.album_id] = [];
+    photosByAlbum[p.album_id].push({
+      id: p.id,
+      filename: p.file_name,
+      src: p.compressed_key ? `${CDN_BASE}/${p.compressed_key}` : `${CDN_BASE}/${p.original_key}`,
+      fullSrc: `${CDN_BASE}/${p.original_key}`,
+      createdAt: p.created_at || null,
+    });
+  }
+
+  const result = albums.results
+    .filter((a) => photosByAlbum[a.id])
+    .map((a) => ({
+      id: a.id,
+      name: a.name,
+      kind: a.kind,
+      person: a.person || null,
+      photos: photosByAlbum[a.id],
+    }));
 
   return c.json({ albums: result });
 });
