@@ -139,10 +139,10 @@ const curtainOpen = ref(false);
 const curtainMounted = ref(false);
 let curtainTimer = null;
 
-// 隐藏暗房：在幕布里悬停 PHOTO 约 1.5s，字会被"显影"从左填满；
+// 隐藏暗房：在幕布里悬停 PHOTO 约 3s，字会被"显影"从左填满；
 // 填满后 PHOTO 原地滚成 UNDEVELOPED，点它才进 /photography/undeveloped。
 // 没填满就移开会复位；填满后离开这一格不会收回，免得用户够不到。
-const PHOTO_HOLD_MS = 1500;
+const PHOTO_HOLD_MS = 3000;
 const photoFill = ref(0);
 const undevReady = ref(false);
 let photoHoldRaf = 0;
