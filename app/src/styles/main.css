@@ -744,33 +744,42 @@
             -webkit-text-fill-color: transparent;
         }
 
-        .nav-undev {
+        /* 显影填满后整格向上滚动：PHOTO 滚出，UNDEVELOPED 滚入。
+           容器裁掉溢出的一行，track 上移自身高度的 50%（正好一行）。 */
+        .nav-curtain__label.nav-curtain__roll {
+            display: block;
+            width: 100%;
+            height: 1.06em;
+            overflow: hidden;
+        }
+
+        .nav-curtain__roll-track {
+            display: block;
+            transition: transform 0.72s var(--nav-ease);
+            will-change: transform;
+        }
+
+        .nav-curtain__roll-track.is-switched {
+            transform: translateY(-50%);
+        }
+
+        .nav-curtain__roll-line {
             display: flex;
+            align-items: center;
             justify-content: center;
-            margin-top: 2px;
+            height: 1.06em;
+            line-height: 1.06;
+            white-space: nowrap;
         }
 
-        .nav-undev button {
-            border: 0;
-            background: none;
-            padding: 8px 6px;
-            color: var(--nav-curtain-muted);
-            font-family: 'JetBrains Mono', ui-monospace, monospace;
-            font-size: 0.5rem;
-            letter-spacing: 0.24em;
-            text-transform: uppercase;
-            cursor: pointer;
-            border-bottom: 1px dotted currentColor;
-            animation: nav-undev-in 0.45s var(--nav-ease-fade) both;
+        /* 半格里塞 11 个字母：换行前收一档字号，行高仍与 PHOTO 一致 */
+        .nav-curtain__roll-undev {
+            font-size: clamp(1.25rem, 2.6vw, 2.1rem);
+            letter-spacing: 0.02em;
         }
 
-        .nav-undev button:hover {
-            color: var(--nav-curtain-ink);
-        }
-
-        @keyframes nav-undev-in {
-            from { opacity: 0; transform: translateY(4px); }
-            to { opacity: 1; transform: none; }
+        @media (prefers-reduced-motion: reduce) {
+            .nav-curtain__roll-track { transition: none; }
         }
 
         .nav-curtain__tools {

@@ -139,8 +139,9 @@ const curtainOpen = ref(false);
 const curtainMounted = ref(false);
 let curtainTimer = null;
 
-// 隐藏暗房：在幕布里悬停 PHOTO 约 1.5s，字会被"显影"从左填满，
-// 满了才露出 /photography/undeveloped 的小开关。移开就复位。
+// 隐藏暗房：在幕布里悬停 PHOTO 约 1.5s，字会被"显影"从左填满；
+// 填满后 PHOTO 原地滚成 UNDEVELOPED，点它才进 /photography/undeveloped。
+// 没填满就移开会复位；填满后离开这一格不会收回，免得用户够不到。
 const PHOTO_HOLD_MS = 1500;
 const photoFill = ref(0);
 const undevReady = ref(false);
@@ -176,11 +177,6 @@ function resetPhotoHold() {
   photoHoldRaf = 0;
   photoFill.value = 0;
   undevReady.value = false;
-}
-
-function goUndeveloped() {
-  closeCurtain();
-  router.push({ name: 'photography-undeveloped' });
 }
 
 function openCurtain() {
@@ -349,27 +345,35 @@ onUnmounted(() => {
               <router-link
                 v-for="item in row"
                 :key="item.key"
-                :to="item.to"
+                :to="item.key === 'photo' && undevReady ? { name: 'photography-undeveloped' } : item.to"
                 class="nav-curtain__link"
                 :class="{ 'is-active': activeKey === item.key }"
                 :style="{ '--i': item.delay }"
+                :aria-label="item.key === 'photo' && undevReady ? 'UNDEVELOPED — open the hidden darkroom' : null"
                 @click="closeCurtain"
                 @pointerenter="item.key === 'photo' && startPhotoHold()"
                 @pointerleave="item.key === 'photo' && cancelPhotoHold()"
               >
-                <span
-                  class="nav-curtain__label"
-                  :class="{ 'nav-curtain__label--fill': item.key === 'photo' && photoFill > 0 }"
-                  :style="item.key === 'photo' ? { '--photo-fill': `${photoFill}%` } : null"
-                >{{ item.label }}</span>
+                <!-- PHOTO 字标显影填满后原地向上滚走，UNDEVELOPED 从下方滚入：
+                     入口始终在 PHOTO 这一格，不再另外长出一行按钮 -->
+                <span v-if="item.key === 'photo'" class="nav-curtain__label nav-curtain__roll">
+                  <span class="nav-curtain__roll-track" :class="{ 'is-switched': undevReady }">
+                    <span class="nav-curtain__roll-line">
+                      <span
+                        :class="{ 'nav-curtain__label--fill': photoFill > 0 }"
+                        :style="{ '--photo-fill': `${photoFill}%` }"
+                        :aria-hidden="undevReady ? 'true' : null"
+                      >PHOTO</span>
+                    </span>
+                    <span class="nav-curtain__roll-line" :aria-hidden="undevReady ? null : 'true'">
+                      <span class="nav-curtain__roll-undev">UNDEVELOPED</span>
+                    </span>
+                  </span>
+                </span>
+                <span v-else class="nav-curtain__label">{{ item.label }}</span>
               </router-link>
             </div>
           </nav>
-
-          <!-- 显影完成后才出现的隐藏入口 -->
-          <div v-if="undevReady" class="nav-undev">
-            <button type="button" @click.stop="goUndeveloped">UNDEVELOPED ↗</button>
-          </div>
 
           <div class="nav-curtain__tools">
             <img class="nav-curtain__avatar" :src="avatar" alt="Author Avatar">
