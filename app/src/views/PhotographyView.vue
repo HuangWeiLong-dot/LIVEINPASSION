@@ -54,10 +54,25 @@ const MT = 0.45;                   // Mt：弹簧特征周期 s
 const RUBBER = 0.55;               // Ne 的阻尼系数
 const QUINTIC = (x) => 1 - (1 - x) ** 5; // Be()
 
+// hidden：暗房页直接复用这套视图（同一个拼贴、同一套手势），只是整面加模糊。
+// albumsSource：暗房照片来自运行时接口，不是构建期快照。
+const props = defineProps({
+  hidden: { type: Boolean, default: false },
+  albumsSource: { type: Array, default: null },
+});
+
 const route = useRoute();
 const router = useRouter();
 const { open: openLightbox, isOpen: lightboxOpen } = useLightbox();
 const { uiReady } = useBrandOverlay();
+
+// 暗房包裹层负责 body 的 ph-immersive；这里别抢，否则 keep-alive 卸载顺序会把它摘掉。
+function setImmersive(on) {
+  if (props.hidden) return;
+  // 摄影页 → 暗房：暗房包裹层自己会挂这个类，别在 deactivate 时又摘掉。
+  if (!on && String(route.name || '').startsWith('photography-undeveloped')) return;
+  document.body.classList.toggle('ph-immersive', on);
+}
 
 function reducedMotion() {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -66,13 +81,14 @@ const mod = (a, n) => (a % n + n) % n;
 
 // 本页只属于站主：拼贴、邻图、预取全部限定在 PHOTO_OWNER 的相册里。
 // 其他摄影师走 /photography/archive（旧版窗户墙，见 PhotographyArchiveView.vue）。
-const albums = computed(() =>
-  (albumContent.albums || []).filter((a) => (
+const albums = computed(() => {
+  if (props.albumsSource) return props.albumsSource;
+  return (albumContent.albums || []).filter((a) => (
     a.kind === 'photography'
     && a.photos?.length
     && albumPerson(a) === PHOTO_OWNER
-  ))
-);
+  ));
+});
 
 function albumPerson(album) {
   return album.person || String(album.r2Prefix || '').replace(/^photography\//, '');
@@ -154,8 +170,12 @@ function photoRoute(person, index) {
   const params = { person };
   const name = (photoCache.get(person) || [])[index]?.name;
   if (name) params.photo = name;
-  return { name: 'photography-person', params };
+  return { name: props.hidden ? 'photography-undeveloped-person' : 'photography-person', params };
 }
+
+const indexRouteName = computed(() => (
+  props.hidden ? 'photography-undeveloped' : 'photography'
+));
 
 // DOM 回退拼贴（参考站 §3.4：WebGL2 不可用时是 absolute inset-0 overflow-auto 的
 // 同款几何图块网格，无文字说明；隐藏时也留在 DOM 里供 SEO / 验收脚本点击）
@@ -1318,7 +1338,8 @@ function onStagePointerUp(e) {
 }
 
 function onStageClick() {
-  if (suppressClick) return;
+  // 暗房整面是模糊的，灯箱会把图原样露出来——这一层交互在暗房里关掉。
+  if (suppressClick || props.hidden) return;
   openInLightbox();
 }
 
@@ -1490,12 +1511,12 @@ async function backToIndex() {
   if (!started && isCoverFlightActive()) hideCoverFlight();
   if (!started) returnLocked.value = false;
   skipNextPageTransition();
-  router.push({ name: 'photography' });
+  router.push({ name: indexRouteName.value });
 }
 
 // 浏览器后退 / 导航胶囊回目录不走 backToIndex，也要有同一趟回归飞行（README §5.1）
 onBeforeRouteLeave(async (to) => {
-  if (isDetail.value && to.name === 'photography' && !isCoverFlightActive()) {
+  if (isDetail.value && to.name === indexRouteName.value && !isCoverFlightActive()) {
     const started = await startExitFlight();
     if (!started && isCoverFlightActive()) hideCoverFlight();
     if (!started) returnLocked.value = false;
@@ -1562,7 +1583,7 @@ onMounted(() => {
   window.addEventListener('keydown', onKeydown);
   window.addEventListener('resize', scheduleRefreshMeasure);
   document.addEventListener('visibilitychange', onVisibilityChange);
-  document.body.classList.add('ph-immersive');
+  setImmersive(true);
   setupLensWatchers();
   if (isDetail.value) {
     syncDetailIndex();
@@ -1582,7 +1603,7 @@ onActivated(() => {
   window.addEventListener('resize', scheduleRefreshMeasure);
   stageViewport.value = { width: window.innerWidth, height: window.innerHeight };
   measureSoon();
-  document.body.classList.add('ph-immersive');
+  setImmersive(true);
   if (isDetail.value) {
     for (let i = 0; i < Math.min(detailPhotos.value.length, 3); i += 1) preloadPhoto(activePerson.value, i);
     scheduleFlightEnter();
@@ -1607,7 +1628,7 @@ onDeactivated(() => {
   cancelCatalogFade();
   returnLocked.value = false;
   window.removeEventListener('keydown', onKeydown);
-  document.body.classList.remove('ph-immersive');
+  setImmersive(false);
   stopRefreshMeasure();
   postToWorker({ type: 'active', active: false });
   updateLensBar();
@@ -1629,7 +1650,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown);
   window.removeEventListener('resize', scheduleRefreshMeasure);
   document.removeEventListener('visibilitychange', onVisibilityChange);
-  document.body.classList.remove('ph-immersive');
+  setImmersive(false);
   stopRefreshMeasure();
   teardownWorker();
   clearHover();
@@ -1651,7 +1672,7 @@ const counterText = computed(() =>
 </script>
 
 <template>
-  <main class="page active ph-no-scroll">
+  <main class="page active ph-no-scroll" :class="{ 'ph-hidden': hidden }">
     <!-- ══════════ 索引：全屏无限拼贴（参考站首页骨架 fixed inset-0 overflow-hidden bg-paper，无页面 chrome）══════════
          v-show（不是 v-if）：transferControlToOffscreen 之后 canvas 不能被卸载。
          进入详情时立即隐藏，飞行层独占纸面；回归时由纸色 veil 遮住网格重排。 -->
@@ -1709,7 +1730,7 @@ const counterText = computed(() =>
 
       <!-- 其他摄影师：旧版窗户墙档案页（入口之一；三点菜单里也有 ARCHIVE） -->
       <router-link
-        v-if="!isDetail"
+        v-if="!isDetail && !hidden"
         class="ph-others"
         :to="{ name: 'photography-archive' }"
       >OTHER PHOTOGRAPHERS <span aria-hidden="true">↗</span></router-link>
@@ -1883,6 +1904,13 @@ const counterText = computed(() =>
 .ph-catalog.is-return-locked .ph-grid {
   cursor: default !important;
   user-select: none;
+}
+
+/* 暗房：整面索引/详情只加一层模糊；拖拽、滚轮、镜头、飞行都还在，
+   CSS filter 不改变命中测试，所以手势与命中仍和摄影主页一致。 */
+.ph-no-scroll.ph-hidden .ph-catalog,
+.ph-no-scroll.ph-hidden .ph-stage {
+  filter: blur(18px) saturate(0.82) contrast(1.02);
 }
 
 /* 视觉隐藏但保留给读屏与验收脚本 */
@@ -2162,6 +2190,11 @@ body.ph-immersive .author-tower {
   opacity: 0 !important;
   pointer-events: none !important;
   transition: opacity 0.6s ease;
+}
+
+/* 暗房里点封面飞向详情时，飞行层是 Teleport 到 body 的，页面自己的 filter 够不到它 */
+body.ph-hidden-mode .cover-flight {
+  filter: blur(18px) saturate(0.82) contrast(1.02);
 }
 
 /* lens 玻璃接管时（README §三 B）：WebGL canvas 就绪 → 关掉导航胶囊的 CSS 玻璃，

@@ -48,6 +48,19 @@
 （单文件 `index.html`）时期，早期提交只写了版本号，这里按改动内容补主要节点。每个条目的日期
 与 commit 一一对应。
 
+### fix: 113.2 — 2026-11-30
+
+#### 暗房直接跑摄影主页本体，交互一致
+
+- `/photography/undeveloped` 不再自绘静态照片墙：确认后嵌入 `PhotographyView`，用运行时隐藏相册建同一份无限拼贴；
+  拖动/滚轮/惯性、导航镜头、悬停预取、点图进详情、详情拖拽与方向键全部沿用摄影主页。
+- 模糊改挂在 `.ph-catalog` / `.ph-stage` 以及全局封面飞行层（`body.ph-hidden-mode .cover-flight`），手势与命中不变；
+  灯箱在暗房里关掉，避免原图被看清晰。
+- 新增隐藏详情路由 `/photography/undeveloped/:person/:photo?`（noindex，不进 sitemap），详情 ⇄ 索引仍走封面飞行；
+  右下角出口保持在摄影主页 `OTHER PHOTOGRAPHERS` 相同位置。
+- 验收：`vite build` 通过；无头 Chrome 实测确认后拖动改变整墙（前后 92% 像素变化）、点图进入隐藏详情、Esc 返回、
+  出口回到 `/photography` 并清除模糊标记；无控制台报错。
+
 ### fix: 113.1 — 2026-11-30
 
 #### 暗房入口改为原位滚动，页面与摄影主页同款

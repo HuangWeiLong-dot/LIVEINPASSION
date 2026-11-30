@@ -191,7 +191,7 @@ function arrive(to) {
 export function installRouteProgress(router) {
   // PHOTOGRAPHY 索引 ⇄ 详情（含逐张切图）是同一张画布里的滑行/飞行，图片由页面
   // 自己提前预取；顶部再出一条进度条只会让每次按方向键都像"重新加载了一次"。
-  const photographyFlow = ['photography', 'photography-person', 'photography-undeveloped'];
+  const photographyFlow = ['photography', 'photography-person', 'photography-undeveloped', 'photography-undeveloped-person'];
   router.beforeEach((to, from) => {
     // 首屏那次导航没有 from —— 那一段由品牌遮罩负责
     if (!from.name) return true;

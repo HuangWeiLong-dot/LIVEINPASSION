@@ -43,6 +43,8 @@ const routes = [
   { path: '/photography', name: 'photography', component: PhotographyView },
   // 隐藏暗房：只能从幕布里长按 PHOTO 打开，展示 CMS 收起的照片（模糊）
   { path: '/photography/undeveloped', name: 'photography-undeveloped', component: PhotographyUndevelopedView },
+  // 暗房详情：复用同一个包裹层，里面的 PhotographyView 认这些参数进详情
+  { path: '/photography/undeveloped/:person/:photo?', name: 'photography-undeveloped-person', component: PhotographyUndevelopedView },
   { path: '/photography/archive', name: 'photography-archive', component: PhotographyArchiveView },
   { path: '/photography/archive/:person', name: 'photography-archive-person', component: PhotographyArchiveView },
   {

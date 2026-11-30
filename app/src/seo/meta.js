@@ -55,6 +55,11 @@ export const STATIC_PAGES = {
     description: 'A darkroom of frames that were never meant to be developed.',
     noindex: true,
   },
+  'photography-undeveloped-person': {
+    title: `Undeveloped — ${SITE_NAME}`,
+    description: 'A darkroom of frames that were never meant to be developed.',
+    noindex: true,
+  },
   life: {
     title: `Life — ${SITE_NAME}`,
     description: 'A running log of time, places and habits — what a year of living actually looks like.',
@@ -398,6 +403,7 @@ function pathOf(name, params) {
     case 'photography-person': return `/photography/${encodeURIComponent(person)}${photo ? `/${encodeURIComponent(photo)}` : ''}`;
     case 'photography-archive': return '/photography/archive';
     case 'photography-undeveloped': return '/photography/undeveloped';
+    case 'photography-undeveloped-person': return `/photography/undeveloped/${encodeURIComponent(person)}${photo ? `/${encodeURIComponent(photo)}` : ''}`;
     case 'photography-archive-person': return `/photography/archive/${encodeURIComponent(person)}`;
     case 'life': return '/life';
     case 'life-archive': return `/life/archive/${kind}`;

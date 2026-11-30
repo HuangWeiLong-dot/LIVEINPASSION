@@ -25,6 +25,7 @@ const SECTIONS = {
   photography: 'PHOTOGRAPHY',
   'photography-archive': 'ARCHIVE',
   'photography-undeveloped': 'UNDEVELOPED',
+  'photography-undeveloped-person': 'UNDEVELOPED',
   life: 'LIFE',
   'life-archive': 'ARCHIVE',
   'me-organization': 'ORGANIZATION',

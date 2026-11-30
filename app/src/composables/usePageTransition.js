@@ -207,7 +207,7 @@ export function installPageTransition(router) {
     // PHOTOGRAPHY 索引 ⇄ 详情（含换册）演的是共享封面飞行 + 层间滑行，再叠整屏
     // 板子只会和飞行重叠。放在路由层：浏览器后退、logo、导航胶囊这些不经过
     // 组件里 skipNextPageTransition 的路径也要豁免。
-    const photographyFlow = ['photography', 'photography-person', 'photography-undeveloped'];
+    const photographyFlow = ['photography', 'photography-person', 'photography-undeveloped', 'photography-undeveloped-person'];
     if (photographyFlow.includes(to.name) && photographyFlow.includes(from.name)) {
       resetFooterDrawer();
       return true;
