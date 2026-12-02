@@ -1,10 +1,16 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
-import { albumApi } from '../api.js';
+import { albumApi, taxonomyApi } from '../api.js';
 import AdminIcon from './AdminIcon.vue';
 
-const props = defineProps({ photo: { type: Object, required: true } });
+const props = defineProps({
+  photo: { type: Object, default: null },
+  photos: { type: Array, default: null },
+});
 const emit = defineEmits(['close', 'saved']);
+const targets = computed(() => (props.photos?.length ? props.photos : props.photo ? [props.photo] : []));
+const primaryPhoto = computed(() => targets.value[0] || {});
+const bulkMode = computed(() => targets.value.length > 1);
 const countries = ref([]);
 const states = ref([]);
 const cities = ref([]);
@@ -36,7 +42,7 @@ const cityOptions = computed(() => cities.value.filter((c) => !stateOptions.valu
 
 const selectedCountry = computed(() => countries.value.find((c) => c[0] === country.value));
 const selectedState = computed(() => stateOptions.value.find((s) => s[0] === state.value));
-const selectedCity = computed(() => cityOptions.value.find((c) => c[0] === city.value && c[1] === state.value));
+const selectedCity = computed(() => cities.value.find((c) => c[0] === city.value && (!stateOptions.value.length || c[1] === state.value)));
 const preview = computed(() => [city.value, selectedState.value?.[2], selectedCountry.value?.[1]].filter(Boolean).join(' · '));
 
 watch(country, async (code) => {
@@ -68,7 +74,7 @@ async function open() {
     countries.value = index.countries;
     states.value = index.states;
     restoring = true;
-    country.value = props.photo.locationCountry || '';
+    country.value = primaryPhoto.value.locationCountry || '';
     if (country.value) {
       loadingCities.value = true;
       try {
@@ -79,8 +85,8 @@ async function open() {
         loadingCities.value = false;
       }
     }
-    state.value = props.photo.locationState || '';
-    city.value = props.photo.locationCity || '';
+    state.value = primaryPhoto.value.locationState || '';
+    city.value = primaryPhoto.value.locationCity || '';
     await nextTick();
     restoring = false;
   } catch (err) {
@@ -104,21 +110,19 @@ async function save() {
     saving.value = false;
     return;
   }
+  const payload = {
+    locationCountry: c[0],
+    locationCountryName: c[1],
+    locationState: s?.[0] || null,
+    locationStateName: s?.[2] || null,
+    locationCity: point[0],
+    locationLatitude: point[2],
+    locationLongitude: point[3],
+  };
   try {
-    await albumApi.updatePhoto(props.photo.id, {
-      locationCountry: c[0],
-      locationCountryName: c[1],
-      locationState: s?.[0] || null,
-      locationStateName: s?.[2] || null,
-      locationCity: point[0],
-      locationLatitude: point[2],
-      locationLongitude: point[3],
-    });
-    Object.assign(props.photo, {
-      locationCountry: c[0], locationCountryName: c[1],
-      locationState: s?.[0] || null, locationStateName: s?.[2] || null, locationCity: point[0],
-      locationLatitude: point[2], locationLongitude: point[3],
-    });
+    if (bulkMode.value) await taxonomyApi.bulkPhotography({ ids: targets.value.map((photo) => photo.id), location: payload });
+    else await albumApi.updatePhoto(primaryPhoto.value.id, payload);
+    for (const photo of targets.value) Object.assign(photo, payload);
     emit('saved');
     emit('close');
   } catch (err) {
@@ -131,17 +135,15 @@ async function save() {
 async function clear() {
   saving.value = true;
   error.value = '';
+  const cleared = {
+    locationCountry: null, locationCountryName: null,
+    locationState: null, locationStateName: null, locationCity: null,
+    locationLatitude: null, locationLongitude: null,
+  };
   try {
-    await albumApi.updatePhoto(props.photo.id, {
-      locationCountry: null, locationCountryName: null,
-      locationState: null, locationStateName: null, locationCity: null,
-      locationLatitude: null, locationLongitude: null,
-    });
-    Object.assign(props.photo, {
-      locationCountry: null, locationCountryName: null,
-      locationState: null, locationStateName: null, locationCity: null,
-      locationLatitude: null, locationLongitude: null,
-    });
+    if (bulkMode.value) await taxonomyApi.bulkPhotography({ ids: targets.value.map((photo) => photo.id), clearLocation: true });
+    else await albumApi.updatePhoto(primaryPhoto.value.id, cleared);
+    for (const photo of targets.value) Object.assign(photo, cleared);
     emit('saved');
     emit('close');
   } catch (err) {
@@ -164,13 +166,13 @@ onMounted(open);
       <div class="location-dialog__panel">
         <header class="location-dialog__head">
           <div>
-            <span id="location-title" class="location-dialog__title">Capture location</span>
-            <span class="location-dialog__meta">{{ photo.fileName }}</span>
+            <span id="location-title" class="location-dialog__title">{{ bulkMode ? `Capture location · ${targets.length} photos` : 'Capture location' }}</span>
+            <span class="location-dialog__meta">{{ bulkMode ? 'Selected photography frames' : primaryPhoto.fileName }}</span>
           </div>
           <button class="location-dialog__close" type="button" aria-label="Close" :disabled="saving" @click="emit('close')"><AdminIcon name="x" :size="14" /></button>
         </header>
         <div class="location-dialog__body">
-          <img class="location-dialog__thumb" :src="photo.compressedUrl || photo.originalUrl" :alt="photo.fileName">
+          <img class="location-dialog__thumb" :src="primaryPhoto.compressedUrl || primaryPhoto.originalUrl" :alt="primaryPhoto.fileName">
           <div class="location-dialog__fields">
             <p class="location-dialog__hint">Country → state / province → city. The city coordinate places this frame on the photography atlas.</p>
             <label class="location-dialog__label">01 / Country
@@ -196,7 +198,7 @@ onMounted(open);
           </div>
         </div>
         <footer class="location-dialog__actions">
-          <button type="button" class="btn btn-secondary" :disabled="saving || !photo.locationCountry" @click="clear">Clear location</button>
+          <button type="button" class="btn btn-secondary" :disabled="saving || !targets.some((photo) => photo.locationCountry)" @click="clear">Clear location</button>
           <button type="button" class="btn btn-primary" :disabled="saving || !country || (stateOptions.length && !state) || !city" @click="save">{{ saving ? 'Saving…' : 'Save location' }}</button>
         </footer>
       </div>

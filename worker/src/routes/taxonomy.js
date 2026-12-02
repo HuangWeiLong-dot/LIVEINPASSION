@@ -6,6 +6,7 @@ import { Hono } from 'hono';
 import { requireAccessAuth } from '../lib/auth.js';
 import { triggerRebuild } from '../lib/github.js';
 import { DEFAULT_CATEGORY, normalizeCategory, normalizeTags } from '../lib/meta.js';
+import { photoLocation, rowToPhoto } from '../lib/photos.js';
 
 const app = new Hono();
 
@@ -204,6 +205,148 @@ app.delete('/tag', requireAccessAuth, async (c) => {
   const affected = await saveChanges(c.env.DB, changes);
   if (affected) rebuild(c, `tag ${from} removed`);
   return c.json({ ok: true, affected });
+});
+
+// ---------- 摄影照片批量 ----------
+//
+// Taxonomy 页的下半区：把所有 photography 相册里的照片放在一起管理。
+// 一次请求可以改显影、地点或文件名；文件名沿用 CMS 的
+// `<prefix>_<YYYYMMDD>_<NN><ext>` 形态，扩展名固定不动。
+
+async function loadPhotographyPhotos(db) {
+  const rows = await db.prepare(
+    `SELECT p.*, a.name AS album_name, a.person AS album_person, a.r2_prefix
+     FROM photos p JOIN albums a ON a.id = p.album_id
+     WHERE a.kind = 'photography'
+     ORDER BY a.sort_order ASC, a.created_at ASC, p.sort_order ASC, p.id ASC`
+  ).all();
+  return rows.results.map((row) => ({
+    ...rowToPhoto(row),
+    albumName: row.album_name,
+    albumPerson: row.album_person || String(row.r2_prefix || '').replace(/^photography\//, ''),
+  }));
+}
+
+function splitPhotoName(fileName) {
+  const name = String(fileName || '');
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? { base: name.slice(0, dot), ext: name.slice(dot) } : { base: name, ext: '' };
+}
+
+function beijingDay(value) {
+  const d = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(String(value || ''))
+    ? new Date(String(value).replace(' ', 'T') + 'Z')
+    : new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  const bj = new Date(d.getTime() + 8 * 60 * 60 * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${bj.getUTCFullYear()}${pad(bj.getUTCMonth() + 1)}${pad(bj.getUTCDate())}`;
+}
+
+function photoNameCandidates(photo, body) {
+  const { ext } = splitPhotoName(photo.fileName);
+  const prefix = String(body.rename?.prefix || '').trim().replace(/\s+/g, '');
+  if (!prefix) throw new Error('Rename prefix is required');
+  if (/[\\/:*?"<>|]/.test(prefix)) throw new Error('Rename prefix cannot contain \\ / : * ? " < > |');
+  const date = body.rename?.dateMode === 'fixed'
+    ? String(body.rename.date || '').replace(/[^0-9]/g, '')
+    : beijingDay(photo.createdAt);
+  if (!/^\d{8}$/.test(date)) throw new Error('Rename date must be YYYYMMDD');
+  const start = Number.isFinite(Number(body.rename?.start)) ? Math.max(1, Number(body.rename.start)) : 1;
+  return { ext, prefix, date, start };
+}
+
+app.get('/photography', requireAccessAuth, async (c) => {
+  return c.json({ photos: await loadPhotographyPhotos(c.env.DB) });
+});
+
+app.put('/photography', requireAccessAuth, async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const ids = Array.isArray(body.ids)
+    ? [...new Set(body.ids.map(Number).filter((n) => Number.isInteger(n) && n > 0))]
+    : [];
+  if (!ids.length) return c.json({ error: 'ids is required' }, 400);
+  if (ids.length > 500) return c.json({ error: 'too many photos in one request (max 500)' }, 400);
+
+  const photos = await loadPhotographyPhotos(c.env.DB);
+  const byId = new Map(photos.map((photo) => [photo.id, photo]));
+  const selected = ids.map((id) => byId.get(id)).filter(Boolean);
+  if (!selected.length) return c.json({ error: 'no photography photos matched' }, 404);
+
+  const updateById = new Map();
+  const updates = [];
+  const addUpdate = (photo) => {
+    if (!updateById.has(photo.id)) {
+      const item = { photo };
+      updateById.set(photo.id, item);
+      updates.push(item);
+    }
+    return updateById.get(photo.id);
+  };
+  const hasVisible = body.visible === 0 || body.visible === 1;
+  const hasLocation = body.location !== undefined || body.clearLocation === true;
+  const hasRename = body.rename && body.rename.prefix !== undefined;
+  if (!hasVisible && !hasLocation && !hasRename) return c.json({ error: 'nothing to update' }, 400);
+  if (hasVisible) for (const photo of selected) addUpdate(photo);
+
+  if (hasLocation) {
+    let location;
+    try {
+      location = body.clearLocation
+        ? { country: null, countryName: null, state: null, stateName: null, city: null, latitude: null, longitude: null }
+        : photoLocation(body.location || {});
+    } catch (err) {
+      return c.json({ error: err.message }, 400);
+    }
+    for (const photo of selected) addUpdate(photo).location = location;
+  }
+
+  if (hasRename) {
+    const seen = new Set();
+    let sequence = Number.isFinite(Number(body.rename.start)) ? Math.max(1, Number(body.rename.start)) : 1;
+    for (const photo of selected) {
+      const { ext, prefix, date } = photoNameCandidates(photo, body);
+      const nextName = `${prefix}_${date}_${String(sequence).padStart(2, '0')}${ext}`;
+      if (nextName.length > 80) return c.json({ error: `Generated name is too long: ${nextName}` }, 400);
+      sequence += 1;
+      const key = `${photo.albumId}:${nextName.toLowerCase()}`;
+      if (seen.has(key)) return c.json({ error: `Duplicate generated name: ${nextName}` }, 400);
+      seen.add(key);
+      addUpdate(photo).fileName = nextName;
+    }
+    // 相册内已有同名（且不在本次选中集里）时拒绝整批，避免批量改名撞名
+    const namesByAlbum = new Map();
+    for (const photo of photos) {
+      if (ids.includes(photo.id)) continue;
+      if (!namesByAlbum.has(photo.albumId)) namesByAlbum.set(photo.albumId, new Set());
+      namesByAlbum.get(photo.albumId).add(photo.fileName.toLowerCase());
+    }
+    for (const item of updates) {
+      if (!item.fileName) continue;
+      if (namesByAlbum.get(item.photo.albumId)?.has(item.fileName.toLowerCase())) {
+        return c.json({ error: `Name already exists in album: ${item.fileName}` }, 400);
+      }
+    }
+  }
+
+  const statements = updates.map((item) => {
+    const fields = [];
+    const values = [];
+    if (hasVisible) { fields.push('visible=?'); values.push(body.visible); }
+    if (item.location) {
+      fields.push('location_country=?', 'location_country_name=?', 'location_state=?', 'location_state_name=?', 'location_city=?', 'location_latitude=?', 'location_longitude=?');
+      values.push(item.location.country, item.location.countryName, item.location.state, item.location.stateName, item.location.city, item.location.latitude, item.location.longitude);
+    }
+    if (item.fileName) { fields.push('file_name=?'); values.push(item.fileName); }
+    if (!fields.length) return null;
+    return c.env.DB.prepare(`UPDATE photos SET ${fields.join(', ')} WHERE id=?`).bind(...values, item.photo.id);
+  }).filter(Boolean);
+
+  if (statements.length) {
+    await c.env.DB.batch(statements);
+    rebuild(c, `bulk photography update (${statements.length} photos)`);
+  }
+  return c.json({ ok: true, affected: statements.length });
 });
 
 export const taxonomyRoutes = app;

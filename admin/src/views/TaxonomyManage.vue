@@ -15,6 +15,7 @@
 import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import { taxonomyApi } from '../api.js';
 import { askDeleteGuard } from '../composables/useDeleteGuard.js';
+import PhotographyBulk from '../components/PhotographyBulk.vue';
 
 const loading = ref(true);
 const error = ref('');
@@ -601,6 +602,8 @@ onMounted(load);
       </div>
       <p v-else class="tx-none">No published post matches these filters.</p>
     </section>
+
+    <PhotographyBulk v-if="!loading" />
   </div>
 </template>
 

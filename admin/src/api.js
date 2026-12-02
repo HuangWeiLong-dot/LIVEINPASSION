@@ -76,6 +76,8 @@ export const taxonomyApi = {
   renameTag: (from, to) => request('/api/admin/taxonomy/tag', { method: 'PUT', body: JSON.stringify({ from, to }) }),
   deleteTag: (name) => request('/api/admin/taxonomy/tag', { method: 'DELETE', body: JSON.stringify({ name }) }),
   bulkUpdate: (payload) => request('/api/admin/taxonomy/posts', { method: 'PUT', body: JSON.stringify(payload) }),
+  photography: () => request('/api/admin/taxonomy/photography'),
+  bulkPhotography: (payload) => request('/api/admin/taxonomy/photography', { method: 'PUT', body: JSON.stringify(payload) }),
 };
 
 // 上传

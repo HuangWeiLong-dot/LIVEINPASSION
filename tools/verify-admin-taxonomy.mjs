@@ -1,4 +1,4 @@
-// CMS /taxonomy（分类 / 标签总览）验收：重命名、合并、删除、手机布局、零报错。
+// CMS /taxonomy（分类 / 标签总览 + 摄影批量）验收：重命名、合并、删除、摄影显影/地点/批量命名、手机布局、零报错。
 // 用法：先起 admin dev（vite），再 node tools/verify-admin-taxonomy.mjs http://localhost:5173/admin
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -20,6 +20,11 @@ const INJECT = `
     ],
     categories: [],
     tags: [],
+    photos: [
+      { id: 11, albumId: 1, albumName: 'Huang Wei Long', albumPerson: 'HuangWeiLong', fileName: 'HuangWeiLong_20261101_01.jpg', createdAt: '2026-11-01 12:00:00', visible: 1, locationCountry: 'CN', locationCountryName: 'China', locationState: 'SH', locationStateName: 'Shanghai', locationCity: 'Shanghai', compressedUrl: '' },
+      { id: 12, albumId: 1, albumName: 'Huang Wei Long', albumPerson: 'HuangWeiLong', fileName: 'HuangWeiLong_20261101_02.jpg', createdAt: '2026-11-01 13:00:00', visible: 1, locationCountry: null, locationCountryName: null, locationState: null, locationStateName: null, locationCity: null, compressedUrl: '' },
+      { id: 13, albumId: 1, albumName: 'Huang Wei Long', albumPerson: 'HuangWeiLong', fileName: 'HuangWeiLong_20261102_01.jpg', createdAt: '2026-11-02 09:00:00', visible: 0, locationCountry: 'JP', locationCountryName: 'Japan', locationState: '13', locationStateName: 'Tokyo', locationCity: 'Tokyo', compressedUrl: '' },
+    ],
   };
   window.__tx = state;
   const jsonResponse = (obj, status) => Promise.resolve(new Response(JSON.stringify(obj), {
@@ -86,12 +91,48 @@ const INJECT = `
     summarize();
     return n;
   }
+  function bulkPhotography(body) {
+    const ids = new Set(body.ids || []);
+    let n = 0;
+    for (const p of state.photos) {
+      if (!ids.has(p.id)) continue;
+      let changed = false;
+      if (body.visible === 0 || body.visible === 1) { p.visible = body.visible; changed = true; }
+      if (body.clearLocation) {
+        p.locationCountry = p.locationCountryName = p.locationState = p.locationStateName = p.locationCity = null;
+        changed = true;
+      } else if (body.location) {
+        Object.assign(p, {
+          locationCountry: body.location.locationCountry,
+          locationCountryName: body.location.locationCountryName,
+          locationState: body.location.locationState,
+          locationStateName: body.location.locationStateName,
+          locationCity: body.location.locationCity,
+        });
+        changed = true;
+      }
+      if (body.rename && body.rename.prefix) {
+        const ext = p.fileName.slice(p.fileName.lastIndexOf('.'));
+        const date = body.rename.dateMode === 'fixed' ? body.rename.date : p.createdAt.slice(0, 10).replace(/-/g, '');
+        p.fileName = body.rename.prefix + '_' + date + '_' + String((body.rename.start || 1) + n).padStart(2, '0') + ext;
+        changed = true;
+      }
+      if (changed) n++;
+    }
+    return n;
+  }
   const orig = window.fetch;
   window.fetch = function (input, init) {
     const url = typeof input === 'string' ? input : input.url;
     const method = (init && init.method) || 'GET';
     if (url.indexOf('/api/admin/taxonomy') === 0) {
       const body = init && init.body ? JSON.parse(init.body) : {};
+      if (url === '/api/admin/taxonomy/photography' && method === 'GET') {
+        return jsonResponse({ photos: state.photos });
+      }
+      if (url === '/api/admin/taxonomy/photography' && method === 'PUT') {
+        return jsonResponse({ ok: true, affected: bulkPhotography(body) });
+      }
       if (method === 'GET') {
         return jsonResponse({
           total: state.posts.length,
@@ -209,7 +250,7 @@ const section = (t) => console.log(`\n${t}`);
       tags: [...document.querySelectorAll('.tx-panel')][1]?.querySelectorAll('.tx-row').length,
       catNames: [...document.querySelectorAll('.tx-panel')][0] ? [...[...document.querySelectorAll('.tx-panel')][0].querySelectorAll('.tx-row__name')].map((e) => e.textContent.trim()) : [],
       tagNames: [...document.querySelectorAll('.tx-panel')][1] ? [...[...document.querySelectorAll('.tx-panel')][1].querySelectorAll('.tx-row__name')].map((e) => e.textContent.trim()) : [],
-      cols: getComputedStyle(document.querySelector('.tx-layout')).gridTemplateColumns,
+      cols: document.querySelector('.tx-layout') ? getComputedStyle(document.querySelector('.tx-layout')).gridTemplateColumns : '',
     })`);
     check('页面标题正确', head.h1 === 'Tags & Categories', head.h1);
     check('Meta 统计 4 published / 3 categories / 3 tags', /4 Published/.test(head.meta) && /3 Categories/.test(head.meta) && /3 Tags/.test(head.meta), head.meta);
@@ -402,6 +443,96 @@ const section = (t) => console.log(`\n${t}`);
     await sleep(200);
     const cleared = await json(`document.querySelector('.tx-bulk__count')?.textContent.trim()`);
     check('Clear 清空选择', /0 selected/.test(cleared || ''), cleared);
+
+    section('Photography 批量');
+    const ph = await json(`({
+      rows: document.querySelectorAll('.ph-bulk .ph-row').length,
+      heading: document.querySelector('.ph-bulk .field-label')?.textContent.trim(),
+      visible: document.querySelector('.ph-bulk .ph-row__visible')?.textContent.trim(),
+    })`);
+    check('Photography 面板渲染 3 张照片', ph.rows === 3 && ph.heading === 'Photography', JSON.stringify(ph));
+    await evaluate(`(function () {
+      const cb = document.querySelector('.ph-bulk .tx-check input');
+      cb.checked = true;
+      cb.dispatchEvent(new Event('change', { bubbles: true }));
+      return 1;
+    })()`);
+    await sleep(150);
+    await evaluate(`[...document.querySelectorAll('.ph-bulk .btn')].find((b) => b.textContent.trim() === 'Hide').click()`);
+    await sleep(700);
+    const hidden = await json(`({
+      states: window.__tx.photos.map((p) => p.visible),
+      notice: document.querySelector('.ph-bulk .notice-line')?.textContent.trim(),
+    })`);
+    check('批量隐藏全部摄影照片', hidden.states.every((v) => v === 0), JSON.stringify(hidden));
+    await evaluate(`[...document.querySelectorAll('.ph-bulk .btn')].find((b) => b.textContent.trim() === 'Show').click()`);
+    await sleep(700);
+    check('批量重新显示摄影照片', (await json(`window.__tx.photos.map((p) => p.visible)`)).every((v) => v === 1));
+
+    await evaluate(`[...document.querySelectorAll('.ph-bulk .btn')].find((b) => /Set location/.test(b.textContent)).click()`);
+    await sleep(900);
+    const loc = await json(`({
+      open: Boolean(document.querySelector('.location-dialog')),
+      title: document.querySelector('.location-dialog__title')?.textContent.trim(),
+    })`);
+    check('地点弹窗支持批量照片', loc.open && /3 photos/.test(loc.title || ''), JSON.stringify(loc));
+    await evaluate(`(function () {
+      const selects = [...document.querySelectorAll('.location-dialog select')];
+      selects[0].value = 'CN';
+      selects[0].dispatchEvent(new Event('change', { bubbles: true }));
+      return 1;
+    })()`);
+    await sleep(800);
+    await evaluate(`(function () {
+      const selects = [...document.querySelectorAll('.location-dialog select')];
+      const state = [...selects[1].options].find((o) => o.value);
+      selects[1].value = state.value;
+      selects[1].dispatchEvent(new Event('change', { bubbles: true }));
+      return 1;
+    })()`);
+    await sleep(200);
+    await evaluate(`(function () {
+      const selects = [...document.querySelectorAll('.location-dialog select')];
+      const city = [...selects[2].options].find((o) => o.value);
+      selects[2].value = city.value;
+      selects[2].dispatchEvent(new Event('change', { bubbles: true }));
+      return 1;
+    })()`);
+    await sleep(150);
+    await evaluate(`[...document.querySelectorAll('.location-dialog__actions .btn')].find((b) => /Save location/.test(b.textContent)).click()`);
+    await sleep(700);
+    const located = await json(`({
+      cities: window.__tx.photos.map((p) => p.locationCity),
+      countries: window.__tx.photos.map((p) => p.locationCountry),
+    })`);
+    check('批量地点写入所有选中照片', located.cities.every(Boolean) && located.countries.every((c) => c === 'CN'), JSON.stringify(located));
+    await evaluate(`document.querySelector('.location-dialog__close')?.click()`);
+    await sleep(200);
+
+    await evaluate(`(function () {
+      const i = document.querySelector('.ph-bulk .tx-newinput');
+      i.value = 'Atlas';
+      i.dispatchEvent(new Event('input', { bubbles: true }));
+      const dateMode = document.querySelector('.ph-bulk select[aria-label="Naming date source"]');
+      dateMode.value = 'fixed';
+      dateMode.dispatchEvent(new Event('change', { bubbles: true }));
+      return 1;
+    })()`);
+    await sleep(150);
+    await evaluate(`(function () {
+      const i = document.querySelector('.ph-bulk .tx-newinput--date');
+      i.value = '20261202';
+      i.dispatchEvent(new Event('input', { bubbles: true }));
+      return 1;
+    })()`);
+    await sleep(100);
+    await evaluate(`[...document.querySelectorAll('.ph-bulk .btn')].find((b) => b.textContent.trim() === 'Rename').click()`);
+    await sleep(700);
+    const renamed = await json(`({
+      names: window.__tx.photos.map((p) => p.fileName),
+      notice: document.querySelector('.ph-bulk .notice-line')?.textContent.trim(),
+    })`);
+    check('批量按固定日期重命名', renamed.names.join(',') === 'Atlas_20261202_01.jpg,Atlas_20261202_02.jpg,Atlas_20261202_03.jpg', JSON.stringify(renamed));
 
     section('手机 390px');
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'pointer', value: 'coarse' }, { name: 'hover', value: 'none' }] });

@@ -48,6 +48,15 @@
 （单文件 `index.html`）时期，早期提交只写了版本号，这里按改动内容补主要节点。每个条目的日期
 与 commit 一一对应。
 
+### update: 115 — 2026-12-02
+
+#### Taxonomy 增加 Photography 批量管理
+
+- Taxonomy 新增摄影多选面板：按相册、显隐状态和文件名 / 地点筛选照片。
+- 支持批量显影 / 隐藏、批量设置或清除拍摄地点、按 `PREFIX_YYYYMMDD_NN.ext` 批量命名，可选上传日期或固定日期并预览结果。
+- Worker 增加 `GET/PUT /api/admin/taxonomy/photography`，批量写入地点、显影和文件名；地点校验与单照片编辑共用一套工具。
+- 验收：CMS 构建、Worker dry-run 通过；Taxonomy 无头浏览器验收 36/36，覆盖批量显隐、地点写入、固定日期命名和移动端布局。
+
 ### update: 114 — 2026-12-02
 
 #### 摄影缩放地图与照片拍摄地点
