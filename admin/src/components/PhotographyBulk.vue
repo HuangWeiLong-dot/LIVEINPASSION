@@ -173,7 +173,7 @@ onMounted(load);
     </p>
 
     <div v-if="error" class="error-box">{{ error }}</div>
-    <div v-if="notice" class="notice-line">{{ notice }}</div>
+    <div v-if="notice" class="ph-notice">{{ notice }}</div>
     <div v-if="loading" class="loading-text">Loading ———</div>
 
     <template v-else>
@@ -243,6 +243,126 @@ onMounted(load);
 
 <style scoped>
 .ph-bulk { margin-top: 24px; padding: 0; }
+.ph-notice {
+  margin-bottom: 22px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  letter-spacing: 0.03em;
+  color: var(--text-secondary);
+}
+.tx-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--text-primary);
+}
+.tx-panel__head .field-label { margin-bottom: 0; }
+.tx-panel__count {
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  letter-spacing: 0.14em;
+  color: var(--text-secondary);
+}
+.tx-help {
+  margin: 0;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 0.54rem;
+  line-height: 1.65;
+  letter-spacing: 0.02em;
+  color: var(--text-secondary);
+  opacity: 0.85;
+}
+.tx-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border);
+}
+.tx-search { flex: 1 1 220px; min-width: 0; min-height: 38px; }
+.tx-filter {
+  width: auto;
+  min-height: 38px;
+  padding: 0 10px;
+  font-family: var(--font-mono);
+  font-size: 0.56rem;
+  letter-spacing: 0.04em;
+  background: transparent;
+}
+.tx-bulk {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 20px;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border);
+}
+.tx-bulk__row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tx-bulk__label {
+  min-width: 68px;
+  font-family: var(--font-mono);
+  font-size: 0.52rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+.tx-bulk__count {
+  font-family: var(--font-mono);
+  font-size: 0.54rem;
+  letter-spacing: 0.1em;
+  color: var(--text-secondary);
+}
+.tx-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.54rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tx-check input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--text-primary);
+  cursor: pointer;
+}
+.tx-newinput {
+  flex: 1 1 180px;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 10px;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.tx-none {
+  padding: 28px 20px;
+  font-family: var(--font-mono);
+  font-size: 0.56rem;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+}
 .ph-bulk__preview {
   margin: 0;
   padding: 0 20px 14px;
@@ -311,10 +431,16 @@ onMounted(load);
 }
 .ph-row__visible.is-hidden { background: var(--text-primary); color: var(--bg); }
 @media (max-width: 768px) {
+  .tx-panel__head, .tx-help { padding-left: 14px; padding-right: 14px; }
+  .tx-filters, .tx-bulk { padding-left: 14px; padding-right: 14px; }
+  .tx-bulk__label { width: 100%; min-width: 0; }
   .ph-row { grid-template-columns: 18px 42px minmax(0, 1fr); }
   .ph-row__location, .ph-row__visible { grid-column: 3; justify-self: start; }
 }
 @media (hover: none) {
-  .ph-row input[type="checkbox"] { width: 20px; height: 20px; }
+  .tx-filter, .tx-search, .tx-newinput, .tx-bulk .btn, .tx-check { min-height: 44px; }
+  .tx-filter, .tx-newinput, .tx-search { font-size: 16px; }
+  .tx-check input[type="checkbox"],
+  .ph-row input[type="checkbox"] { width: 20px; height: 20px; min-height: 0; }
 }
 </style>

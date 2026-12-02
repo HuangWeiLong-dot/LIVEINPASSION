@@ -48,6 +48,14 @@
 （单文件 `index.html`）时期，早期提交只写了版本号，这里按改动内容补主要节点。每个条目的日期
 与 commit 一一对应。
 
+### fix: 115.1 — 2026-12-02
+
+#### 修复 Taxonomy 摄影批量面板排版
+
+- `PhotographyBulk` 复用的 Taxonomy 布局类改为组件内 scoped 样式，标题、筛选栏、批量工具栏、照片列表和移动端换行恢复正确排版。
+- 提示条改用组件内 `ph-notice`，避免父组件 scoped 样式无法作用到子组件。
+- 验收：CMS 构建通过；Taxonomy 无头浏览器验收 37/37，并断言摄影面板的 padding、flex 工具栏和 5 列列表排版。
+
 ### update: 115 — 2026-12-02
 
 #### Taxonomy 增加 Photography 批量管理

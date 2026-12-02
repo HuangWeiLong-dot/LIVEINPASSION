@@ -451,6 +451,12 @@ const section = (t) => console.log(`\n${t}`);
       visible: document.querySelector('.ph-bulk .ph-row__visible')?.textContent.trim(),
     })`);
     check('Photography 面板渲染 3 张照片', ph.rows === 3 && ph.heading === 'Photography', JSON.stringify(ph));
+    const phStyle = await json(`({
+      helpPadding: getComputedStyle(document.querySelector('.ph-bulk .tx-help')).padding,
+      bulkDisplay: getComputedStyle(document.querySelector('.ph-bulk .tx-bulk')).display,
+      rowColumns: getComputedStyle(document.querySelector('.ph-bulk .ph-row')).gridTemplateColumns.split(' ').length,
+    })`);
+    check('Photography 面板排版样式生效', phStyle.helpPadding === '12px 20px' && phStyle.bulkDisplay === 'flex' && phStyle.rowColumns === 5, JSON.stringify(phStyle));
     await evaluate(`(function () {
       const cb = document.querySelector('.ph-bulk .tx-check input');
       cb.checked = true;
