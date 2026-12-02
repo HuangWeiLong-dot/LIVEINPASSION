@@ -50,6 +50,10 @@ defineProps({
       <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" />
       <circle cx="12" cy="12" r="3" />
     </template>
+    <template v-else-if="name === 'map-pin'">
+      <path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0z" />
+      <circle cx="12" cy="10" r="2.5" />
+    </template>
     <template v-else-if="name === 'eye-off'">
       <path d="M3 3l18 18" />
       <path d="M10.6 10.6a2 2 0 0 0 2.8 2.8" />

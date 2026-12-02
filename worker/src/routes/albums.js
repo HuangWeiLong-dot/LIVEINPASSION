@@ -131,14 +131,29 @@ app.put('/photos/:photoId', requireAccessAuth, async (c) => {
   const existing = await db.prepare('SELECT * FROM photos WHERE id=?').bind(photoId).first();
   if (!existing) return c.json({ error: 'Photo not found' }, 404);
 
+  let location;
+  try {
+    location = photoLocation(body, existing);
+  } catch (err) {
+    return c.json({ error: err.message }, 400);
+  }
   await db.prepare(
-    `UPDATE photos SET file_name=?, original_key=?, compressed_key=?, sort_order=?, visible=? WHERE id=?`
+    `UPDATE photos SET file_name=?, original_key=?, compressed_key=?, sort_order=?, visible=?,
+       location_country=?, location_country_name=?, location_state=?, location_state_name=?,
+       location_city=?, location_latitude=?, location_longitude=? WHERE id=?`
   ).bind(
     body.fileName || existing.file_name,
     body.originalKey || existing.original_key,
     body.compressedKey !== undefined ? body.compressedKey : existing.compressed_key,
     body.sortOrder !== undefined ? body.sortOrder : existing.sort_order,
     body.visible !== undefined ? (body.visible ? 1 : 0) : (existing.visible === 0 ? 0 : 1),
+    location.country,
+    location.countryName,
+    location.state,
+    location.stateName,
+    location.city,
+    location.latitude,
+    location.longitude,
     photoId
   ).run();
   c.executionCtx.waitUntil(triggerRebuild(c.env, `photo ${photoId} updated`).catch(() => {}));
@@ -183,6 +198,43 @@ function resolvePerson(kind, person, r2Prefix) {
   return prefix.startsWith('photography/') ? prefix.slice('photography/'.length) : null;
 }
 
+function text(value, max = 120) {
+  if (value == null) return null;
+  const clean = String(value).trim().slice(0, max);
+  return clean || null;
+}
+
+function photoLocation(body, existing) {
+  const keys = ['locationCountry', 'locationCountryName', 'locationState', 'locationStateName', 'locationCity', 'locationLatitude', 'locationLongitude'];
+  const has = (key) => body[key] !== undefined;
+  const value = (key, column, max = 120) => has(key) ? text(body[key], max) : text(existing[column], max);
+  const latitude = has('locationLatitude') || has('locationLongitude')
+    ? Number(body.locationLatitude)
+    : existing.location_latitude == null ? null : Number(existing.location_latitude);
+  const longitude = has('locationLatitude') || has('locationLongitude')
+    ? Number(body.locationLongitude)
+    : existing.location_longitude == null ? null : Number(existing.location_longitude);
+  const clear = ['locationCountry', 'locationCountryName', 'locationState', 'locationStateName', 'locationCity', 'locationLatitude', 'locationLongitude']
+    .filter(has);
+  if (clear.length && clear.every((key) => body[key] == null || body[key] === '')) {
+    return { country: null, countryName: null, state: null, stateName: null, city: null, latitude: null, longitude: null };
+  }
+  if ((latitude == null) !== (longitude == null)) throw new Error('Location coordinates must be a latitude/longitude pair');
+  if (latitude != null && (!Number.isFinite(latitude) || !Number.isFinite(longitude)
+    || Math.abs(latitude) > 90 || Math.abs(longitude) > 180)) {
+    throw new Error('Location coordinates must be a valid latitude/longitude pair');
+  }
+  return {
+    country: value('locationCountry', 'location_country', 2)?.toUpperCase() || null,
+    countryName: value('locationCountryName', 'location_country_name'),
+    state: value('locationState', 'location_state', 32),
+    stateName: value('locationStateName', 'location_state_name'),
+    city: value('locationCity', 'location_city'),
+    latitude,
+    longitude,
+  };
+}
+
 function rowToPhoto(row) {
   return {
     id: row.id,
@@ -198,6 +250,13 @@ function rowToPhoto(row) {
     sortOrder: row.sort_order,
     // 显影开关：老库没有这一列时按"展示"处理
     visible: row.visible === 0 ? 0 : 1,
+    locationCountry: row.location_country || null,
+    locationCountryName: row.location_country_name || null,
+    locationState: row.location_state || null,
+    locationStateName: row.location_state_name || null,
+    locationCity: row.location_city || null,
+    locationLatitude: row.location_latitude ?? null,
+    locationLongitude: row.location_longitude ?? null,
     createdAt: row.created_at,
   };
 }

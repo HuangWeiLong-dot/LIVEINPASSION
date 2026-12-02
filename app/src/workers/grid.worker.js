@@ -32,6 +32,7 @@ uniform float uDpr;
 uniform vec2 uOrigin;
 uniform vec2 uPitch;
 uniform vec2 uTile;
+uniform float uZoom;
 uniform int uSlotsX;
 uniform ivec2 uOffset;
 uniform ivec2 uPattern;
@@ -52,8 +53,8 @@ void main() {
   vLayer = int(texelFetch(uPatternMap, cell, 0).r * 255.0 + 0.5);
 
   // 位置绝不吸附到像素格：慢速滑行会露出半像素台阶（原注释）
-  vec2 centre = uOrigin + vec2(float(sx), float(sy)) * uPitch;
-  vec2 px = centre + (aCorner - 0.5) * uTile;
+  vec2 centre = uOrigin + vec2(float(sx), float(sy)) * uPitch * uZoom;
+  vec2 px = centre + (aCorner - 0.5) * uTile * uZoom;
 
   // Roberts' R2 序列：过滤切换时按“格子位置”错峰，重复图案不会整屏同闪
   vec2 place = vec2(uFirst + ivec2(sx, sy));
@@ -185,7 +186,7 @@ class Renderer {
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
 
     this.gridProgram = makeProgram(gl, VS_GRID, FS_GRID);
-    this.gridUniforms = uniforms(gl, this.gridProgram, ['uViewport', 'uDpr', 'uOrigin', 'uPitch', 'uTile', 'uSlotsX', 'uOffset', 'uPattern', 'uPatternMap', 'uLayers', 'uAlpha', 'uFirst', 'uFilterMode', 'uFilterTime', 'uFilterSeed', 'uFilterTiming']);
+    this.gridUniforms = uniforms(gl, this.gridProgram, ['uViewport', 'uDpr', 'uOrigin', 'uPitch', 'uTile', 'uZoom', 'uSlotsX', 'uOffset', 'uPattern', 'uPatternMap', 'uLayers', 'uAlpha', 'uFirst', 'uFilterMode', 'uFilterTime', 'uFilterSeed', 'uFilterTiming']);
     this.gridVao = gl.createVertexArray();
     gl.bindVertexArray(this.gridVao);
     const corner = gl.createBuffer();
@@ -315,6 +316,7 @@ class Renderer {
     gl.uniform2f(u.uOrigin, o.originX, o.originY);
     gl.uniform2f(u.uPitch, o.pitchX, o.pitchY);
     gl.uniform2f(u.uTile, o.tileW, o.tileH);
+    gl.uniform1f(u.uZoom, o.zoom);
     gl.uniform1i(u.uSlotsX, o.slotsX);
     gl.uniform2i(u.uOffset, o.offsetColumn, o.offsetRow);
     gl.uniform2i(u.uPattern, this.patternColumns, this.patternRows);
@@ -441,6 +443,7 @@ class Engine {
   focusSlug = null; lastFocusedSlug = null; focusEntry = null;
   scroll = { x: 0, y: 0, targetX: 0, targetY: 0, velX: 0, velY: 0 };
   lerp = LERP_DRAG; dragging = false;
+  zoom = 1; targetZoom = 1;
   filterPhase = null;
   bar = null; barAt = 0; barVelocity = null; barSettle = null;
   snap = null;
@@ -513,6 +516,14 @@ class Engine {
         this.lerp = LERP_TOUCH;
         this.scroll.targetX -= msg.dx;
         this.scroll.targetY += msg.dy;
+        return this.invalidate();
+      case 'zoom':
+        this.targetZoom = Math.max(0.18, Math.min(1.25, Number(msg.zoom) || 1));
+        if (msg.immediate) {
+          this.zoom = this.targetZoom;
+          this.lastPostedZoom = this.zoom;
+          this.post({ type: 'zoom', zoom: this.zoom });
+        }
         return this.invalidate();
       case 'refreshRate': {
         const rate = Math.max(30, Math.min(240, Number(msg.rate) || 60));
@@ -682,15 +693,15 @@ class Engine {
 
   cellCentre(column, row) {
     return {
-      x: this.viewport.width / 2 + column * this.layout.pitchX + this.scroll.x,
-      y: this.viewport.height / 2 + row * this.layout.pitchY - this.scroll.y,
+      x: this.viewport.width / 2 + column * this.layout.pitchX * this.zoom + this.scroll.x,
+      y: this.viewport.height / 2 + row * this.layout.pitchY * this.zoom - this.scroll.y,
     };
   }
 
   nearestCell(column, row) {
     const { columns, rows } = this.pattern;
-    const baseCol = Math.round(-this.scroll.x / this.layout.pitchX);
-    const baseRow = Math.round(this.scroll.y / this.layout.pitchY);
+    const baseCol = Math.round(-this.scroll.x / (this.layout.pitchX * this.zoom));
+    const baseRow = Math.round(this.scroll.y / (this.layout.pitchY * this.zoom));
     const c = mod(column - baseCol, columns);
     const r = mod(row - baseRow, rows);
     let best = { column: baseCol + c, row: baseRow + r, distance: Infinity };
@@ -747,8 +758,8 @@ class Engine {
       const hit = this.nearestCell(i % pattern.columns, Math.floor(i / pattern.columns));
       entry.distance = Math.min(entry.distance, hit.distance);
       const { x, y } = this.cellCentre(hit.column, hit.row);
-      if (Math.abs(x - this.viewport.width / 2) <= this.viewport.width / 2 + this.layout.tileW / 2
-        && Math.abs(y - this.viewport.height / 2) <= this.viewport.height / 2 + this.layout.tileH / 2) visible.add(entry);
+      if (Math.abs(x - this.viewport.width / 2) <= this.viewport.width / 2 + this.layout.tileW * this.zoom / 2
+        && Math.abs(y - this.viewport.height / 2) <= this.viewport.height / 2 + this.layout.tileH * this.zoom / 2) visible.add(entry);
     });
     const pending = [...this.textures.values()].filter((e) => !e.requested && !e.disposed);
     pending.sort((a, b) => {
@@ -894,6 +905,7 @@ class Engine {
     this.renderRequested = false;
     const s = this.scroll;
     const prevX = s.x, prevY = s.y;
+    const k = 1 - (1 - this.lerp) ** (dt * 60);
     if (this.snap) {
       const t = Math.min((now - this.snap.start) / SNAP_MS, 1);
       const e = easeOutCubic(Math.max(t, 0));
@@ -901,9 +913,14 @@ class Engine {
       s.y = this.snap.fromY + (this.snap.toY - this.snap.fromY) * e;
       if (t >= 1) this.snap = null;
     } else {
-      const k = 1 - (1 - this.lerp) ** (dt * 60);
       s.x += (s.targetX - s.x) * k;
       s.y += (s.targetY - s.y) * k;
+    }
+    this.zoom += (this.targetZoom - this.zoom) * k;
+    if (Math.abs(this.targetZoom - this.zoom) < 0.0005) this.zoom = this.targetZoom;
+    if (this.zoom !== this.lastPostedZoom) {
+      this.lastPostedZoom = this.zoom;
+      this.post({ type: 'zoom', zoom: this.zoom });
     }
     if (Math.abs(s.targetX - s.x) < EPS) s.x = s.targetX;
     if (Math.abs(s.targetY - s.y) < EPS) s.y = s.targetY;
@@ -916,7 +933,7 @@ class Engine {
       renderer.setAlpha(entry.layer, clamp01(entry.alpha));
       fading = true;
     }
-    const moving = s.x !== s.targetX || s.y !== s.targetY;
+    const moving = s.x !== s.targetX || s.y !== s.targetY || this.zoom !== this.targetZoom;
     const resized = this.adaptResolution(!moving && !this.dragging, dt * 1000);
     if (!moving && !this.dragging && !this.uploadQueue.length) renderer.finalizeMipmaps();
     const barAnimating = !!this.barVelocity && now - this.barAt < BAR_SETTLE + this.frameMs;
@@ -932,16 +949,19 @@ class Engine {
   render() {
     const { width, height } = this.viewport;
     const { pitchX, pitchY, tileW, tileH } = this.layout;
+    const scaledPitchX = pitchX * this.zoom;
+    const scaledPitchY = pitchY * this.zoom;
     const { columns, rows } = this.pattern;
-    const firstCol = Math.floor((-this.scroll.x - width / 2) / pitchX) - 1;
-    const firstRow = Math.floor((this.scroll.y - height / 2) / pitchY) - 1;
+    const firstCol = Math.floor((-this.scroll.x - width / 2) / scaledPitchX) - 1;
+    const firstRow = Math.floor((this.scroll.y - height / 2) / scaledPitchY) - 1;
     const origin = this.cellCentre(firstCol, firstRow);
     this.renderer.drawGrid({
       width, height,
       originX: origin.x, originY: origin.y,
       offsetColumn: mod(firstCol, columns), offsetRow: mod(firstRow, rows),
-      slotsX: Math.ceil(width / pitchX) + 4, slotsY: Math.ceil(height / pitchY) + 4,
+      slotsX: Math.ceil(width / scaledPitchX) + 4, slotsY: Math.ceil(height / scaledPitchY) + 4,
       pitchX, pitchY, tileW, tileH,
+      zoom: this.zoom,
       firstColumn: firstCol, firstRow,
       filter: this.filterPhase && {
         mode: this.filterPhase.mode,

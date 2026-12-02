@@ -4,6 +4,7 @@ import { albumApi, uploadApi } from '../api.js';
 import { compressImage } from '../utils/imageCompress.js';
 import { startPressDrag } from '../utils/pressDrag.js';
 import AdminIcon from '../components/AdminIcon.vue';
+import PhotoLocationEditor from '../components/PhotoLocationEditor.vue';
 import { askDeleteGuard } from '../composables/useDeleteGuard.js';
 
 const albums = ref([]);
@@ -212,6 +213,11 @@ const namingExt = ref('');
 const namingError = ref('');
 const namingSaving = ref(false);
 const namingInput = ref(null);
+const locationPhoto = ref(null);
+
+function startLocation(photo) {
+  locationPhoto.value = photo;
+}
 
 function splitPhotoName(fileName) {
   const name = String(fileName || '');
@@ -532,7 +538,7 @@ onMounted(loadAlbums);
         <div v-else class="photo-grid" @contextmenu.prevent>
           <div v-for="(p, idx) in photos" :key="p.id"
                class="photo-cell"
-               :class="{ 'is-dragging': dragIndex === idx, 'is-drop-target': dragIndex !== null && dragOverIndex === idx && dragIndex !== idx, 'is-unexposed': p.visible === 0 }"
+               :class="{ 'is-dragging': dragIndex === idx, 'is-drop-target': dragIndex !== null && dragOverIndex === idx && dragIndex !== idx, 'is-unexposed': p.visible === 0, 'has-location': Boolean(p.locationCity) }"
                :data-idx="idx"
                @pointerdown="onCellPointerDown(idx, $event)">
             <img :src="p.compressedUrl || p.originalUrl" :alt="p.fileName" draggable="false"
@@ -550,6 +556,7 @@ onMounted(loadAlbums);
               {{ padIndex(idx) }}<template v-if="uploadDay(p.createdAt)"> · {{ uploadDay(p.createdAt) }}</template>
             </span>
             <button class="photo-rename-btn" title="Name this photo" aria-label="Name this photo" @click="startRename(p)"><AdminIcon name="pencil" :size="12" /></button>
+            <button class="photo-location-btn" title="Set capture location" aria-label="Set capture location" @click="startLocation(p)"><AdminIcon name="map-pin" :size="12" /></button>
             <button class="photo-remove" title="Remove from album" aria-label="Remove from album" @click="removePhoto(p)"><AdminIcon name="x" :size="12" /></button>
           </div>
         </div>
@@ -619,6 +626,7 @@ onMounted(loadAlbums);
         </div>
       </div>
     </Teleport>
+    <PhotoLocationEditor v-if="locationPhoto" :photo="locationPhoto" @close="locationPhoto = null" />
   </div>
 </template>
 
@@ -1059,6 +1067,27 @@ onMounted(loadAlbums);
 .photo-cell:hover .photo-rename-btn { opacity: 1; }
 .photo-rename-btn:focus-visible { opacity: 1; }
 .photo-rename-btn:hover { background: var(--text-primary); color: var(--bg); }
+.photo-location-btn {
+  position: absolute;
+  right: 24px;
+  bottom: 0;
+  z-index: 3;
+  width: 24px;
+  height: 24px;
+  border: none;
+  background: var(--bg);
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: background-color 0.2s ease, color 0.2s ease, opacity 0.2s ease;
+}
+.photo-cell.has-location .photo-location-btn { opacity: 1; color: var(--text-primary); }
+.photo-cell:hover .photo-location-btn,
+.photo-location-btn:focus-visible { opacity: 1; }
+.photo-location-btn:hover { background: var(--text-primary); color: var(--bg); }
 .photo-remove {
   position: absolute;
   top: 0;
@@ -1132,6 +1161,14 @@ onMounted(loadAlbums);
     background: rgba(0, 0, 0, 0.45);
     color: #fff;
     border-radius: 44px 0 0 0;
+  }
+  .photo-location-btn {
+    right: 44px;
+    opacity: 1;
+    width: 44px;
+    height: 44px;
+    background: rgba(0, 0, 0, 0.45);
+    color: #fff;
   }
   .photo-eye {
     opacity: 1;

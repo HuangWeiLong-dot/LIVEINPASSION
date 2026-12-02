@@ -1,0 +1,232 @@
+<script setup>
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { albumApi } from '../api.js';
+import AdminIcon from './AdminIcon.vue';
+
+const props = defineProps({ photo: { type: Object, required: true } });
+const emit = defineEmits(['close', 'saved']);
+const countries = ref([]);
+const states = ref([]);
+const cities = ref([]);
+const country = ref('');
+const state = ref('');
+const city = ref('');
+const loading = ref(true);
+const loadingCities = ref(false);
+const saving = ref(false);
+const error = ref('');
+let indexPromise;
+let restoring = false;
+
+function fetchJson(url) {
+  return fetch(url).then((res) => {
+    if (!res.ok) throw new Error(`Location data unavailable (${res.status})`);
+    return res.json();
+  });
+}
+
+function loadIndex() {
+  if (!indexPromise) indexPromise = fetchJson(`${import.meta.env.BASE_URL}locations/index.json`);
+  return indexPromise;
+}
+
+const countryOptions = computed(() => [...countries.value].sort((a, b) => a[1].localeCompare(b[1])));
+const stateOptions = computed(() => states.value.filter((s) => s[1] === country.value));
+const cityOptions = computed(() => cities.value.filter((c) => !stateOptions.value.length || c[1] === state.value));
+
+const selectedCountry = computed(() => countries.value.find((c) => c[0] === country.value));
+const selectedState = computed(() => stateOptions.value.find((s) => s[0] === state.value));
+const selectedCity = computed(() => cityOptions.value.find((c) => c[0] === city.value && c[1] === state.value));
+const preview = computed(() => [city.value, selectedState.value?.[2], selectedCountry.value?.[1]].filter(Boolean).join(' · '));
+
+watch(country, async (code) => {
+  if (restoring) return;
+  state.value = '';
+  city.value = '';
+  cities.value = [];
+  if (!code) return;
+  loadingCities.value = true;
+  error.value = '';
+  try {
+    cities.value = await fetchJson(`${import.meta.env.BASE_URL}locations/${code}.json`);
+  } catch (err) {
+    error.value = err.message;
+  } finally {
+    loadingCities.value = false;
+  }
+});
+
+watch(stateOptions, (list) => {
+  if (state.value && !list.some((s) => s[0] === state.value)) state.value = '';
+});
+
+async function open() {
+  loading.value = true;
+  error.value = '';
+  try {
+    const index = await loadIndex();
+    countries.value = index.countries;
+    states.value = index.states;
+    restoring = true;
+    country.value = props.photo.locationCountry || '';
+    if (country.value) {
+      loadingCities.value = true;
+      try {
+        cities.value = await fetchJson(`${import.meta.env.BASE_URL}locations/${country.value}.json`);
+      } catch (err) {
+        error.value = err.message;
+      } finally {
+        loadingCities.value = false;
+      }
+    }
+    state.value = props.photo.locationState || '';
+    city.value = props.photo.locationCity || '';
+    await nextTick();
+    restoring = false;
+  } catch (err) {
+    error.value = err.message;
+  } finally {
+    loading.value = false;
+  }
+  await nextTick();
+  document.querySelector('.location-dialog select')?.focus();
+}
+
+async function save() {
+  if (!country.value || !city.value || (stateOptions.value.length && !state.value) || saving.value) return;
+  saving.value = true;
+  error.value = '';
+  const c = selectedCountry.value;
+  const s = selectedState.value;
+  const point = selectedCity.value;
+  if (!c || !point || (stateOptions.value.length && !s)) {
+    error.value = 'Choose a country, state and city';
+    saving.value = false;
+    return;
+  }
+  try {
+    await albumApi.updatePhoto(props.photo.id, {
+      locationCountry: c[0],
+      locationCountryName: c[1],
+      locationState: s?.[0] || null,
+      locationStateName: s?.[2] || null,
+      locationCity: point[0],
+      locationLatitude: point[2],
+      locationLongitude: point[3],
+    });
+    Object.assign(props.photo, {
+      locationCountry: c[0], locationCountryName: c[1],
+      locationState: s?.[0] || null, locationStateName: s?.[2] || null, locationCity: point[0],
+      locationLatitude: point[2], locationLongitude: point[3],
+    });
+    emit('saved');
+    emit('close');
+  } catch (err) {
+    error.value = err.message;
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function clear() {
+  saving.value = true;
+  error.value = '';
+  try {
+    await albumApi.updatePhoto(props.photo.id, {
+      locationCountry: null, locationCountryName: null,
+      locationState: null, locationStateName: null, locationCity: null,
+      locationLatitude: null, locationLongitude: null,
+    });
+    Object.assign(props.photo, {
+      locationCountry: null, locationCountryName: null,
+      locationState: null, locationStateName: null, locationCity: null,
+      locationLatitude: null, locationLongitude: null,
+    });
+    emit('saved');
+    emit('close');
+  } catch (err) {
+    error.value = err.message;
+  } finally {
+    saving.value = false;
+  }
+}
+
+function backdrop(e) {
+  if (e.target === e.currentTarget && !saving.value) emit('close');
+}
+
+onMounted(open);
+</script>
+
+<template>
+  <Teleport to="body">
+    <div class="location-dialog" role="dialog" aria-modal="true" aria-labelledby="location-title" @click="backdrop" @keydown.esc.prevent="!saving && emit('close')">
+      <div class="location-dialog__panel">
+        <header class="location-dialog__head">
+          <div>
+            <span id="location-title" class="location-dialog__title">Capture location</span>
+            <span class="location-dialog__meta">{{ photo.fileName }}</span>
+          </div>
+          <button class="location-dialog__close" type="button" aria-label="Close" :disabled="saving" @click="emit('close')"><AdminIcon name="x" :size="14" /></button>
+        </header>
+        <div class="location-dialog__body">
+          <img class="location-dialog__thumb" :src="photo.compressedUrl || photo.originalUrl" :alt="photo.fileName">
+          <div class="location-dialog__fields">
+            <p class="location-dialog__hint">Country → state / province → city. The city coordinate places this frame on the photography atlas.</p>
+            <label class="location-dialog__label">01 / Country
+              <select v-model="country" :disabled="loading || saving">
+                <option value="">Select country</option>
+                <option v-for="c in countryOptions" :key="c[0]" :value="c[0]">{{ c[1] }}</option>
+              </select>
+            </label>
+            <label class="location-dialog__label">02 / State or province
+              <select v-model="state" :disabled="!country || loadingCities || !stateOptions.length">
+                <option value="">{{ loadingCities ? 'Loading…' : stateOptions.length ? 'Select state / province' : 'Not applicable' }}</option>
+                <option v-for="s in stateOptions" :key="s[0]" :value="s[0]">{{ s[2] }}</option>
+              </select>
+            </label>
+            <label class="location-dialog__label">03 / City or region
+              <select v-model="city" :disabled="!country || (stateOptions.length && !state) || loadingCities || saving">
+                <option value="">Select city / region</option>
+                <option v-for="c in cityOptions" :key="`${c[1]}-${c[0]}`" :value="c[0]">{{ c[0] }}</option>
+              </select>
+            </label>
+            <p class="location-dialog__preview">{{ preview || 'No location selected' }}</p>
+            <p v-if="error" class="location-dialog__error">{{ error }}</p>
+          </div>
+        </div>
+        <footer class="location-dialog__actions">
+          <button type="button" class="btn btn-secondary" :disabled="saving || !photo.locationCountry" @click="clear">Clear location</button>
+          <button type="button" class="btn btn-primary" :disabled="saving || !country || (stateOptions.length && !state) || !city" @click="save">{{ saving ? 'Saving…' : 'Save location' }}</button>
+        </footer>
+      </div>
+    </div>
+  </Teleport>
+</template>
+
+<style scoped>
+.location-dialog { position: fixed; inset: 0; z-index: 2001; display: grid; place-items: center; padding: 20px; background: rgba(0, 0, 0, 0.62); }
+.location-dialog__panel { width: min(680px, 100%); max-height: calc(100vh - 40px); overflow: auto; border: 1px solid var(--text-primary); background: var(--bg); color: var(--text-primary); }
+.location-dialog__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 18px 22px; border-bottom: 1px solid var(--border); }
+.location-dialog__title { display: block; font-family: var(--font-display); font-size: 0.78rem; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; }
+.location-dialog__meta { display: block; max-width: 520px; margin-top: 5px; overflow: hidden; color: var(--text-secondary); font-family: var(--font-mono); font-size: 0.52rem; text-overflow: ellipsis; white-space: nowrap; }
+.location-dialog__close { display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid var(--border); background: transparent; color: var(--text-primary); cursor: pointer; }
+.location-dialog__body { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 20px; padding: 20px 22px; }
+.location-dialog__thumb { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border: 1px solid var(--border); }
+.location-dialog__fields { min-width: 0; }
+.location-dialog__hint, .location-dialog__preview, .location-dialog__error { font-family: var(--font-mono); font-size: 0.54rem; line-height: 1.7; color: var(--text-secondary); }
+.location-dialog__hint { margin-bottom: 16px; }
+.location-dialog__label { display: block; margin-top: 12px; color: var(--text-secondary); font-family: var(--font-mono); font-size: 0.54rem; letter-spacing: 0.1em; text-transform: uppercase; }
+.location-dialog__label select { display: block; width: 100%; min-height: 40px; margin-top: 6px; padding: 0 10px; border: 1px solid var(--border); border-radius: 0; background: var(--bg); color: var(--text-primary); font-family: var(--font-mono); font-size: 0.72rem; }
+.location-dialog__label select:focus { border-color: var(--text-primary); outline: none; }
+.location-dialog__preview { margin-top: 16px; color: var(--text-primary); }
+.location-dialog__error { color: var(--danger, #c0392b); }
+.location-dialog__actions { display: flex; justify-content: space-between; gap: 10px; padding: 16px 22px; border-top: 1px solid var(--border); }
+.location-dialog__actions .btn { min-height: 36px; font-size: 0.55rem; }
+@media (max-width: 600px) {
+  .location-dialog__body { grid-template-columns: 1fr; }
+  .location-dialog__thumb { aspect-ratio: 16 / 9; }
+  .location-dialog__actions { flex-direction: column-reverse; }
+  .location-dialog__actions .btn { width: 100%; min-height: 44px; }
+}
+</style>

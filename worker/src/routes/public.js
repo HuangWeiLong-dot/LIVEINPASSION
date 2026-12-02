@@ -356,6 +356,13 @@ app.get('/albums', async (c) => {
       fullSrc: `${CDN_BASE}/${p.original_key}`,
       // D1 插入时自动记录（UTC，"YYYY-MM-DD HH:MM:SS"），前端按北京时间展示
       createdAt: p.created_at || null,
+      locationCountry: p.location_country || null,
+      locationCountryName: p.location_country_name || null,
+      locationState: p.location_state || null,
+      locationStateName: p.location_state_name || null,
+      locationCity: p.location_city || null,
+      locationLatitude: p.location_latitude ?? null,
+      locationLongitude: p.location_longitude ?? null,
     });
   }
 
@@ -394,6 +401,13 @@ app.get('/albums/hidden', async (c) => {
       src: p.compressed_key ? `${CDN_BASE}/${p.compressed_key}` : `${CDN_BASE}/${p.original_key}`,
       fullSrc: `${CDN_BASE}/${p.original_key}`,
       createdAt: p.created_at || null,
+      locationCountry: p.location_country || null,
+      locationCountryName: p.location_country_name || null,
+      locationState: p.location_state || null,
+      locationStateName: p.location_state_name || null,
+      locationCity: p.location_city || null,
+      locationLatitude: p.location_latitude ?? null,
+      locationLongitude: p.location_longitude ?? null,
     });
   }
 

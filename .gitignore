@@ -16,6 +16,8 @@ worker/.dev.vars
 admin/node_modules/
 # admin 的 vite.config.js 把 Miniflare 临时目录收在项目内（见那里的注释）
 admin/.tmp-miniflare/
+# 构建/开发前由 scripts/generate-locations.mjs 从 country-state-city 生成
+admin/public/locations/
 
 .DS_Store
 Thumbs.db

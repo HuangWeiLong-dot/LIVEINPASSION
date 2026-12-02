@@ -19,6 +19,7 @@
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import albumContent from '../data/content/albums.json';
+import PhotographyMap from '../components/PhotographyMap.vue';
 import { PHOTO_OWNER, photoDate, photoName, uploadDate } from '../data/photoUtils.js';
 import { useLightbox } from '../composables/useLightbox.js';
 import { skipNextPageTransition } from '../composables/usePageTransition.js';
@@ -116,6 +117,13 @@ function albumPhotos(album) {
       date: uploadDate(p.createdAt) || photoDate(p.filename),
       name: photoName(p.filename),
       index: i,
+      locationCountry: p.locationCountry || '',
+      locationCountryName: p.locationCountryName || '',
+      locationState: p.locationState || '',
+      locationStateName: p.locationStateName || '',
+      locationCity: p.locationCity || '',
+      locationLatitude: p.locationLatitude,
+      locationLongitude: p.locationLongitude,
     })));
   }
   return photoCache.get(person);
@@ -222,6 +230,7 @@ watch(albums, (list) => {
 
 function openTile(t, event) {
   if (returnLocked.value) return;
+  if (atlasActive.value) resetGridZoom();
   const img = event?.currentTarget?.querySelector?.('img') || null;
   let rect = null;
   if (img) {
@@ -292,6 +301,14 @@ const gridCanvas = ref(null);
 const gridMode = ref(false);      // worker 接管成功（回退目录隐藏但仍留在 DOM）
 const gridFailed = ref(false);
 const gridCursor = ref('grab');
+const gridZoom = ref(1);
+const zoomTarget = ref(1);
+const atlasActive = ref(false);
+const atlasPhotos = computed(() => albums.value.flatMap((album) => {
+  const person = albumPerson(album);
+  return albumPhotos(album).map((photo) => ({ ...photo, person }));
+}));
+const zoomPercent = computed(() => `${Math.round(gridZoom.value * 100)}%`);
 
 let worker = null;
 let transferred = false;
@@ -414,7 +431,7 @@ function onVisibilityChange() {
     stopRefreshMeasure();
     postToWorker({ type: 'active', active: false });
   } else {
-    postToWorker({ type: 'active', active: viewActive && !isDetail.value });
+    postToWorker({ type: 'active', active: viewActive && !isDetail.value && !atlasActive.value });
     if (viewActive && !isDetail.value) scheduleRefreshMeasure();
   }
 }
@@ -546,6 +563,7 @@ function onWorkerMessage(ev) {
         postToWorker({ type: 'focus', slug: pendingFocusSlug });
         pendingFocusSlug = '';
       }
+      postToWorker({ type: 'zoom', zoom: zoomTarget.value, immediate: true });
       updateLensBar();
       trackLens(1600);
       if (uiReady.value) playGridEntrance();
@@ -555,6 +573,18 @@ function onWorkerMessage(ev) {
       gridFailed.value = true;
       gridMode.value = false;
       teardownWorker();
+      break;
+    case 'zoom':
+      gridZoom.value = msg.zoom;
+      if (atlasActive.value) {
+        if (msg.zoom >= 0.42) atlasActive.value = false;
+      } else if (msg.zoom <= 0.34) {
+        atlasActive.value = true;
+        clearGridInput();
+        clearHover();
+        postToWorker({ type: 'active', active: false });
+        updateLensBar();
+      }
       break;
     case 'scroll':
       gridScroll.x = msg.x;
@@ -732,7 +762,7 @@ function postLensBar(bar) {
 function updateLensBar() {
   const pill = lensPillEl();
   if (!pill) return;
-  const show = Boolean(worker) && gridMode.value && viewActive && !isDetail.value
+  const show = Boolean(worker) && gridMode.value && viewActive && !isDetail.value && !atlasActive.value
     && lensVisibility(pill) >= 0.95;
   pill.classList.toggle('ph-lens-on', show);
   if (!show) {
@@ -805,16 +835,20 @@ function tileAt(clientX, clientY) {
   const x = clientX - box.left;
   const y = clientY - box.top;
   if (x < 0 || y < 0 || x > box.width || y > box.height) return null;
-  const col = Math.round((x - box.width / 2 - gridScroll.x) / gridLayout.pitchX);
-  const row = Math.round((y - box.height / 2 + gridScroll.y) / gridLayout.pitchY);
-  const tcx = box.width / 2 + col * gridLayout.pitchX + gridScroll.x;
-  const tcy = box.height / 2 + row * gridLayout.pitchY - gridScroll.y;
-  if (Math.abs(x - tcx) > gridLayout.tileW / 2 || Math.abs(y - tcy) > gridLayout.tileH / 2) return null;
+  const pitchX = gridLayout.pitchX * gridZoom.value;
+  const pitchY = gridLayout.pitchY * gridZoom.value;
+  const tileW = gridLayout.tileW * gridZoom.value;
+  const tileH = gridLayout.tileH * gridZoom.value;
+  const col = Math.round((x - box.width / 2 - gridScroll.x) / pitchX);
+  const row = Math.round((y - box.height / 2 + gridScroll.y) / pitchY);
+  const tcx = box.width / 2 + col * pitchX + gridScroll.x;
+  const tcy = box.height / 2 + row * pitchY - gridScroll.y;
+  if (Math.abs(x - tcx) > tileW / 2 || Math.abs(y - tcy) > tileH / 2) return null;
   const cell = patternCells[mod(row, patternRows) * patternCols + mod(col, patternCols)];
   if (!cell) return null;
   return {
     cell,
-    rect: { left: box.left + tcx - gridLayout.tileW / 2, top: box.top + tcy - gridLayout.tileH / 2, width: gridLayout.tileW, height: gridLayout.tileH },
+    rect: { left: box.left + tcx - tileW / 2, top: box.top + tcy - tileH / 2, width: tileW, height: tileH },
   };
 }
 
@@ -829,7 +863,7 @@ function clearHover() {
 }
 
 function onGridPointerDown(e) {
-  if (returnLocked.value || !gridMode.value || (e.button !== undefined && e.button !== 0)) return;
+  if (returnLocked.value || atlasActive.value || !gridMode.value || (e.button !== undefined && e.button !== 0)) return;
   drag = {
     id: e.pointerId,
     sx: e.clientX, sy: e.clientY,
@@ -920,11 +954,35 @@ function onGridPointerUp(e) {
 }
 
 function onGridWheel(e) {
-  if (!gridMode.value) return;
+  if (!gridMode.value || atlasActive.value || e.ctrlKey) return;
   e.preventDefault();
   if (returnLocked.value) return;
-  const clamp = (v) => Math.max(-180, Math.min(180, v));
-  queueGridInput('wheel', clamp(e.deltaX), clamp(e.deltaY));
+  const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+  zoomTarget.value = Math.max(0.18, Math.min(1.25, zoomTarget.value * Math.exp(-delta * 0.0018)));
+  postToWorker({ type: 'zoom', zoom: zoomTarget.value });
+}
+
+function resetGridZoom() {
+  gridZoom.value = 1;
+  zoomTarget.value = 1;
+  atlasActive.value = false;
+  postToWorker({ type: 'zoom', zoom: 1, immediate: true });
+  postToWorker({ type: 'active', active: viewActive && !isDetail.value });
+  updateLensBar();
+}
+
+function returnFromAtlas() {
+  atlasActive.value = false;
+  zoomTarget.value = 0.7;
+  postToWorker({ type: 'active', active: viewActive && !isDetail.value });
+  postToWorker({ type: 'zoom', zoom: zoomTarget.value });
+  updateLensBar();
+}
+
+function openAtlasPhoto(photo) {
+  resetGridZoom();
+  postToWorker({ type: 'focus', slug: `${photo.person}::${photo.index}` });
+  openAlbumFlight(photo.person, photo.index, null);
 }
 
 function updateHover(cx, cy) {
@@ -1557,6 +1615,7 @@ watch(activePhotoName, () => {
 
 watch(isDetail, (toDetail) => {
   if (toDetail) {
+    if (atlasActive.value) resetGridZoom();
     resetReturnVeil();
     returnLocked.value = false;
     suppressClick = false; // 上一次手势的抑制不跨进出延续（keep-alive 缓存作用域）
@@ -1611,7 +1670,7 @@ onActivated(() => {
     if (!worker && !gridFailed.value) nextTick(() => startGrid());
     measureRefreshRate();
     if (!isCoverFlightActive()) returnLocked.value = false;
-    postToWorker({ type: 'active', active: true });
+    postToWorker({ type: 'active', active: !atlasActive.value });
     // 遮罩在别的页面揭开的话，回到索引时才补播进场
     if (entrancePending) playGridEntrance();
     updateLensBar();
@@ -1696,6 +1755,19 @@ const counterText = computed(() =>
         @pointercancel="onGridPointerUp"
       >
         <canvas v-show="!gridFailed" ref="gridCanvas" class="ph-grid-canvas" :class="{ 'is-live': gridMode }" aria-label="Photography collage grid" role="img"></canvas>
+      </div>
+
+      <PhotographyMap
+        v-if="albums.length"
+        v-show="atlasActive && !isDetail"
+        class="ph-atlas-layer"
+        :photos="atlasPhotos"
+        @select="openAtlasPhoto"
+        @return="returnFromAtlas"
+      />
+
+      <div v-if="!isDetail && !atlasActive" class="ph-zoom-hint" aria-hidden="true">
+        SCROLL TO ZOOM <span>{{ zoomPercent }}</span>
       </div>
 
       <!-- DOM 回退拼贴：参考站 §3.4 降级分支（inset-0 overflow-auto 图块网格，无文字说明）；
@@ -1950,6 +2022,36 @@ const counterText = computed(() =>
   display: block;
   width: 100%;
   height: 100%;
+}
+
+.ph-atlas-layer {
+  position: absolute;
+  inset: 0;
+}
+
+.ph-zoom-hint {
+  position: absolute;
+  left: 36px;
+  bottom: 24px;
+  z-index: 6;
+  display: flex;
+  gap: 10px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: color-mix(in srgb, var(--text-primary) 30%, transparent);
+  pointer-events: none;
+}
+
+.ph-zoom-hint span {
+  color: var(--text-primary);
+}
+
+@media (max-width: 700px) {
+  .ph-zoom-hint {
+    left: 18px;
+    bottom: 16px;
+  }
 }
 
 /* DOM 回退拼贴：参考站 §3.4 降级分支——inset-0 overflow-auto 的同款几何图块网格 */
