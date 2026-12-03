@@ -52,19 +52,6 @@ function echoesOf(category, excludeSlug, n = 3) {
     .slice(0, n);
 }
 
-function firstPara(post) {
-  const body = post && post.body;
-  const plain = (t) => String(t).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-  if (typeof body === 'string') return plain(body).slice(0, 170);
-  if (Array.isArray(body)) {
-    for (const b of body) {
-      const t = typeof b === 'string' ? b : (b && (b.text || b.content)) || '';
-      if (plain(t)) return plain(t).slice(0, 170);
-    }
-  }
-  return (post && post.title) || '';
-}
-
 const PERSONAS = [
   {
     id: 'romantics', name: 'ROMANTICS', category: 'ROMANTIC',
@@ -94,15 +81,11 @@ const PERSONAS = [
     x: 80, y: 69, rot: -2.8,
     clueSpots: [{ x: 67, y: 56, rot: 3 }, { x: 92, y: 87, rot: -3.5 }, { x: 68, y: 88, rot: 2.5 }],
   },
-].map((p) => {
-  const frag = blogPosts.find((x) => x.slug === p.fragment);
-  return {
-    ...p,
-    poiDesc: firstPara(frag),
-    echoes: echoesOf(p.category, p.fragment, 3),
-    total: blogPosts.filter((x) => String(x.category || '').toUpperCase() === p.category).length,
-  };
-});
+].map((p) => ({
+  ...p,
+  echoes: echoesOf(p.category, p.fragment, 3),
+  total: blogPosts.filter((x) => String(x.category || '').toUpperCase() === p.category).length,
+}));
 
 // 游戏布局（参考站 §4.9 的 em 散位，取 12 个映射到板面百分比；世界坐标 x/z
 // ×16/×18 放大铺开，部分卡初始出画 —— 需要拖拽找齐，与参考一致）。
@@ -527,57 +510,6 @@ watch(wallHidden, () => {
   nextTick(layoutStrings);
 });
 
-// ── 照片去码（像素审查，参考站 censor shader：14 块 / 4fps / morph 0.35） ──
-// 小 canvas 降到 14 块宽再像素化放大；每 250ms 用随机源偏移重绘制造"审查块
-// 抖动"。组配对成功 → is-off 淡出，真容显影（破案进度改变板面，参考站叙事）。
-const censorTimer = { id: 0 };
-const censorDraws = new Map(); // canvas -> draw()
-
-function paintCensor(cv, img) {
-  if (!cv || !img || !img.naturalWidth) return;
-  const blocks = 14;
-  const h = Math.max(8, Math.round(blocks * (img.naturalHeight / img.naturalWidth)));
-  cv.width = blocks;
-  cv.height = h;
-  const ctx = cv.getContext('2d');
-  const draw = () => {
-    const ox = (Math.random() - 0.5) * 2.2;
-    const oy = (Math.random() - 0.5) * 2.2;
-    ctx.clearRect(0, 0, blocks, h);
-    ctx.drawImage(img, ox, oy, img.naturalWidth, img.naturalHeight, 0, 0, blocks, h);
-    // 随机挪动约 10% 的块（censorMorph）
-    const n = Math.floor(blocks * h * 0.1);
-    for (let i = 0; i < n; i++) {
-      const sx = Math.floor(Math.random() * blocks);
-      const sy = Math.floor(Math.random() * h);
-      const dx = Math.floor(Math.random() * blocks);
-      const dy = Math.floor(Math.random() * h);
-      ctx.drawImage(cv, sx, sy, 1, 1, dx, dy, 1, 1);
-    }
-  };
-  censorDraws.set(cv, draw);
-  draw();
-}
-
-function initCensors() {
-  const root = rootEl.value;
-  if (!root) return;
-  root.querySelectorAll('canvas.cb-censor').forEach((cv) => {
-    const img = cv.parentElement && cv.parentElement.querySelector('img');
-    if (img && img.complete) paintCensor(cv, img);
-    else if (img) img.addEventListener('load', () => paintCensor(cv, img), { once: true });
-  });
-  if (!REDUCED && !censorTimer.id) {
-    censorTimer.id = setInterval(() => {
-      const active = document.querySelectorAll('.cb-poi.is-visible canvas.cb-censor, .cb-paper__shot canvas.cb-censor:not(.is-off)');
-      active.forEach((cv) => {
-        const draw = censorDraws.get(cv);
-        if (draw && cv.width > 2) draw();
-      });
-    }, 250);
-  }
-}
-
 // ── 配对游戏状态机（参考站 §4.6/§4.7） ─────────────────────────────────────
 function openGame() {
   if (mode.value !== 'board' || poiPersona.value) return;
@@ -636,11 +568,7 @@ function moveClues(toGame) {
       const b = before.get(s.dataset.clueId);
       if (!inner || !b) continue;
       const a = inner.getBoundingClientRect();
-      inner.classList.add('is-anim');
-      if (REDUCED) {
-        inner.classList.remove('is-anim');
-        continue;
-      }
+      if (REDUCED) continue;
       gsap.fromTo(inner,
         { x: b.left - a.left, y: b.top - a.top },
         {
@@ -649,7 +577,6 @@ function moveClues(toGame) {
           ease: toGame ? 'power4.out' : 'power3.inOut',
           overwrite: 'auto',
           onComplete() {
-            inner.classList.remove('is-anim');
             gsap.set(inner, { clearProps: 'x,y' });
           },
         });
@@ -742,10 +669,8 @@ function handleSuccess(grp) {
   if (mobile) {
     // 手机：不散位不聚拢，就地放大淡出
     els.forEach((el) => {
-      el.classList.add('is-anim');
       gsap.to(el, {
         scale: 1.25, opacity: 0, duration: 0.8, ease: 'power2.in', overwrite: 'auto',
-        onComplete() { el.classList.remove('is-anim'); },
       });
     });
     gsap.delayedCall(1.0, showSuccessContent);
@@ -758,7 +683,6 @@ function handleSuccess(grp) {
   slots.forEach((slot, i) => {
     const el = slot.firstElementChild;
     if (!el) return;
-    el.classList.add('is-anim');
     // 弹起动槽位的 transform（translate 居中不受影响），聚拢动里层，互不抢
     gsap.to(slot, { y: -26, duration: 0.75, ease: 'back.out(2)', overwrite: 'auto' });
     gsap.to(slot, { y: 0, duration: 0.4, delay: 1.9, overwrite: 'auto', clearProps: 'transform' });
@@ -772,7 +696,6 @@ function handleSuccess(grp) {
       scale: 3.2, opacity: 0,
       duration: 1.5, delay: 1.8, ease: 'expo.in', overwrite: 'auto',
       onComplete() {
-        el.classList.remove('is-anim');
         gsap.set(el, { clearProps: 'transform,opacity' });
       },
     });
@@ -840,16 +763,6 @@ function openPoi(p) {
   audio.uiClick();
   poiPersona.value = p;
   hideTip();
-  nextTick(() => {
-    const root = rootEl.value;
-    if (!root) return;
-    const cv = root.querySelector('.cb-poi canvas.cb-censor');
-    const img = root.querySelector('.cb-poi img');
-    if (cv && img) {
-      if (img.complete) paintCensor(cv, img);
-      else img.addEventListener('load', () => paintCensor(cv, img), { once: true });
-    }
-  });
 }
 
 function closePoi() {
@@ -897,7 +810,6 @@ onMounted(() => {
   playIntro(); // immediate watch 触发时还没挂载，这里补一次
   sizeLight();
   measureLimits();
-  initCensors();
   window.addEventListener('resize', onResize);
   const vp = viewportEl.value;
   vp?.addEventListener('pointermove', onPointerMove);
@@ -916,7 +828,6 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(panRaf);
   clearTimeout(resizeTimer);
   clearTimeout(tipTimer);
-  clearInterval(censorTimer.id);
   document.body.classList.remove('is-dragging');
   window.removeEventListener('resize', onResize);
   const vp = viewportEl.value;
@@ -1035,8 +946,6 @@ const photoStyle = (photo) => ({
               <div class="cb-paper cb-paper--persona">
                 <div class="cb-paper__shot">
                   <img class="cb-persona__photo" :src="p.img" alt="" loading="lazy" decoding="async" draggable="false">
-                  <!-- 像素审查层：配对成功前盖住真容 -->
-                  <canvas class="cb-censor" :class="{ 'is-off': found.has(p.id) }" aria-hidden="true" />
                 </div>
                 <div class="cb-paper__body">
                   <h2 class="cb-persona__name">{{ p.name }}</h2>
@@ -1133,9 +1042,6 @@ const photoStyle = (photo) => ({
           </h3>
         </div>
         <div class="cb-success__bottom">
-          <p class="cb-success__desc">
-            <span v-for="(ch, i) in splitChars('You\'ve matched every clue. Now read the case from the other side.')" :key="i" class="cb-ch">{{ ch === ' ' ? ' ' : ch }}</span>
-          </p>
           <RouterLink
             class="cb-success__cta"
             :to="{ path: '/echoes', query: { cat: activeGroup && activeGroup.category } }"
@@ -1154,9 +1060,7 @@ const photoStyle = (photo) => ({
         <h3 class="cb-complete__title">
           <span v-for="(ch, i) in splitChars('Identity Confirmed')" :key="i" class="cb-ch">{{ ch === ' ' ? ' ' : ch }}</span>
         </h3>
-        <p class="cb-complete__text">The board has been fully resolved. All faces have been identified. Every piece of evidence is now in place.</p>
         <div class="cb-complete__stamp" aria-hidden="true">CASE CLOSED</div>
-        <p class="cb-complete__text cb-complete__text--tips">Explore the board to discover what's been revealed.</p>
         <button class="cb-success__back" type="button" @click="exitToBoard">BACK TO THE BOARD</button>
       </div>
     </div>
@@ -1171,13 +1075,11 @@ const photoStyle = (photo) => ({
       <div v-if="poiPersona" class="cb-poi__content">
         <div class="cb-poi__image">
           <img :src="poiPersona.img" alt="" draggable="false">
-          <canvas class="cb-censor" :class="{ 'is-off': found.has(poiPersona.id) }" aria-hidden="true" />
           <div class="cb-poi__gradient" aria-hidden="true" />
         </div>
         <div class="cb-poi__text">
           <div class="cb-poi__label">PERSON OF INTEREST // {{ found.has(poiPersona.id) ? 'IDENTIFIED' : 'SEALED' }}</div>
           <h2 class="cb-poi__title">{{ poiPersona.name }}</h2>
-          <p class="cb-poi__desc">{{ poiPersona.poiDesc }}</p>
           <div class="cb-poi__separator" aria-hidden="true" />
           <div class="cb-poi__links">
             <RouterLink class="cb-poi__cta" :to="`/echoes/${poiPersona.fragment}`" @click="closePoi">READ THE FRAGMENT →</RouterLink>
@@ -1441,25 +1343,6 @@ const photoStyle = (photo) => ({
   filter: grayscale(1) contrast(1.15) brightness(1.22) sepia(0.12);
 }
 
-/* 像素审查层（参考站 censor shader）：14 块像素化的抖动马赛克，
-   组配对成功后淡出显真容。滤镜与底层照片一致，免得审查块白得突兀 */
-.cb-censor {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
-  filter: grayscale(1) contrast(1.12) brightness(1.02) sepia(0.12);
-  opacity: 1;
-  transition: opacity 0.6s ease;
-  pointer-events: none;
-}
-
-.cb-censor.is-off {
-  opacity: 0;
-}
-
 .cb-paper__body {
   display: flex;
   flex-direction: column;
@@ -1499,13 +1382,12 @@ const photoStyle = (photo) => ({
 }
 
 /* 档案线索：每个 echo 一张独立的证据印相（单独钉在板上，不嵌在人格卡里）。
-   直边照片印相 + 小图钉，红绳线头钉在图钉上；hover 瞬时提亮 + 抬起，
-   提亮不加过渡避免逐帧重绘。 */
+   悬浮与参考站一致 —— 证据纸是自发光亮起（emissive 0→0.4），不位移不旋转；
+   亮起走自发光层的 opacity（GPU 合成），不碰 filter 免逐帧重栅格化。 */
 .cb-clue {
   display: block;
   position: relative;
   transform: rotate(var(--rot, 0deg));
-  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
   background: #f2ebd8;
   padding: 6px 6px 10px;
   border: 1px solid rgba(38, 33, 26, 0.55);
@@ -1513,16 +1395,6 @@ const photoStyle = (photo) => ({
     inset 0 0 0 3px #f2ebd8,
     inset 0 0 0 4px rgba(38, 33, 26, 0.26),
     0 12px 20px rgba(0, 0, 0, 0.5);
-}
-
-/* GSAP 迁移/聚拢期间禁 transform 过渡，避免逐帧追影 */
-.cb-clue.is-anim {
-  transition: none;
-}
-
-.cb-clue:hover,
-.cb-clue:focus-visible {
-  transform: rotate(calc(var(--rot, 0deg) * 0.3)) translateY(-8px);
 }
 
 .cb-clue img {
@@ -1534,13 +1406,8 @@ const photoStyle = (photo) => ({
   filter: grayscale(1) contrast(1.12) brightness(1.02) sepia(0.12);
 }
 
-.cb-clue:hover img,
-.cb-clue:focus-visible img {
-  filter: grayscale(1) contrast(1.12) brightness(1.18) sepia(0.12);
-}
-
-/* 自发光层（参考站 emissiveIntensity 0/0.4/0.5 的 2D 近似）：
-   hover 0.4、选中 0.5，失误闪烁由 GSAP 摆 opacity */
+/* 自发光层（参考站 emissiveIntensity 0→0.4 hover / 0.5 选中）：
+   不位移不旋转，纸面亮起即可；失误闪烁由 GSAP 摆 opacity */
 .cb-clue__glow {
   position: absolute;
   inset: -2px;
@@ -1548,16 +1415,18 @@ const photoStyle = (photo) => ({
   opacity: 0;
   background: radial-gradient(ellipse 90% 80% at 50% 45%, rgba(255, 226, 160, 0.55), rgba(255, 200, 120, 0.12) 70%, transparent);
   mix-blend-mode: screen;
-  transition: opacity 0.45s ease;
+  transition: opacity 1s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.is-game .cb-clue:hover .cb-clue__glow {
+.cb-clue:hover .cb-clue__glow,
+.cb-clue:focus-visible .cb-clue__glow {
   opacity: 0.4;
+  transition-duration: 0.75s;
 }
 
 .is-game .cb-clue.is-sel .cb-clue__glow {
   opacity: 0.5;
-  transition-duration: 0.2s;
+  transition-duration: 0.3s;
 }
 
 .is-game .cb-clue.is-gone {
@@ -1890,16 +1759,6 @@ const photoStyle = (photo) => ({
   color: #fffdf6;
 }
 
-.cb-success__desc {
-  margin: 0;
-  max-width: 34rem;
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 13px;
-  line-height: 1.75;
-  letter-spacing: 0.06em;
-  color: rgba(255, 253, 246, 0.75);
-}
-
 .cb-success__cta {
   display: inline-block;
   margin-top: 28px;
@@ -1957,20 +1816,6 @@ const photoStyle = (photo) => ({
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: #fffdf6;
-}
-
-.cb-complete__text {
-  margin: 40px 0 0;
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 13px;
-  line-height: 1.85;
-  letter-spacing: 0.05em;
-  color: rgba(255, 253, 246, 0.72);
-}
-
-.cb-complete__text--tips {
-  margin-top: 32px;
-  color: rgba(255, 253, 246, 0.5);
 }
 
 /* 完成层图标位（参考站是 3D 视频，我们用闪烁的结案印章） */
@@ -2101,24 +1946,6 @@ const photoStyle = (photo) => ({
   }
 }
 
-.cb-poi__image .cb-censor {
-  /* 与 img 同框：用绝对定位覆盖在图上 */
-  left: 50%;
-  top: 0;
-  width: min(80vw, 60lvh * 0.8);
-  height: auto;
-  aspect-ratio: 4 / 5;
-  transform: translateX(-50%);
-}
-
-@media (min-width: 64em) {
-  .cb-poi__image .cb-censor {
-    left: 0;
-    width: 100%;
-    transform: none;
-  }
-}
-
 .cb-poi__gradient {
   position: absolute;
   bottom: -1px;
@@ -2156,15 +1983,6 @@ const photoStyle = (photo) => ({
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: #fffdf6;
-}
-
-.cb-poi__desc {
-  margin: 30px 0 0;
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 13px;
-  line-height: 1.85;
-  letter-spacing: 0.05em;
-  color: rgba(255, 253, 246, 0.72);
 }
 
 .cb-poi__separator {
