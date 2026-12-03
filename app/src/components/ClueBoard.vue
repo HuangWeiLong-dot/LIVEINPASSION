@@ -33,37 +33,43 @@ const REDUCED = typeof window !== 'undefined'
 // ── 内容表：中央主人格 + 四张副人格卡 ─────────────────────────────────────
 // 副人格与 Echoes 分类一一对应（同 CMS 的文章 category）；fragment 是该人格的
 // 代表作，echoes 是同分类的其他几篇（按发布时间倒序取最新），more 跳分类全集。
+// 卡面不写文字说明 —— echoes 一律用封面图展示（无图的跳过），点图进对应文章。
 // x/y 是纸片中心在板面上的百分比坐标（拖拽/桌面布局用）。
-function echoesOf(category, excludeSlug, n = 3) {
+function echoesOf(category, excludeSlug, n = 4) {
   return blogPosts
-    .filter((p) => String(p.category || '').toUpperCase() === category && p.slug !== excludeSlug)
+    .filter((p) => String(p.category || '').toUpperCase() === category
+      && p.slug !== excludeSlug && p.image && p.image.src)
     .slice(0, n);
 }
 
 const PERSONAS = [
   {
-    id: 'romantics', no: '01', name: 'ROMANTICS', category: 'ROMANTIC',
-    fragment: 'romanticist-fragment-i', fragmentLabel: 'FRAGMENT I · ROMANTICIST',
+    id: 'romantics', name: 'ROMANTICS', category: 'ROMANTIC',
+    fragment: 'romanticist-fragment-i',
     img: '/me/personas/romanticist.jpg',
-    x: 20, y: 27, rot: -2.6, stamp: 'IDENTIFIED',
+    x: 20, y: 31, rot: -2.6,
+    clueSpots: [{ x: 8, y: 13, rot: -4 }, { x: 33, y: 11, rot: 3 }, { x: 7, y: 46, rot: 2.5 }],
   },
   {
-    id: 'idealist', no: '02', name: 'IDEALIST', category: 'IDEALIST',
-    fragment: 'idealist-fragment-ii', fragmentLabel: 'FRAGMENT II · IDEALIST',
+    id: 'idealist', name: 'IDEALIST', category: 'IDEALIST',
+    fragment: 'idealist-fragment-ii',
     img: '/me/personas/idealist.jpg',
-    x: 80, y: 25, rot: 2.4, stamp: 'IDENTIFIED',
+    x: 80, y: 31, rot: 2.4,
+    clueSpots: [{ x: 92, y: 13, rot: 3.5 }, { x: 67, y: 11, rot: -3 }, { x: 93, y: 46, rot: -2.5 }],
   },
   {
-    id: 'advocate', no: '03', name: 'ADVOCATE', category: 'ADVOCATE',
-    fragment: 'advocate-fragment-iii', fragmentLabel: 'FRAGMENT III · ADVOCATE',
+    id: 'advocate', name: 'ADVOCATE', category: 'ADVOCATE',
+    fragment: 'advocate-fragment-iii',
     img: '/me/personas/advocate.jpg',
-    x: 20, y: 72, rot: 2.6, stamp: 'IDENTIFIED',
+    x: 20, y: 69, rot: 2.6,
+    clueSpots: [{ x: 33, y: 56, rot: -3 }, { x: 8, y: 87, rot: 3 }, { x: 32, y: 88, rot: -2.5 }],
   },
   {
-    id: 'observer', no: '04', name: 'OBSERVER', category: 'OBSERVER',
-    fragment: 'observer-fragment-iv', fragmentLabel: 'FRAGMENT IV · OBSERVER',
+    id: 'observer', name: 'OBSERVER', category: 'OBSERVER',
+    fragment: 'observer-fragment-iv',
     img: '/me/personas/observer.jpg',
-    x: 80, y: 70, rot: -2.8, stamp: 'IDENTIFIED',
+    x: 80, y: 69, rot: -2.8,
+    clueSpots: [{ x: 67, y: 56, rot: 3 }, { x: 92, y: 87, rot: -3.5 }, { x: 68, y: 88, rot: 2.5 }],
   },
 ].map((p) => ({
   ...p,
@@ -71,20 +77,32 @@ const PERSONAS = [
   total: blogPosts.filter((x) => String(x.category || '').toUpperCase() === p.category).length,
 }));
 
+// 档案线索：每个 echo 一张独立的证据印相（单独的档案线索），钉在所属人格卡
+// 周围的板面上；不写文字说明，点照片进对应文章。
+const CLUES = PERSONAS.flatMap((p) => p.echoes.map((e, i) => {
+  const s = p.clueSpots[i] || p.clueSpots[p.clueSpots.length - 1];
+  return { id: `${p.id}-${i}`, slug: e.slug, img: e.image.src, x: s.x, y: s.y, rot: s.rot };
+}));
+
 // 装饰海报（本地静态资源，构建时随 copy-static 进 dist）：
-// 钉在板面边缘做氛围（初始视口只露出一角，拖过去才看全），纯装饰，不承载点击。
+// 档案式文献钉片 —— 直边纸 + 照片印相，钉在板面边缘做氛围，不写字。
+// 初始视口只露出一角（拖过去才看全），纯装饰，不承载点击。
 const POSTERS = [
   { src: '/me/posters/dead_poets_society.jpg', x: 9, y: 52, rot: -5.5, w: 128 },
   { src: '/me/posters/ok_computer.jpg', x: 91, y: 48, rot: 4.5, w: 128 },
 ];
 
-// 红绳连线：主人格 → 四张副人格（主线索），两组对角交叉（侦探板的经典走线）。
-// 端点坐标在 layoutStrings() 里按图钉实际位置量出来。
+// 红绳连线：主人格 → 四张副人格（主线索），两组对角交叉（侦探板的经典走线）；
+// 每张档案线索卡再各系一根短绳到所属人格的图钉 —— 每条线索各自独立，
+// 不做串链。端点坐标在 layoutStrings() 里按图钉实际位置量出来。
 const STRINGS = [
   ['identity', 'romantics'], ['identity', 'idealist'],
   ['identity', 'advocate'], ['identity', 'observer'],
   ['romantics', 'observer'], ['idealist', 'advocate'],
 ];
+for (const c of CLUES) {
+  STRINGS.push([c.id.split('-')[0], `clue-${c.id}`]);
+}
 
 const rootEl = ref(null);
 const viewportEl = ref(null);
@@ -95,18 +113,61 @@ const hintDone = ref(false);
 // 遮罩揭开才算可演（entered 翻转后遮罩还盖着屏幕 1.3 秒）
 const introReady = computed(() => brandEntered.value && !brandVisible.value);
 
-// ── 手电光斑：指针位置写成 CSS 变量，遮罩层用 radial-gradient 画 ───────────
-// 坐标按视口元素的矩形换算（不是 clientX/Y），页面滚下去后光斑仍贴着指针
-let rafFlash = 0;
+// ── 手电光斑：低分辨率 canvas 画径向光，交给合成器拉伸铺满 ────────────────
+// 旧实现是全屏 radial-gradient + CSS 变量定位：指针每动一下都要重绘整屏渐变
+// （1440×900@2x ≈ 500 万像素/帧），高刷鼠标下直接掉帧。改成 1/3 分辨率的
+// canvas 只画光斑本体（~14 万像素/帧），放大后的模糊正好是柔光。
+// canvas 常驻 fixed 铺满视口 —— 屏幕空间效果，坐标就是 clientX/Y，无需换算。
+// 事件只记**最新**指针坐标、每个显示帧画一次（rAF 跟着刷新率走，120Hz+ 满帧）；
+// 旧写法一帧内只取首个坐标，事件密集时会明显滞后。
+const lightCanvas = ref(null);
+let lightCtx = null;
+let lightW = 0;
+let lightH = 0;
+let lightRaf = 0;
+let lightX = 0; // 目标光心（屏幕 px，最新值）
+let lightY = 0;
+
+function sizeLight() {
+  const cv = lightCanvas.value;
+  if (!cv) return;
+  lightW = Math.max(2, Math.round(window.innerWidth / 3));
+  lightH = Math.max(2, Math.round(window.innerHeight / 3));
+  cv.width = lightW;
+  cv.height = lightH;
+  lightCtx = cv.getContext('2d');
+  // 首帧落在屏幕中上（手机高些），指针进来后就归它接管
+  if (!lightX && !lightY) {
+    lightX = window.innerWidth * 0.5;
+    lightY = window.innerHeight * (window.innerWidth <= 768 ? 0.26 : 0.42);
+  }
+  paintLight();
+}
+
+function paintLight() {
+  const ctx = lightCtx;
+  if (!ctx) return;
+  const s = lightW / Math.max(1, window.innerWidth);
+  const x = lightX * s;
+  const y = lightY * s;
+  const r = 0.42 * Math.max(window.innerWidth, window.innerHeight) * s;
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, 'rgba(255, 236, 194, 0.12)');
+  g.addColorStop(0.34, 'rgba(19, 15, 8, 0.15)');
+  g.addColorStop(0.62, 'rgba(12, 10, 7, 0.62)');
+  g.addColorStop(1, 'rgba(10, 9, 9, 0.88)');
+  ctx.clearRect(0, 0, lightW, lightH);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, lightW, lightH);
+}
+
 function updateFlashlight(x, y) {
-  const el = viewportEl.value;
-  if (!el) return;
-  if (rafFlash) return;
-  rafFlash = requestAnimationFrame(() => {
-    rafFlash = 0;
-    const rect = el.getBoundingClientRect();
-    el.style.setProperty('--fx', `${x - rect.left}px`);
-    el.style.setProperty('--fy', `${y - rect.top}px`);
+  lightX = x;
+  lightY = y;
+  if (lightRaf) return;
+  lightRaf = requestAnimationFrame(() => {
+    lightRaf = 0;
+    paintLight();
   });
 }
 
@@ -117,9 +178,11 @@ function onPointerMove(e) {
 }
 
 // ── 拖拽平移：直接挪板面，松手按速度衰减（参照 DragHead 的摩擦模型） ──────
+// pan/limits 用普通对象而不是 ref：拖拽期间每帧都在写，不需要 Vue 响应式
+// 通知（模板不读它们，写入只走 applyPan 内联 transform）。
 const DRAG_THRESHOLD = 12; // px，超过才算拖拽，避免点卡片误触发
-const pan = ref({ x: 0, y: 0 });
-const panLimits = ref({ x: 0, y: 0 });
+const pan = { x: 0, y: 0 };
+const panLimits = { x: 0, y: 0 };
 let dragging = false;
 let dragMoved = false;
 let suppressClick = false;
@@ -134,23 +197,24 @@ const dragEnabled = computed(() => {
 });
 
 function clampPan() {
-  pan.value.x = Math.max(-panLimits.value.x, Math.min(panLimits.value.x, pan.value.x));
-  pan.value.y = Math.max(-panLimits.value.y, Math.min(panLimits.value.y, pan.value.y));
+  pan.x = Math.max(-panLimits.x, Math.min(panLimits.x, pan.x));
+  pan.y = Math.max(-panLimits.y, Math.min(panLimits.y, pan.y));
 }
 
 function applyPan() {
   const el = planeEl.value;
   if (!el) return;
-  el.style.setProperty('--pan-x', `${pan.value.x}px`);
-  el.style.setProperty('--pan-y', `${pan.value.y}px`);
+  // 直接写 transform：走 GPU 合成，不动样式表。
+  // （旧写法是 --pan-x/--pan-y CSS 变量 → 每帧整棵子树 style recalc，拖拽必卡）
+  el.style.transform = `translate3d(calc(-50% + ${pan.x}px), calc(-50% + ${pan.y}px), 0)`;
 }
 
 function measureLimits() {
   const plane = planeEl.value;
   const vp = viewportEl.value;
   if (!plane || !vp) return;
-  panLimits.value.x = Math.max(0, (plane.offsetWidth - vp.clientWidth) / 2);
-  panLimits.value.y = Math.max(0, (plane.offsetHeight - vp.clientHeight) / 2);
+  panLimits.x = Math.max(0, (plane.offsetWidth - vp.clientWidth) / 2);
+  panLimits.y = Math.max(0, (plane.offsetHeight - vp.clientHeight) / 2);
   clampPan();
   applyPan();
   layoutStrings();
@@ -162,7 +226,7 @@ function dragStart(e) {
   dragMoved = false;
   suppressClick = false; // 上一轮拖拽可能没派生 click（pointercancel），别吞到这一轮
   startX = e.clientX; startY = e.clientY;
-  panX0 = pan.value.x; panY0 = pan.value.y;
+  panX0 = pan.x; panY0 = pan.y;
   lastX = e.clientX; lastY = e.clientY; lastT = performance.now();
   velX = 0; velY = 0;
   cancelAnimationFrame(inertiaRaf);
@@ -181,15 +245,25 @@ function dragMove(e) {
     if (!hintDone.value) hintDone.value = true;
   }
   if (!dragMoved) return;
-  pan.value.x = panX0 + dx;
-  pan.value.y = panY0 + dy;
+  pan.x = panX0 + dx;
+  pan.y = panY0 + dy;
   clampPan();
   const now = performance.now();
   const dt = Math.max(now - lastT, 1);
   velX = (e.clientX - lastX) / dt;
   velY = (e.clientY - lastY) / dt;
   lastX = e.clientX; lastY = e.clientY; lastT = now;
-  applyPan();
+  schedulePan();
+}
+
+// 拖拽/惯性共用的 rAF 节流：一帧最多落一次 transform
+let panRaf = 0;
+function schedulePan() {
+  if (panRaf) return;
+  panRaf = requestAnimationFrame(() => {
+    panRaf = 0;
+    applyPan();
+  });
 }
 
 function dragEnd() {
@@ -213,8 +287,8 @@ function startInertia() {
     prev = now;
     velX *= Math.exp(-FRICTION * dt);
     velY *= Math.exp(-FRICTION * dt);
-    pan.value.x += velX * 1000 * dt * 0.12;
-    pan.value.y += velY * 1000 * dt * 0.12;
+    pan.x += velX * 1000 * dt * 0.12;
+    pan.y += velY * 1000 * dt * 0.12;
     clampPan();
     applyPan();
     if (Math.hypot(velX, velY) > 0.02) {
@@ -317,12 +391,14 @@ watch(wallHidden, () => {
 // ── 生命周期 ───────────────────────────────────────────────────────────────
 let resizeTimer = 0;
 function onResize() {
+  sizeLight();
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(measureLimits, 150);
 }
 
 onMounted(() => {
   playIntro(); // immediate watch 触发时还没挂载，这里补一次
+  sizeLight();
   measureLimits();
   window.addEventListener('resize', onResize);
   const vp = viewportEl.value;
@@ -337,7 +413,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   cancelAnimationFrame(inertiaRaf);
-  cancelAnimationFrame(rafFlash);
+  cancelAnimationFrame(lightRaf);
   clearTimeout(resizeTimer);
   document.body.classList.remove('is-dragging');
   window.removeEventListener('resize', onResize);
@@ -393,13 +469,13 @@ const photoStyle = (photo) => ({
         </div>
 
         <!-- 中央主人格卡 -->
-        <div class="cb-slot cb-slot--identity" :style="{ left: '50%', top: '44%' }">
+        <div class="cb-slot cb-slot--identity" :style="{ left: '50%', top: '46%' }">
           <RouterLink class="cb-card" to="/me" style="--rot: -1.2deg">
             <span class="cb-pin" data-pin="identity" aria-hidden="true" />
             <div class="cb-paper cb-paper--identity">
-              <div class="cb-id__photo">
+              <div class="cb-paper__shot">
                 <img
-                  :src="LOCAL_ASSETS.authorAvatar"
+                  :src="LOCAL_ASSETS.individuationPhoto"
                   alt=""
                   width="960"
                   height="1280"
@@ -408,17 +484,17 @@ const photoStyle = (photo) => ({
                   draggable="false"
                 >
               </div>
-              <span class="cb-paper__no">CASE FILE — 00 · THE SUBJECT</span>
-              <span class="cb-wordmark" :class="{ 'is-on': wordmarkOn }">LIVEINPASSION</span>
-              <span class="cb-paper__sub">FOUR PERSONAS · ONE SUBJECT</span>
-              <span class="cb-paper__open">OPEN PROFILE →</span>
+              <div class="cb-paper__body">
+                <span class="cb-wordmark" :class="{ 'is-on': wordmarkOn }">LIVEINPASSION</span>
+                <span class="cb-paper__open">OPEN PROFILE →</span>
+              </div>
             </div>
           </RouterLink>
         </div>
 
-        <!-- 四张副人格卡：各代表一个 Echoes 分类，卡上钉着该分类的 echoes 链接 -->
+        <!-- 四张副人格卡：各代表一个 Echoes 分类，钉着所属档案线索的红绳 -->
         <div
-          v-for="(p, i) in PERSONAS"
+          v-for="p in PERSONAS"
           :key="p.id"
           class="cb-slot"
           :class="`cb-slot--${p.id}`"
@@ -426,31 +502,37 @@ const photoStyle = (photo) => ({
         >
           <div class="cb-card" :style="{ '--rot': `${p.rot}deg` }">
             <span class="cb-pin" :data-pin="p.id" aria-hidden="true" />
-            <div class="cb-paper cb-paper--persona" :class="`cb-paper--tear${(i % 3) + 1}`">
-              <span class="cb-paper__no">PERSONA — {{ p.no }} · {{ p.category }}</span>
-              <div class="cb-persona__head">
+            <div class="cb-paper cb-paper--persona">
+              <div class="cb-paper__shot">
                 <img class="cb-persona__photo" :src="p.img" alt="" loading="lazy" decoding="async" draggable="false">
-                <div class="cb-persona__id">
-                  <h2 class="cb-persona__name"><RouterLink :to="`/echoes/${p.fragment}`">{{ p.name }}</RouterLink></h2>
-                  <span class="cb-paper__sub">{{ p.fragmentLabel }}</span>
-                </div>
               </div>
-              <span class="cb-stamp">{{ p.stamp }}</span>
-              <ul class="cb-echoes">
-                <li v-for="e in p.echoes" :key="e.slug">
-                  <RouterLink class="cb-echoes__link" :to="`/echoes/${e.slug}`">{{ e.cardTitle }}</RouterLink>
-                </li>
-              </ul>
-              <RouterLink class="cb-paper__open" :to="{ path: '/echoes', query: { cat: p.category } }">
-                ALL {{ p.total }} ECHOES →
-              </RouterLink>
+              <div class="cb-paper__body">
+                <h2 class="cb-persona__name"><RouterLink :to="`/echoes/${p.fragment}`">{{ p.name }}</RouterLink></h2>
+                <RouterLink class="cb-paper__open" :to="{ path: '/echoes', query: { cat: p.category } }">
+                  ALL {{ p.total }} ECHOES →
+                </RouterLink>
+              </div>
             </div>
           </div>
         </div>
+
+        <!-- 档案线索：每个 echo 一张独立的证据印相，单独钉在板上，各系短绳回人格 -->
+        <div
+          v-for="(c, i) in CLUES"
+          :key="c.id"
+          class="cb-slot cb-slot--clue"
+          :class="{ 'cb-slot--alt': i % 2 === 1 }"
+          :style="cardStyle(c)"
+        >
+          <RouterLink class="cb-clue" :to="`/echoes/${c.slug}`" :style="{ '--rot': `${c.rot}deg` }">
+            <span class="cb-pin cb-pin--sm" :data-pin="`clue-${c.id}`" aria-hidden="true" />
+            <img :src="c.img" alt="" loading="lazy" decoding="async" draggable="false">
+          </RouterLink>
+        </div>
       </div>
 
-      <!-- 手电遮罩：光斑之外压暗，跟着指针走（手机端固定上方） -->
-      <div class="cb-flashlight" aria-hidden="true" />
+      <!-- 手电遮罩：低分辨率 canvas 画径向光，合成器拉伸铺满（见 paintLight） -->
+      <canvas ref="lightCanvas" class="cb-flashlight" aria-hidden="true" />
       <div class="cb-vignette" aria-hidden="true" />
       <!-- Film Grain：细颗粒 + 尘点两层，参考站后处理的 grain/dust（固定视口，整页覆盖） -->
       <div class="cb-grain" aria-hidden="true" />
@@ -473,6 +555,9 @@ const photoStyle = (photo) => ({
   overflow: hidden;
   /* 暗房调子是这块板自带的，不跟站点明暗主题走（同 PROJECTION 整屏黑场） */
   color: #fffdf6;
+  /* 整板禁选：拖拽从这里起手，选区锚点落在板内就会整页拉出文本选择 */
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .cb-viewport {
@@ -482,8 +567,6 @@ const photoStyle = (photo) => ({
   height: 100svh;
   overflow: hidden;
   cursor: grab;
-  --fx: 50%;
-  --fy: 42%;
   touch-action: pan-y;
 }
 
@@ -492,14 +575,15 @@ const photoStyle = (photo) => ({
   cursor: grabbing;
 }
 
-/* 大平面：比视口大一圈，才有得拖 */
+/* 大平面：比视口大一圈，才有得拖。定位由 applyPan 写内联 transform
+   （GPU 合成路径），这里的 transform 只是 JS 落第一帧前的默认值 */
 .cb-plane {
   position: absolute;
   left: 50%;
   top: 50%;
   width: max(130vw, 1560px);
   height: max(124vh, 1040px);
-  transform: translate(calc(-50% + var(--pan-x, 0px)), calc(-50% + var(--pan-y, 0px)));
+  transform: translate3d(-50%, -50%, 0);
   will-change: transform;
 }
 
@@ -522,6 +606,8 @@ const photoStyle = (photo) => ({
 }
 
 /* ── 红绳 ──────────────────────────────────────────────────────────── */
+/* z-index 4：绳子压在纸片之上（参考站红绳从证据纸堆上跨过），
+   这样卡内 echoes 之间的线索连线才看得见；pointer-events 不挡点击 */
 .cb-strings {
   position: absolute;
   inset: 0;
@@ -529,6 +615,7 @@ const photoStyle = (photo) => ({
   height: 100%;
   overflow: visible;
   pointer-events: none;
+  z-index: 4;
   /* 入场淡入也走 CSS（带延迟），不进 GSAP 时间线 */
   opacity: 0;
   transition: opacity 0.5s ease 0.35s;
@@ -552,7 +639,7 @@ const photoStyle = (photo) => ({
   transition-delay: 0s;
 }
 
-/* ── 拍立得装饰照 ──────────────────────────────────────────────────── */
+/* ── 装饰海报：档案式文献钉片（直边纸 + 照片印相 + 打字机题注） ────── */
 .cb-photo {
   transform: rotate(var(--rot, 0deg));
   pointer-events: none;
@@ -564,9 +651,15 @@ const photoStyle = (photo) => ({
 }
 
 .cb-photo__polaroid {
-  padding: 6px 6px 20px;
-  background: #f3eee2;
-  box-shadow: 0 12px 22px rgba(0, 0, 0, 0.55);
+  padding: 8px;
+  background:
+    radial-gradient(ellipse 95% 75% at 22% 10%, rgba(255, 252, 240, 0.45), transparent 62%),
+    linear-gradient(158deg, #f2ebd8 0%, #e9e0c5 60%, #ddd2b2 100%);
+  border: 1px solid rgba(38, 33, 26, 0.55);
+  box-shadow:
+    inset 0 0 0 4px #f2ebd8,
+    inset 0 0 0 5px rgba(38, 33, 26, 0.26),
+    0 12px 20px rgba(0, 0, 0, 0.5);
 }
 
 .cb-photo__polaroid img {
@@ -574,8 +667,10 @@ const photoStyle = (photo) => ({
   width: 100%;
   aspect-ratio: 3 / 4;
   object-fit: cover;
-  filter: grayscale(0.85) contrast(1.05) brightness(0.82) sepia(0.18);
+  border: 1px solid rgba(38, 33, 26, 0.45);
+  filter: grayscale(1) contrast(1.18) brightness(0.9) sepia(0.16);
 }
+
 
 /* ── 档案纸片 ──────────────────────────────────────────────────────── */
 /* 定位统一放 cb-slot（绝对定位 + left/top 百分比）。
@@ -587,6 +682,11 @@ const photoStyle = (photo) => ({
   width: clamp(230px, 19vw, 300px);
   translate: -50% -50%;
   z-index: 1;
+}
+
+/* 线索卡比人格卡小一圈（证据印相的体量） */
+.cb-slot--clue {
+  width: clamp(112px, 9.5vw, 150px);
 }
 
 .cb-slot--identity {
@@ -604,15 +704,24 @@ const photoStyle = (photo) => ({
   text-decoration: none;
   color: inherit;
   transform: rotate(var(--rot, 0deg));
-  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1), filter 0.45s ease;
-  filter: drop-shadow(0 14px 22px rgba(0, 0, 0, 0.55));
+  /* 只过渡 transform（GPU 合成）。阴影由 .cb-paper 的 box-shadow 承担 ——
+     不再用 filter: drop-shadow：带 filter 的元素一旦有子内容重绘就要整张
+     重栅格化，逐帧做就是 hover 卡顿的元凶。 */
+  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
   outline-offset: 6px;
 }
 
 .cb-card:hover,
 .cb-card:focus-visible {
   transform: rotate(calc(var(--rot, 0deg) * 0.35)) translateY(-10px);
-  filter: drop-shadow(0 26px 34px rgba(0, 0, 0, 0.62));
+}
+
+.cb-card:hover .cb-paper,
+.cb-card:focus-visible .cb-paper {
+  box-shadow:
+    inset 0 0 0 4px #f3ecd8,
+    inset 0 0 0 5px rgba(38, 33, 26, 0.35),
+    0 26px 34px rgba(0, 0, 0, 0.62);
 }
 
 /* 金色图钉 */
@@ -637,65 +746,60 @@ const photoStyle = (photo) => ({
     radial-gradient(circle at 34% 28%, #fff3cd 0%, #e2bd66 42%, #9a7727 74%, #6a4c14 100%);
 }
 
-/* 纸身：撕边用 clip-path 多边形（三套变体轮换） */
+/* 纸身：参考站的档案卷宗样式 —— 直边文档纸（不做皱纸/撕边），
+   石墨调照片作为"贴档照片"嵌在纸面上部，深墨打字机字排在下面。
+   双线文档框（外框 + 内细线）是卷宗/档案纸的典型装帧。 */
 .cb-paper {
   position: relative;
-  padding: 26px 22px 20px;
+  display: flex;
+  flex-direction: column;
   background:
-    radial-gradient(ellipse 90% 70% at 20% 12%, rgba(255, 255, 255, 0.55), transparent 60%),
-    linear-gradient(163deg, #fffdf6 0%, #f4eddc 62%, #eae1cc 100%);
-  color: #24211c;
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  min-height: 168px;
+    radial-gradient(ellipse 95% 75% at 22% 10%, rgba(255, 252, 240, 0.5), transparent 62%),
+    linear-gradient(158deg, #f3ecd8 0%, #eae0c6 58%, #ded2b2 100%);
+  border: 1px solid rgba(38, 33, 26, 0.55);
+  box-shadow:
+    inset 0 0 0 4px #f3ecd8,
+    inset 0 0 0 5px rgba(38, 33, 26, 0.35),
+    0 14px 22px rgba(0, 0, 0, 0.55);
+  color: #26211a;
 }
 
-.cb-paper--tear1 {
-  clip-path: polygon(1.5% 1.2%, 13% 0.2%, 27% 1.6%, 41% 0.3%, 55% 1.4%, 69% 0.2%, 82% 1.5%, 94% 0.4%, 99% 1.8%, 98.2% 13%, 99.5% 27%, 98.3% 41%, 99.6% 55%, 98.4% 69%, 99.5% 83%, 98.6% 98.5%, 86% 99.5%, 72% 98.3%, 58% 99.6%, 44% 98.4%, 30% 99.5%, 17% 98.3%, 6% 99.4%, 1% 98.2%, 1.8% 85%, 0.4% 71%, 1.6% 57%, 0.3% 43%, 1.5% 29%, 0.3% 15%);
+.cb-paper__shot {
+  position: relative;
+  overflow: hidden;
+  margin: 16px 18px 4px;
+  background: #c9bda0;
+  border: 1px solid rgba(38, 33, 26, 0.55);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.25);
 }
 
-.cb-paper--tear2 {
-  clip-path: polygon(0.8% 2%, 11% 0.6%, 24% 1.8%, 38% 0.2%, 52% 1.6%, 66% 0.4%, 80% 1.8%, 93% 0.6%, 99.4% 2.4%, 98.4% 15%, 99.6% 29%, 98.2% 43%, 99.4% 57%, 98.4% 71%, 99.6% 85%, 98.4% 99%, 85% 98.2%, 71% 99.6%, 57% 98.2%, 43% 99.4%, 29% 98.4%, 15% 99.6%, 4% 98.6%, 0.6% 97.4%, 1.8% 84%, 0.4% 70%, 1.6% 56%, 0.6% 42%, 1.8% 28%, 0.4% 14%);
-}
-
-.cb-paper--tear3 {
-  clip-path: polygon(1.2% 0.8%, 14% 1.8%, 28% 0.3%, 42% 1.5%, 56% 0.2%, 70% 1.6%, 84% 0.3%, 97% 1.4%, 98.8% 14%, 99.6% 28%, 98.2% 42%, 99.4% 56%, 98.2% 70%, 99.6% 84%, 98.4% 98.8%, 84% 99.6%, 70% 98.2%, 56% 99.4%, 42% 98.2%, 28% 99.6%, 14% 98.4%, 2% 99.2%, 1.4% 86%, 0.2% 72%, 1.5% 58%, 0.3% 44%, 1.4% 30%, 0.2% 16%);
-}
-
-.cb-paper--identity {
-  clip-path: polygon(1% 1.4%, 16% 0.3%, 33% 1.5%, 50% 0.2%, 67% 1.6%, 84% 0.3%, 99% 1.2%, 98.4% 17%, 99.6% 33%, 98.3% 50%, 99.6% 67%, 98.4% 83%, 99% 98.8%, 83% 99.6%, 66% 98.3%, 50% 99.6%, 33% 98.3%, 16% 99.6%, 2% 98.6%, 1.5% 82%, 0.3% 66%, 1.6% 50%, 0.3% 34%, 1.5% 18%);
-  min-height: 0;
-  padding: 18px 18px 16px;
-  gap: 5px;
-}
-
-/* 副人格卡：照片 + 身份 + 该分类的 echoes 链接 */
-.cb-paper--persona {
-  padding: 18px 18px 16px;
-  gap: 9px;
-}
-
-.cb-persona__head {
-  display: flex;
-  gap: 12px;
-  align-items: flex-start;
-}
-
-.cb-persona__photo {
-  flex: 0 0 74px;
-  width: 74px;
-  aspect-ratio: 3 / 4;
+.cb-paper__shot img {
+  display: block;
+  width: 100%;
+  height: 100%;
   object-fit: cover;
-  filter: grayscale(1) contrast(1.1) brightness(0.92) sepia(0.16);
-  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3);
+  object-position: 50% 42%;
+  /* 肖像往铅笔画方向推：去色、提对比提亮、微暖调，落在米色纸上像石墨 */
+  filter: grayscale(1) contrast(1.15) brightness(1.22) sepia(0.12);
 }
 
-.cb-persona__id {
+.cb-paper__body {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  min-width: 0;
+  gap: 5px;
+  padding: 12px 18px 16px;
+}
+
+.cb-paper--persona .cb-paper__shot {
+  aspect-ratio: 4 / 3;
+}
+
+.cb-paper--identity .cb-paper__shot {
+  aspect-ratio: 5 / 6;
+}
+
+.cb-paper--identity .cb-paper__shot img {
+  object-position: 50% 38%;
 }
 
 .cb-persona__name {
@@ -709,9 +813,8 @@ const photoStyle = (photo) => ({
 }
 
 .cb-persona__name a {
-  color: #201c17;
+  color: #26211a;
   text-decoration: none;
-  transition: color 0.25s ease;
 }
 
 .cb-persona__name a:hover,
@@ -719,62 +822,47 @@ const photoStyle = (photo) => ({
   color: #a5372c;
 }
 
-/* 该分类的 echoes 链接（打字机小字，像卷宗附件清单） */
-.cb-echoes {
-  margin: 2px 0 0;
-  padding: 8px 0 0;
-  list-style: none;
-  border-top: 1px solid rgba(36, 33, 28, 0.16);
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
+/* 档案线索：每个 echo 一张独立的证据印相（单独钉在板上，不嵌在人格卡里）。
+   直边照片印相 + 小图钉，红绳线头钉在图钉上；hover 瞬时提亮 + 抬起，
+   提亮不加过渡避免逐帧重绘。 */
+.cb-clue {
+  display: block;
+  position: relative;
+  transform: rotate(var(--rot, 0deg));
+  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  background: #f2ebd8;
+  padding: 6px 6px 10px;
+  border: 1px solid rgba(38, 33, 26, 0.55);
+  box-shadow:
+    inset 0 0 0 3px #f2ebd8,
+    inset 0 0 0 4px rgba(38, 33, 26, 0.26),
+    0 12px 20px rgba(0, 0, 0, 0.5);
 }
 
-.cb-echoes li {
-  display: flex;
-  gap: 7px;
-  min-width: 0;
+.cb-clue:hover,
+.cb-clue:focus-visible {
+  transform: rotate(calc(var(--rot, 0deg) * 0.3)) translateY(-8px);
 }
 
-.cb-echoes li::before {
-  content: '·';
-  color: #a5372c;
-  font-family: 'JetBrains Mono', monospace;
-  flex: 0 0 auto;
+.cb-clue img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+  border: 1px solid rgba(38, 33, 26, 0.45);
+  filter: grayscale(1) contrast(1.12) brightness(1.02) sepia(0.12);
 }
 
-.cb-echoes__link {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 10px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: #6d6252;
-  text-decoration: none;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  transition: color 0.25s ease;
+.cb-clue:hover img,
+.cb-clue:focus-visible img {
+  filter: grayscale(1) contrast(1.12) brightness(1.18) sepia(0.12);
 }
 
-.cb-echoes__link:hover,
-.cb-echoes__link:focus-visible {
-  color: #a5372c;
-}
-
-.cb-paper__no {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 10px;
-  letter-spacing: 0.16em;
-  color: #8a7f6c;
-}
-
-.cb-paper__sub {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 10.5px;
-  line-height: 1.55;
-  letter-spacing: 0.11em;
-  text-transform: uppercase;
-  color: #6d6252;
+/* 线索卡上的小图钉（比主图钉小一号）：红绳线头钉在这里 */
+.cb-pin--sm {
+  width: 12px;
+  height: 12px;
+  top: -5px;
 }
 
 .cb-paper__open {
@@ -783,54 +871,22 @@ const photoStyle = (photo) => ({
   font-family: 'JetBrains Mono', monospace;
   font-size: 10px;
   letter-spacing: 0.22em;
+  color: #26211a;
+  border-top: 1px solid rgba(38, 33, 26, 0.22);
+}
+
+.cb-paper__open:hover,
+.cb-paper__open:focus-visible {
   color: #a5372c;
-  border-top: 1px solid rgba(36, 33, 28, 0.16);
-}
-
-/* 红色橡皮章 */
-.cb-stamp {
-  position: absolute;
-  right: 14px;
-  top: 40px;
-  padding: 3px 8px 2px;
-  border: 2px solid rgba(179, 36, 31, 0.55);
-  color: rgba(179, 36, 31, 0.62);
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 10px;
-  letter-spacing: 0.2em;
-  transform: rotate(-11deg);
-  pointer-events: none;
-}
-
-/* 人格卡上让开头部，压到 echoes 区右下（橡皮章压着字反而像真的） */
-.cb-paper--persona .cb-stamp {
-  top: auto;
-  bottom: 44px;
-  right: 12px;
 }
 
 /* 中央身份卡 */
-.cb-id__photo {
-  margin-bottom: 6px;
-  overflow: hidden;
-}
-
-.cb-id__photo img {
-  display: block;
-  width: 100%;
-  height: auto; /* 不写这条的话 HTML height 属性会顶掉 aspect-ratio，照片撑成原图高 */
-  aspect-ratio: 4 / 3;
-  object-fit: cover;
-  object-position: 50% 22%;
-  filter: grayscale(1) contrast(1.12) brightness(0.9) sepia(0.14);
-}
-
 .cb-wordmark {
   font-family: 'Oswald', sans-serif;
   font-weight: 700;
   font-size: clamp(22px, 1.9vw, 28px);
   letter-spacing: 0.12em;
-  color: #201c17;
+  color: #26211a;
   opacity: 0;
   transform: translateY(6px);
   transition: opacity 0.9s ease, transform 0.9s ease;
@@ -842,23 +898,19 @@ const photoStyle = (photo) => ({
 }
 
 /* ── 手电 + 暗角 + 颗粒 ────────────────────────────────────────────── */
-/* 显隐：未入场 0；.is-on 后 1（reduced-motion 直接停在这里）。
-   有动效时闪烁由 GSAP 写内联 opacity 盖过类 —— 所以这里**不能**加
-   opacity 过渡，否则闪烁会被平滑掉。 */
+/* 手电是 1/3 分辨率的 canvas（见 paintLight），常驻 fixed 屏幕空间铺满：
+   光斑是跟着指针的屏幕效果，不跟板面滚。显隐：未入场 0；.is-on 后 1
+  （reduced-motion 直接停在这里）。有动效时闪烁由 GSAP 写内联 opacity
+   盖过类 —— 所以这里**不能**加 opacity 过渡，否则闪烁会被平滑掉。 */
 .cb-flashlight {
-  position: absolute;
+  position: fixed;
   inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100svh;
   pointer-events: none;
   z-index: 4;
   opacity: 0;
-  background:
-    radial-gradient(
-      circle 42vmax at var(--fx) var(--fy),
-      rgba(255, 236, 194, 0.12) 0%,
-      rgba(19, 15, 8, 0.15) 34%,
-      rgba(12, 10, 7, 0.62) 62%,
-      rgba(10, 9, 9, 0.88) 100%
-    );
 }
 
 .is-on .cb-flashlight {
@@ -881,7 +933,10 @@ const photoStyle = (photo) => ({
   z-index: 6;
   opacity: 0.115;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)'/%3E%3C/svg%3E");
-  animation: cb-grain-shift 0.9s steps(3) infinite;
+  /* 抖动频率 ~30Hz（参考站 dustFps=30）：高刷屏上是连续颗粒闪烁而不是
+     慢速跳帧。translate3d 全程走 GPU 合成，不产生重绘。 */
+  animation: cb-grain-shift 0.5s steps(1) infinite;
+  will-change: transform;
 }
 
 /* 尘点层：稀疏的小斑点慢速漂移，叠在细颗粒上模拟胶片灰尘（参考站 uDust*）。
@@ -894,22 +949,24 @@ const photoStyle = (photo) => ({
   opacity: 0.05;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='520' height='520'%3E%3Cfilter id='d'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.52' numOctaves='1' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 42 -34'/%3E%3C/filter%3E%3Crect width='520' height='520' filter='url(%23d)'/%3E%3C/svg%3E");
   animation: cb-dust-drift 2.4s steps(6) infinite;
+  will-change: transform;
 }
 
 @keyframes cb-grain-shift {
-  0% { transform: translate(0, 0); }
-  33% { transform: translate(-28px, 16px); }
-  66% { transform: translate(18px, -24px); }
-  100% { transform: translate(0, 0); }
+  0% { transform: translate3d(0, 0, 0); }
+  25% { transform: translate3d(-28px, 16px, 0); }
+  50% { transform: translate3d(18px, -24px, 0); }
+  75% { transform: translate3d(-12px, -8px, 0); }
+  100% { transform: translate3d(0, 0, 0); }
 }
 
 @keyframes cb-dust-drift {
-  0% { transform: translate(0, 0) scale(1); }
-  20% { transform: translate(-46px, 30px) scale(1.04); }
-  40% { transform: translate(32px, -52px) scale(0.98); }
-  60% { transform: translate(-20px, -18px) scale(1.03); }
-  80% { transform: translate(54px, 26px) scale(0.97); }
-  100% { transform: translate(0, 0) scale(1); }
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  20% { transform: translate3d(-46px, 30px, 0) scale(1.04); }
+  40% { transform: translate3d(32px, -52px, 0) scale(0.98); }
+  60% { transform: translate3d(-20px, -18px, 0) scale(1.03); }
+  80% { transform: translate3d(54px, 26px, 0) scale(0.97); }
+  100% { transform: translate3d(0, 0, 0) scale(1); }
 }
 
 /* ── 底部提示 ──────────────────────────────────────────────────────── */
@@ -954,8 +1011,6 @@ const photoStyle = (photo) => ({
     height: auto;
     overflow: visible;
     cursor: auto;
-    --fx: 50%;
-    --fy: 26%;
   }
 
   .cb-plane {
@@ -992,6 +1047,19 @@ const photoStyle = (photo) => ({
     translate: none;
   }
 
+  /* 线索卡窄一档、左右交错排，像沿绳钉下来的一串证据 */
+  .cb-slot--clue {
+    width: min(58vw, 240px);
+    align-self: flex-start;
+    margin-left: 5vw;
+  }
+
+  .cb-slot--clue.cb-slot--alt {
+    align-self: flex-end;
+    margin-right: 5vw;
+    margin-left: 0;
+  }
+
   .cb-card {
     transform: rotate(var(--rot, 0deg));
   }
@@ -999,10 +1067,6 @@ const photoStyle = (photo) => ({
   .cb-card:hover,
   .cb-card:focus-visible {
     transform: rotate(calc(var(--rot, 0deg) * 0.35)) translateY(-6px);
-  }
-
-  .cb-flashlight {
-    position: fixed;
   }
 
   .cb-vignette {

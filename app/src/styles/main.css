@@ -66,6 +66,13 @@
             overflow: hidden;
         }
 
+        /* 拖拽手势期间整页禁选（线索板等拖拽面挂 body.is-dragging）：
+           否则拖动会把选区拉出一大片文本 */
+        body.is-dragging {
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
         .loader-text {
             font-family: 'Oswald', sans-serif;
             font-size: clamp(2rem, 10vw, 5rem);
