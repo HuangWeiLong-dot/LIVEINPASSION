@@ -1258,24 +1258,26 @@ const photoStyle = (photo) => ({
   text-decoration: none;
   color: inherit;
   transform: rotate(var(--rot, 0deg));
-  /* 只过渡 transform（GPU 合成）。阴影由 .cb-paper 的 box-shadow 承担 ——
-     不再用 filter: drop-shadow：带 filter 的元素一旦有子内容重绘就要整张
-     重栅格化，逐帧做就是 hover 卡顿的元凶。 */
-  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
   outline-offset: 6px;
 }
 
-.cb-card:hover,
-.cb-card:focus-visible {
-  transform: rotate(calc(var(--rot, 0deg) * 0.35)) translateY(-10px);
+/* 悬浮与参考站证据纸一致：不位移不旋转，纸面自发光亮起
+   （emissive 0→0.4）；发光层走 opacity（GPU 合成），不碰 filter */
+.cb-paper::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(ellipse 90% 80% at 50% 45%, rgba(255, 226, 160, 0.5), rgba(255, 200, 120, 0.12) 70%, transparent);
+  mix-blend-mode: screen;
+  transition: opacity 1s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.cb-card:hover .cb-paper,
-.cb-card:focus-visible .cb-paper {
-  box-shadow:
-    inset 0 0 0 4px #f3ecd8,
-    inset 0 0 0 5px rgba(38, 33, 26, 0.35),
-    0 26px 34px rgba(0, 0, 0, 0.62);
+.cb-card:hover .cb-paper::after,
+.cb-card:focus-visible .cb-paper::after {
+  opacity: 0.4;
+  transition-duration: 0.75s;
 }
 
 /* 金色图钉 */
@@ -2084,11 +2086,6 @@ const photoStyle = (photo) => ({
     transform: rotate(var(--rot, 0deg));
   }
 
-  .cb-card:hover,
-  .cb-card:focus-visible {
-    transform: rotate(calc(var(--rot, 0deg) * 0.35)) translateY(-6px);
-  }
-
   .cb-vignette {
     position: fixed;
   }
@@ -2115,7 +2112,8 @@ const photoStyle = (photo) => ({
     animation: none;
   }
 
-  .cb-card {
+  .cb-paper::after,
+  .cb-clue__glow {
     transition: none;
   }
 }
