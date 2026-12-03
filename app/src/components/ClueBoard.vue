@@ -1,23 +1,28 @@
 <script setup>
 // 首页：侦探线索图板（视觉参照 mms.inherited.band 的 evidence board，DOM/CSS 实现）。
 //
-// 画面：一整块暗色软木板铺满首屏，各版块做成撕边档案纸片钉在板上（金色图钉 +
-// 红绳相连），一束"手电"光斑跟着鼠标走 —— 光斑之外整体压暗（暗角 + 颗粒）。
-// 交互：按住拖拽平移板面（带惯性），点纸片进对应路由。手机端取消拖拽，
+// 画面：一整块暗色软木板铺满首屏。中央是主人格（THE SUBJECT）档案卡，红绳从它
+// 散向四张副人格卡（Romantics / Idealist / Advocate / Observer）—— 副人格各代表
+// 一个 Echoes 分类，卡上钉着该分类最新几篇 echoes 的链接和"全部"入口。
+// 板上另有两张电影/专辑海报钉片做氛围。一束"手电"光斑跟着鼠标走，整页压一层
+// 参考站同款 Film Grain（fine grain + dust 尘点）。
+//
+// 交互：按住拖拽平移板面（带惯性），点纸片/链接进对应路由。手机端取消拖拽，
 // 纸片改纵向流式排布，手电固定在上方。
 //
 // 入场时序接品牌遮罩：等遮罩真正揭开（visible 变 false）再播 —— entered 翻转时
 // 遮罩还盖着屏幕 1.3 秒，那时候播等于白播。动画统一动 cb-slot 层（它没有 CSS
-// 过渡，不会把 GSAP 的逐帧 transform 拖影），cb-card 层的 hover 过渡不受影响。
+// 过渡，不会把 GSAP 的逐帧 transform 拖影），hover 抬起在里层、互不干扰。
 // 切走再回来（keep-alive）不重播。
 //
 // 头部"切换背景封面"开关（useWallPref 的 wallHidden）在这里控制软木纹底、
-// 红绳和装饰照片的显隐 —— 关掉就是纯暗底 + 纸片。
+// 红绳和装饰海报的显隐 —— 关掉就是纯暗底 + 纸片。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import gsap from 'gsap';
 import { useBrandOverlay } from '../composables/useBrandOverlay.js';
 import { useWallPref } from '../composables/useWallPref.js';
 import { LOCAL_ASSETS } from '../data/assets.js';
+import { blogPosts } from '../data/blogPosts.js';
 
 const { entered: brandEntered, visible: brandVisible, wordmarkOn } = useBrandOverlay();
 const { wallHidden } = useWallPref();
@@ -25,55 +30,60 @@ const { wallHidden } = useWallPref();
 const REDUCED = typeof window !== 'undefined'
   && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-// ── 内容表：六张版块档案纸片 + 中央"THE SUBJECT"身份卡 ─────────────────────
+// ── 内容表：中央主人格 + 四张副人格卡 ─────────────────────────────────────
+// 副人格与 Echoes 分类一一对应（同 CMS 的文章 category）；fragment 是该人格的
+// 代表作，echoes 是同分类的其他几篇（按发布时间倒序取最新），more 跳分类全集。
 // x/y 是纸片中心在板面上的百分比坐标（拖拽/桌面布局用）。
-const CARDS = [
+function echoesOf(category, excludeSlug, n = 3) {
+  return blogPosts
+    .filter((p) => String(p.category || '').toUpperCase() === category && p.slug !== excludeSlug)
+    .slice(0, n);
+}
+
+const PERSONAS = [
   {
-    id: 'photo', no: '01', title: 'PHOTOGRAPHY',
-    sub: 'FRAMES, FILM & THE DARKROOM', to: '/photography',
-    x: 22, y: 29, rot: -3.2, stamp: 'EVIDENCE',
+    id: 'romantics', no: '01', name: 'ROMANTICS', category: 'ROMANTIC',
+    fragment: 'romanticist-fragment-i', fragmentLabel: 'FRAGMENT I · ROMANTICIST',
+    img: '/me/personas/romanticist.jpg',
+    x: 20, y: 27, rot: -2.6, stamp: 'IDENTIFIED',
   },
   {
-    id: 'echoes', no: '02', title: 'ECHOES',
-    sub: 'STORIES & FRAGMENTS ON PAPER', to: '/echoes',
-    x: 77, y: 27, rot: 2.6, stamp: 'STATEMENT',
+    id: 'idealist', no: '02', name: 'IDEALIST', category: 'IDEALIST',
+    fragment: 'idealist-fragment-ii', fragmentLabel: 'FRAGMENT II · IDEALIST',
+    img: '/me/personas/idealist.jpg',
+    x: 80, y: 25, rot: 2.4, stamp: 'IDENTIFIED',
   },
   {
-    id: 'film', no: '03', title: 'FILM',
-    sub: 'THE PROJECTION ROOM', to: '/projection',
-    x: 17, y: 64, rot: 2.2, stamp: 'REEL',
+    id: 'advocate', no: '03', name: 'ADVOCATE', category: 'ADVOCATE',
+    fragment: 'advocate-fragment-iii', fragmentLabel: 'FRAGMENT III · ADVOCATE',
+    img: '/me/personas/advocate.jpg',
+    x: 20, y: 72, rot: 2.6, stamp: 'IDENTIFIED',
   },
   {
-    id: 'life', no: '04', title: 'LIFE',
-    sub: 'DAILY LOGS, PATTERNS & VITALS', to: '/life',
-    x: 82, y: 62, rot: -2.4, stamp: 'ARCHIVE',
+    id: 'observer', no: '04', name: 'OBSERVER', category: 'OBSERVER',
+    fragment: 'observer-fragment-iv', fragmentLabel: 'FRAGMENT IV · OBSERVER',
+    img: '/me/personas/observer.jpg',
+    x: 80, y: 70, rot: -2.8, stamp: 'IDENTIFIED',
   },
-  {
-    id: 'archive', no: '05', title: 'ARCHIVE',
-    sub: "OTHER PEOPLE'S FRAMES", to: '/photography/archive',
-    x: 37, y: 78, rot: 1.6, stamp: 'CLASSIFIED',
-  },
-  {
-    id: 'me', no: '06', title: 'ME',
-    sub: 'THE SUBJECT PROFILE', to: '/me',
-    x: 64, y: 77, rot: -1.8, stamp: 'IDENTIFIED',
-  },
+].map((p) => ({
+  ...p,
+  echoes: echoesOf(p.category, p.fragment, 3),
+  total: blogPosts.filter((x) => String(x.category || '').toUpperCase() === p.category).length,
+}));
+
+// 装饰海报（本地静态资源，构建时随 copy-static 进 dist）：
+// 钉在板面边缘做氛围（初始视口只露出一角，拖过去才看全），纯装饰，不承载点击。
+const POSTERS = [
+  { src: '/me/posters/dead_poets_society.jpg', x: 9, y: 52, rot: -5.5, w: 128 },
+  { src: '/me/posters/ok_computer.jpg', x: 91, y: 48, rot: 4.5, w: 128 },
 ];
 
-// 装饰照片（本地静态资源，构建时随 copy-static 进 dist）：
-// 拍立得样式钉在板上，纯氛围，不承载点击。
-const PHOTOS = [
-  { src: '/me/personas/romanticist.jpg', x: 8, y: 40, rot: -6, w: 132 },
-  { src: '/me/personas/observer.jpg', x: 91, y: 40, rot: 5, w: 132 },
-  { src: '/me/personas/idealist.jpg', x: 50, y: 92, rot: -2.5, w: 118 },
-];
-
-// 红绳连线：从中央身份卡的图钉散到六张纸片，另有两条横向交叉（侦探板的
-// 经典走线）。端点坐标在 layoutStrings() 里按图钉实际位置量出来。
+// 红绳连线：主人格 → 四张副人格（主线索），两组对角交叉（侦探板的经典走线）。
+// 端点坐标在 layoutStrings() 里按图钉实际位置量出来。
 const STRINGS = [
-  ['identity', 'photo'], ['identity', 'echoes'], ['identity', 'film'],
-  ['identity', 'life'], ['identity', 'archive'], ['identity', 'me'],
-  ['photo', 'life'], ['echoes', 'film'],
+  ['identity', 'romantics'], ['identity', 'idealist'],
+  ['identity', 'advocate'], ['identity', 'observer'],
+  ['romantics', 'observer'], ['idealist', 'advocate'],
 ];
 
 const rootEl = ref(null);
@@ -367,23 +377,23 @@ const photoStyle = (photo) => ({
           <path v-for="(d, i) in stringPaths" :key="i" :d="d" />
         </svg>
 
-        <!-- 装饰拍立得 -->
+        <!-- 装饰海报 -->
         <div
-          v-for="(photo, i) in PHOTOS"
-          :key="photo.src"
+          v-for="(poster, i) in POSTERS"
+          :key="poster.src"
           class="cb-slot cb-slot--polaroid"
-          :style="photoStyle(photo)"
+          :style="photoStyle(poster)"
           aria-hidden="true"
         >
           <div class="cb-photo">
             <div class="cb-photo__polaroid">
-              <img :src="photo.src" alt="" loading="lazy" decoding="async" draggable="false">
+              <img :src="poster.src" alt="" loading="lazy" decoding="async" draggable="false">
             </div>
           </div>
         </div>
 
-        <!-- 中央身份卡 -->
-        <div class="cb-slot cb-slot--identity" :style="{ left: '50%', top: '46%' }">
+        <!-- 中央主人格卡 -->
+        <div class="cb-slot cb-slot--identity" :style="{ left: '50%', top: '44%' }">
           <RouterLink class="cb-card" to="/me" style="--rot: -1.2deg">
             <span class="cb-pin" data-pin="identity" aria-hidden="true" />
             <div class="cb-paper cb-paper--identity">
@@ -400,37 +410,51 @@ const photoStyle = (photo) => ({
               </div>
               <span class="cb-paper__no">CASE FILE — 00 · THE SUBJECT</span>
               <span class="cb-wordmark" :class="{ 'is-on': wordmarkOn }">LIVEINPASSION</span>
-              <span class="cb-paper__sub">PHOTOGRAPHY · STORIES &amp; FRIENDS</span>
+              <span class="cb-paper__sub">FOUR PERSONAS · ONE SUBJECT</span>
               <span class="cb-paper__open">OPEN PROFILE →</span>
             </div>
           </RouterLink>
         </div>
 
-        <!-- 六张版块档案纸片 -->
+        <!-- 四张副人格卡：各代表一个 Echoes 分类，卡上钉着该分类的 echoes 链接 -->
         <div
-          v-for="(card, i) in CARDS"
-          :key="card.id"
+          v-for="(p, i) in PERSONAS"
+          :key="p.id"
           class="cb-slot"
-          :class="`cb-slot--${card.id}`"
-          :style="cardStyle(card)"
+          :class="`cb-slot--${p.id}`"
+          :style="cardStyle(p)"
         >
-          <RouterLink class="cb-card" :to="card.to" :style="{ '--rot': `${card.rot}deg` }">
-            <span class="cb-pin" :data-pin="card.id" aria-hidden="true" />
-            <div class="cb-paper" :class="`cb-paper--tear${(i % 3) + 1}`">
-              <span class="cb-paper__no">CASE FILE — {{ card.no }}</span>
-              <span v-if="card.stamp" class="cb-stamp">{{ card.stamp }}</span>
-              <h2 class="cb-paper__title">{{ card.title }}</h2>
-              <span class="cb-paper__sub">{{ card.sub }}</span>
-              <span class="cb-paper__open">OPEN FILE →</span>
+          <div class="cb-card" :style="{ '--rot': `${p.rot}deg` }">
+            <span class="cb-pin" :data-pin="p.id" aria-hidden="true" />
+            <div class="cb-paper cb-paper--persona" :class="`cb-paper--tear${(i % 3) + 1}`">
+              <span class="cb-paper__no">PERSONA — {{ p.no }} · {{ p.category }}</span>
+              <div class="cb-persona__head">
+                <img class="cb-persona__photo" :src="p.img" alt="" loading="lazy" decoding="async" draggable="false">
+                <div class="cb-persona__id">
+                  <h2 class="cb-persona__name"><RouterLink :to="`/echoes/${p.fragment}`">{{ p.name }}</RouterLink></h2>
+                  <span class="cb-paper__sub">{{ p.fragmentLabel }}</span>
+                </div>
+              </div>
+              <span class="cb-stamp">{{ p.stamp }}</span>
+              <ul class="cb-echoes">
+                <li v-for="e in p.echoes" :key="e.slug">
+                  <RouterLink class="cb-echoes__link" :to="`/echoes/${e.slug}`">{{ e.cardTitle }}</RouterLink>
+                </li>
+              </ul>
+              <RouterLink class="cb-paper__open" :to="{ path: '/echoes', query: { cat: p.category } }">
+                ALL {{ p.total }} ECHOES →
+              </RouterLink>
             </div>
-          </RouterLink>
+          </div>
         </div>
       </div>
 
       <!-- 手电遮罩：光斑之外压暗，跟着指针走（手机端固定上方） -->
       <div class="cb-flashlight" aria-hidden="true" />
       <div class="cb-vignette" aria-hidden="true" />
+      <!-- Film Grain：细颗粒 + 尘点两层，参考站后处理的 grain/dust（固定视口，整页覆盖） -->
       <div class="cb-grain" aria-hidden="true" />
+      <div class="cb-dust" aria-hidden="true" />
     </div>
 
     <p class="cb-hint" :class="{ 'is-done': hintDone }" aria-hidden="true">
@@ -473,8 +497,8 @@ const photoStyle = (photo) => ({
   position: absolute;
   left: 50%;
   top: 50%;
-  width: max(152vw, 1720px);
-  height: max(132vh, 1020px);
+  width: max(130vw, 1560px);
+  height: max(124vh, 1040px);
   transform: translate(calc(-50% + var(--pan-x, 0px)), calc(-50% + var(--pan-y, 0px)));
   will-change: transform;
 }
@@ -560,7 +584,7 @@ const photoStyle = (photo) => ({
    偏出半个身位。hover 抬起在里层 cb-card 上，同样不冲突。 */
 .cb-slot {
   position: absolute;
-  width: clamp(190px, 15.5vw, 252px);
+  width: clamp(230px, 19vw, 300px);
   translate: -50% -50%;
   z-index: 1;
 }
@@ -646,22 +670,102 @@ const photoStyle = (photo) => ({
   gap: 5px;
 }
 
+/* 副人格卡：照片 + 身份 + 该分类的 echoes 链接 */
+.cb-paper--persona {
+  padding: 18px 18px 16px;
+  gap: 9px;
+}
+
+.cb-persona__head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.cb-persona__photo {
+  flex: 0 0 74px;
+  width: 74px;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+  filter: grayscale(1) contrast(1.1) brightness(0.92) sepia(0.16);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3);
+}
+
+.cb-persona__id {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cb-persona__name {
+  margin: 0;
+  font-family: 'Oswald', sans-serif;
+  font-weight: 600;
+  font-size: clamp(21px, 1.8vw, 27px);
+  line-height: 1.02;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.cb-persona__name a {
+  color: #201c17;
+  text-decoration: none;
+  transition: color 0.25s ease;
+}
+
+.cb-persona__name a:hover,
+.cb-persona__name a:focus-visible {
+  color: #a5372c;
+}
+
+/* 该分类的 echoes 链接（打字机小字，像卷宗附件清单） */
+.cb-echoes {
+  margin: 2px 0 0;
+  padding: 8px 0 0;
+  list-style: none;
+  border-top: 1px solid rgba(36, 33, 28, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cb-echoes li {
+  display: flex;
+  gap: 7px;
+  min-width: 0;
+}
+
+.cb-echoes li::before {
+  content: '·';
+  color: #a5372c;
+  font-family: 'JetBrains Mono', monospace;
+  flex: 0 0 auto;
+}
+
+.cb-echoes__link {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #6d6252;
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color 0.25s ease;
+}
+
+.cb-echoes__link:hover,
+.cb-echoes__link:focus-visible {
+  color: #a5372c;
+}
+
 .cb-paper__no {
   font-family: 'JetBrains Mono', monospace;
   font-size: 10px;
   letter-spacing: 0.16em;
   color: #8a7f6c;
-}
-
-.cb-paper__title {
-  margin: 2px 0 0;
-  font-family: 'Oswald', sans-serif;
-  font-weight: 600;
-  font-size: clamp(24px, 2.1vw, 32px);
-  line-height: 1.02;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: #201c17;
 }
 
 .cb-paper__sub {
@@ -696,6 +800,13 @@ const photoStyle = (photo) => ({
   letter-spacing: 0.2em;
   transform: rotate(-11deg);
   pointer-events: none;
+}
+
+/* 人格卡上让开头部，压到 echoes 区右下（橡皮章压着字反而像真的） */
+.cb-paper--persona .cb-stamp {
+  top: auto;
+  bottom: 44px;
+  right: 12px;
 }
 
 /* 中央身份卡 */
@@ -764,13 +875,25 @@ const photoStyle = (photo) => ({
 }
 
 .cb-grain {
-  position: absolute;
-  inset: -60px;
+  position: fixed;
+  inset: -80px;
   pointer-events: none;
   z-index: 6;
-  opacity: 0.075;
+  opacity: 0.115;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)'/%3E%3C/svg%3E");
   animation: cb-grain-shift 0.9s steps(3) infinite;
+}
+
+/* 尘点层：稀疏的小斑点慢速漂移，叠在细颗粒上模拟胶片灰尘（参考站 uDust*）。
+   baseFrequency 高（细点）+ 强对比矩阵（只留极少数亮斑），整体透明度压得很低 */
+.cb-dust {
+  position: fixed;
+  inset: -120px;
+  pointer-events: none;
+  z-index: 7;
+  opacity: 0.05;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='520' height='520'%3E%3Cfilter id='d'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.52' numOctaves='1' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 42 -34'/%3E%3C/filter%3E%3Crect width='520' height='520' filter='url(%23d)'/%3E%3C/svg%3E");
+  animation: cb-dust-drift 2.4s steps(6) infinite;
 }
 
 @keyframes cb-grain-shift {
@@ -778,6 +901,15 @@ const photoStyle = (photo) => ({
   33% { transform: translate(-28px, 16px); }
   66% { transform: translate(18px, -24px); }
   100% { transform: translate(0, 0); }
+}
+
+@keyframes cb-dust-drift {
+  0% { transform: translate(0, 0) scale(1); }
+  20% { transform: translate(-46px, 30px) scale(1.04); }
+  40% { transform: translate(32px, -52px) scale(0.98); }
+  60% { transform: translate(-20px, -18px) scale(1.03); }
+  80% { transform: translate(54px, 26px) scale(0.97); }
+  100% { transform: translate(0, 0) scale(1); }
 }
 
 /* ── 底部提示 ──────────────────────────────────────────────────────── */
@@ -847,7 +979,7 @@ const photoStyle = (photo) => ({
   }
 
   .cb-strings,
-  .cb-photo {
+  .cb-slot--polaroid {
     display: none;
   }
 

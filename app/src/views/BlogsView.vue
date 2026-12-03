@@ -254,13 +254,22 @@ const categoryTabs = computed(() => {
   return [...set].sort();
 });
 const categoryNav = computed(() => ['ALL', ...categoryTabs.value]);
-try {
-  const c = new URLSearchParams(window.location.search).get('cat');
-  if (c && (c.toUpperCase() === 'ALL' || categoryTabs.value.includes(c.toUpperCase()))) {
-    activeCategory.value = c.toUpperCase();
+// 从链接带 ?cat= 进来时定位到对应分类。keep-alive 下 setup 只跑一次，
+// 从首页人格卡换着分类点进来时要靠 onActivated 再同步一次 —— 所以这个函数
+// 只在 onActivated 里调（那里 archiveIndex 已经声明，顺带复位焦点）。
+function syncCategoryFromUrl() {
+  try {
+    const c = new URLSearchParams(window.location.search).get('cat');
+    if (!c) return;
+    const cat = c.toUpperCase();
+    if ((cat === 'ALL' || categoryTabs.value.includes(cat)) && cat !== activeCategory.value) {
+      activeCategory.value = cat;
+      archiveIndex.value = 0;
+      archiveDir.value = 1;
+    }
+  } catch {
+    /* 隐私模式 */
   }
-} catch {
-  /* 隐私模式 */
 }
 
 function setCategory(c) {
@@ -1947,6 +1956,7 @@ onMounted(async () => {
 // keep-alive 复用时 onMounted 不会重跑：轨道重新挂进文档、宽度变了都得重来一遍
 onActivated(async () => {
   pageActive.value = true;
+  syncCategoryFromUrl();
   if (viewMode.value === 'archive') document.documentElement.classList.add('echoes-locked');
   activate();
   await nextTick();

@@ -11,7 +11,6 @@
 import AppHeader from './components/AppHeader.vue';
 import BrandOverlay from './components/BrandOverlay.vue';
 import PageTransitionOverlay from './components/PageTransitionOverlay.vue';
-import AuthorSection from './components/AuthorSection.vue';
 import MusicPlayer from './components/MusicPlayer.vue';
 import Lightbox from './components/Lightbox.vue';
 import BlockCursor from './components/BlockCursor.vue';
@@ -136,7 +135,6 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
   <!-- 这一层只负责那群固定定位的悬浮件的淡入，包一层是为了不碰它们各自的 transition -->
   <div class="shell" :class="{ 'is-ready': uiReady }">
     <AppHeader />
-    <AuthorSection />
     <MusicPlayer />
   </div>
 
@@ -176,22 +174,16 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
 </template>
 
 <style scoped>
-/* 头部（连同右上角的汉堡）和左下角那座 Ava 塔在品牌遮罩揭开之后浮出来。
+/* 头部（连同右上角的汉堡）在品牌遮罩揭开之后浮出来。
    注意只用 opacity：它们都是固定定位的悬浮件，给这一层加 transform/filter
    会造出新的包含块，它们会跑位。 */
-.shell > #header,
-.shell > .author-tower {
+.shell > #header {
   opacity: 0;
   transition: opacity 0.6s ease;
 }
 
 .shell.is-ready > #header {
   opacity: 1;
-}
-
-.shell.is-ready > .author-tower {
-  opacity: 1;
-  transition-delay: 0.2s;
 }
 
 /* ── "封面飞行途中，站点固定件一并隐去" ──────────────────────────────────
@@ -209,8 +201,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
    时长跟 BlogsView 的 TAKEOVER_MS 对齐（都是 0.24s）—— 路由会在那一拍结束时换页、
    列表随之被摘出文档，淡出必须在那之前演完；不写这条的话它会沿用上面的 0.6s，
    飞到一半才淡干净。 */
-.shell.is-ready.bd-taking-cover > #header,
-.shell.is-ready.bd-taking-cover > .author-tower {
+.shell.is-ready.bd-taking-cover > #header {
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.24s ease;

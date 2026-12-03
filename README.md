@@ -48,6 +48,18 @@
 （单文件 `index.html`）时期，早期提交只写了版本号，这里按改动内容补主要节点。每个条目的日期
 与 commit 一一对应。
 
+### update: 117 — 2026-12-03
+
+#### 主页线索板改为主人格线索结构
+
+- 线索板内容重构：中央主人格卡（THE SUBJECT）用红绳连着四张副人格卡
+  （Romantics / Idealist / Advocate / Observer），每个副人格代表一个 Echoes 分类，
+  卡上钉着该分类最新 echoes 的链接、人格名直达代表作 fragment、
+  "ALL n ECHOES" 跳分类全集（`/echoes?cat=`，keep-alive 下激活时同步分类 tab）。
+- 主页取消 Curated 悬浮展示（HomeShowcase 撤下，组件文件仍在）；
+  取消左下角头像工具塔（AuthorSection 从外壳撤下，主题/音乐/社交入口保留在导航窗帘里）。
+- 整页 Film Grain：固定视口的细颗粒 + 稀疏尘点双层动画，对齐参考站后处理的 grain/dust。
+
 ### update: 116 — 2026-12-03
 
 #### 主页重构为侦探线索图板
