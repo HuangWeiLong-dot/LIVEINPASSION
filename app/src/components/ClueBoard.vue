@@ -917,13 +917,6 @@ const photoStyle = (photo) => ({
                     draggable="false"
                   >
                 </div>
-                <div class="cb-paper__body">
-                  <span class="cb-wordmark" :class="{ 'is-on': wordmarkOn }">LIVEINPASSION</span>
-                  <div class="cb-paper__links">
-                    <RouterLink class="cb-paper__open" to="/me" @click.stop>OPEN PROFILE →</RouterLink>
-                    <span class="cb-paper__open cb-paper__open--case">OPEN THE CASE →</span>
-                  </div>
-                </div>
               </div>
             </div>
           </div>
@@ -984,6 +977,11 @@ const photoStyle = (photo) => ({
 
       <!-- 手电遮罩：低分辨率 canvas 画径向光，合成器拉伸铺满（见 paintLight） -->
       <canvas ref="lightCanvas" class="cb-flashlight" aria-hidden="true" />
+      <!-- LIVEINPASSION 大字背景：接住品牌遮罩那行字，动画同原版 hero-wordmark
+           —— wordmarkOn 后 0.5s 淡入低浓度底纹，静止居中浮在内容之上 -->
+      <div class="cb-wordwall" aria-hidden="true">
+        <span class="cb-wordwall__ink" :class="{ 'is-on': wordmarkOn }">LIVEINPASSION</span>
+      </div>
       <!-- 入场暗部 + POI 聚焦暗部（GSAP 动 opacity） -->
       <div ref="darknessEl" class="cb-darkness" aria-hidden="true" />
       <div class="cb-vignette" aria-hidden="true" />
@@ -1156,6 +1154,34 @@ const photoStyle = (photo) => ({
 
 .is-wall-off .cb-board-bg {
   opacity: 0;
+}
+
+/* ── LIVEINPASSION 大字背景 ────────────────────────────────────────── */
+/* 接住品牌遮罩那行字（动画同原版 hero-wordmark）：wordmarkOn 翻真后
+   0.5s 淡入低浓度底纹，静止居中浮在内容之上（原版 z6 压主体同理） */
+.cb-wordwall {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 3;
+  font-family: 'Oswald', sans-serif;
+  font-weight: 700;
+  font-size: min(9.5vw, 10rem);
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+  color: #fffdf6;
+}
+
+.cb-wordwall__ink {
+  opacity: 0;
+  transition: opacity 0.5s ease;
+}
+
+.cb-wordwall__ink.is-on {
+  opacity: 0.11;
 }
 
 /* ── 红绳 ──────────────────────────────────────────────────────────── */
@@ -1358,6 +1384,7 @@ const photoStyle = (photo) => ({
 
 .cb-paper--identity .cb-paper__shot {
   aspect-ratio: 5 / 6;
+  margin-bottom: 16px;
 }
 
 .cb-paper--identity .cb-paper__shot img {
@@ -1372,15 +1399,6 @@ const photoStyle = (photo) => ({
   line-height: 1.02;
   letter-spacing: 0.05em;
   text-transform: uppercase;
-}
-
-.cb-paper__links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 18px;
-  margin-top: auto;
-  padding-top: 12px;
-  border-top: 1px solid rgba(38, 33, 26, 0.22);
 }
 
 /* 档案线索：每个 echo 一张独立的证据印相（单独钉在板上，不嵌在人格卡里）。
@@ -1456,27 +1474,6 @@ const photoStyle = (photo) => ({
 .cb-paper__open:hover,
 .cb-paper__open:focus-visible {
   color: #a5372c;
-}
-
-.cb-paper__open--case {
-  cursor: pointer;
-}
-
-/* 中央身份卡 */
-.cb-wordmark {
-  font-family: 'Oswald', sans-serif;
-  font-weight: 700;
-  font-size: clamp(22px, 1.9vw, 28px);
-  letter-spacing: 0.12em;
-  color: #26211a;
-  opacity: 0;
-  transform: translateY(6px);
-  transition: opacity 0.9s ease, transform 0.9s ease;
-}
-
-.cb-wordmark.is-on {
-  opacity: 1;
-  transform: none;
 }
 
 /* ── 手电 + 暗部 + 暗角 + 颗粒 ─────────────────────────────────────── */
@@ -2113,7 +2110,8 @@ const photoStyle = (photo) => ({
   }
 
   .cb-paper::after,
-  .cb-clue__glow {
+  .cb-clue__glow,
+  .cb-wordwall__ink {
     transition: none;
   }
 }

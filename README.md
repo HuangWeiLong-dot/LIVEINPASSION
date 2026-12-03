@@ -48,6 +48,15 @@
 （单文件 `index.html`）时期，早期提交只写了版本号，这里按改动内容补主要节点。每个条目的日期
 与 commit 一一对应。
 
+### fix: 119.3 — 2026-12-03
+
+#### 主人格卡去文字，LIVEINPASSION 改大字背景
+
+- 主人格卡只留照片（OPEN PROFILE/OPEN THE CASE 文字行撤下，点卡进游戏，/me 走头部导航）；
+  LIVEINPASSION 移出卡片，改为原版 hero-wordmark 式大字背景：品牌遮罩揭开后
+  wordmarkOn 0.5s 淡入低浓度底纹（Oswald 700 / min(9.5vw,10rem) / 0.1em，与首屏字规格一致），
+  静止居中浮在内容之上。
+
 ### fix: 119.2 — 2026-12-03
 
 #### 主人格/副人格卡悬浮改自发光
