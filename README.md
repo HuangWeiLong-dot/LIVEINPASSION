@@ -48,6 +48,38 @@
 （单文件 `index.html`）时期，早期提交只写了版本号，这里按改动内容补主要节点。每个条目的日期
 与 commit 一一对应。
 
+### update: 119 — 2026-12-03
+
+#### 主页完整复刻参考站首页交互
+
+- 对照 mms.inherited.band 的功能逆向（入场/游戏/成功/完成/POI 状态机与动效清单）
+  把首页线索板升级为完整交互复刻：
+- 入场时序对齐参考站 §3.2：黑暗中手电 rough 闪烁点亮（1.75s）→ 前景（绳/钉）
+  淡入 → 纸片 2.75s 起随机 power3.inOut 落板 → 「Drag and Tap」提示层
+  （10 秒/首触消失）；游戏首开再出游戏提示（15 秒）。
+- 拖拽换成参考站 DragHead 物理：速度平滑 25、松手摩擦 5、边缘阻尼带、
+  阈值 0.02 屏宽、拖拽距离触发 whoosh；grab/grabbing 光标、body.is-dragging。
+- 配对游戏（点中央案卷进入）：12 张证据按参考站 em 散位铺板（相机推近、
+  绳钉 0.1s 淡出、边界收紧），点选同人格 3 张配对；跨组失误 = 自发光闪烁 +
+  镜头 shake + 手电抖动；成组 = 上弹（back.out(2)）→ 聚拢（power4.inOut）→
+  飞向镜头（expo.in）→ 成功层（逐词 stagger + PLAY THE FILE）→ 该组卡消失；
+  4 组齐出 Identity Confirmed 完成层（CASE CLOSED 印章 + 文案）。
+- 破案进度叙事：人格照片默认打上像素审查层（14 块 / 4fps 抖动，参考站
+  censor shader 的 2D 近似），组配对成功即去码显真容；POI 弹层同样带
+  SEALED/IDENTIFIED 状态。
+- POI 聚焦弹层（点副人格海报）：暗部 0→0.78、前景淡出，桌面双栏
+  （图 + 文案 + 分类/fragment 入口）、手机图片置顶渐变，对齐参考站 poi-modal。
+- 音频层（useBoardAudio，WebAudio 现场合成零资源）：背景 drone 循环、
+  whoosh、纸张点击/悬停、手电闪烁、失误 buzz、成功/完成和弦，首次手势启用，
+  成功时 duck 背景（对齐 Howler 行为）。
+- 提示层/成功层/完成层样式对齐参考站 §4.10/§5.5（底部渐变、1:1 图标、
+  37.5lvh + 25lvh 版式、label/title-game 排版），后处理参数对齐
+  （vignette #1a170a r0.4、暗部染色 #130f08、grain 0.125、dust 30fps）。
+- 实现细节：游戏散位走响应式绑定（Vue patchStyle 每次重渲染会重写 :style，
+  命令式改 style 会被冲掉）；线索点击在捕获阶段截胡（RouterLink 的 navigate
+  先于模板 handler 跑，游戏点选会被导航打断）；GSAP 动完 clearProps 内联
+  opacity，避免压过 is-foreground-off 的淡出。
+
 ### update: 118 — 2026-12-03
 
 #### 主页线索板档案化与性能优化
