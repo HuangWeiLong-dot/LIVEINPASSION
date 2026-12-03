@@ -3,8 +3,8 @@
 // 中央主人格用红绳连着四张副人格卡（各代表一个 Echoes 分类、钉着该分类的
 // echoes 链接）。HeroConcept 球体和 HomeShowcase（Curated 展示）从首页撤下
 // （组件文件仍在，没有再被引用）。
-// 页脚是全局的（App.vue），不在这里挂：它固定在底部，被首页内容盖住，
-// 滚到页尾才露出来。
+// 页脚是全局的（App.vue），主页不挂：线索板是整屏暗房体验，页脚抽屉会压住
+// 板面下缘（fix: 117.1 从主页撤下）。
 import ClueBoard from '../components/ClueBoard.vue';
 </script>
 
