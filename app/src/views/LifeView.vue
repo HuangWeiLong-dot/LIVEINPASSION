@@ -2485,9 +2485,7 @@ onBeforeUnmount(() => {
       <!-- 反射弧横幅：服务器确定性规则命中的「现在值得打断你」的状态 -->
       <aside v-if="alerts.length" class="life-alerts" aria-live="polite">
         <div v-for="a in alerts" :key="a.id" class="life-alert">
-          <strong class="life-alert-title">
-            <i class="life-alert-dot" aria-hidden="true"></i>{{ a.title }}
-          </strong>
+          <strong class="life-alert-title">{{ a.title }}</strong>
           <p v-for="(line, i) in a.lines" :key="i" class="life-alert-line">{{ line }}</p>
         </div>
       </aside>
@@ -4578,7 +4576,7 @@ onBeforeUnmount(() => {
 
 
 <style scoped>
-/* 反射弧横幅：一行标题 + 几行说明，红边提示「现在值得打断你」 */
+/* 反射弧横幅：一个框，标题 + 几行说明，颜色只用主题变量 */
 .life-alerts {
   display: flex;
   flex-direction: column;
@@ -4588,28 +4586,14 @@ onBeforeUnmount(() => {
 
 .life-alert {
   padding: 10px 14px;
-  border: 1px solid rgba(224, 80, 80, 0.55);
-  border-left-width: 3px;
-  background: rgba(224, 80, 80, 0.08);
+  border: 1px solid var(--border);
   font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 .life-alert-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   font-size: 12px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  font-weight: 600;
   color: var(--text-primary);
-}
-
-.life-alert-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #e05050;
-  flex: none;
 }
 
 .life-alert-line {
