@@ -14,6 +14,11 @@ export const BRAND_QUESTIONS = [
   'WHAT IS BELONGING?',
   'WHAT IS BEING SEEN?',
   'WHAT IS BEING WANTED?',
+  'WHO ARE YOU BECOMING?',
+  'WHERE DO YOU END?',
+  'WHO DO YOU MISS?',
+  'WHAT DO YOU KEEP?',
+  'WHAT IS ENOUGH?',
 ];
 
 const LAST_KEY = 'lip:last-question';

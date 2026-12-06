@@ -47,6 +47,11 @@ music/
 # 验收工具的截图输出，不入库
 .screenshots/
 
+# 归档纸张参考纹理（GSG 商业纹理及其衍生图，不入库）
+manuscript-archive/assets/paper_reference.webp
+manuscript-archive/assets/paper-aged3.jpg
+manuscript-archive/output/previews/paper-aged3-preview.jpg
+
 
 # Trae HTML 分享包
 .trae-html-share-packages/

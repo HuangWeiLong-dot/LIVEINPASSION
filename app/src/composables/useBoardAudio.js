@@ -116,6 +116,21 @@ export function useBoardAudio() {
     src.stop(t + 0.09);
   }
 
+  // 板面空点击：比 UI 更闷的一声
+  function boardClick() {
+    if (!ensure()) return;
+    const t = ctx.currentTime;
+    const src = noise();
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 900;
+    const g = ctx.createGain();
+    env(g, t, 0.09, 0.004, 0.08);
+    src.connect(lp).connect(g).connect(master);
+    src.start(t);
+    src.stop(t + 0.12);
+  }
+
   // 纸张悬停：更轻的随机 tick
   let lastHover = 0;
   function hoverTick() {
@@ -212,5 +227,5 @@ export function useBoardAudio() {
     src.stop(t + 0.05);
   }
 
-  return { unlock, duck, unduck, whoosh, paperClick, hoverTick, flicker, mistake, success, complete, uiClick };
+  return { unlock, duck, unduck, whoosh, paperClick, boardClick, hoverTick, flicker, mistake, success, complete, uiClick };
 }

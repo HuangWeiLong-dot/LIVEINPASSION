@@ -48,6 +48,94 @@
 （单文件 `index.html`）时期，早期提交只写了版本号，这里按改动内容补主要节点。每个条目的日期
 与 commit 一一对应。
 
+### update: 122 — 2026-12-06
+
+#### 首页线索改为 echo 文档纸 + 滚轮缩放与板外问题纸
+
+- 12 条 echo 线索拆成两类纸片：文字档案（标题 / 日期 / 正文两栏，不含图）和实际图片
+  （满幅做旧黑白照片）。按 `i % 3` 分配：1/3 只有文字档案、1/3 只有图片、
+  1/3 是图片 + 档案（档案在原点，图片错开半张纸并轻微旋转）；
+  图片纸悬浮变彩色，移开恢复黑白。
+- 纸片统一为横平竖直的矩形，去掉撕边/毛边和 alpha 裁切；高度仍按 `node` 在
+  512×594–756 之间错开。头像/海报仍保留小角度旋转。
+- 图钉与绳子的颜色在亮暗主题下互为反色：亮色黑绳 + 白钉，暗色白绳 + 黑钉。
+- 走线：每张纸都有一枚图钉；每篇 echo 的主档案（图片 + 档案时连档案那张）有一根
+  从人格钉头延伸过去的白线，配对图片不单独拉线。
+- 首屏镜头：长焦对准主人格 → 顺着主人格到随机副人格的绳子缓慢移动 → 继续缓出后拉
+  露出该人格 → 线索沿白线逐条展开 → 缓慢拉回全景，再依次连接其他人格、线索和两张海报；
+  镜头全程用 `sine.inOut` 缓动，允许短暂出板；板外问题彩蛋在入场镜头期间隐藏，
+  等镜头稳定后才恢复。
+- 新增滚轮缩放（0.4×–1.6×，桌面）：卡片缩小后放大倍率同步加大，缩小时只留刚好够放一排文字的窄边距。
+- 板边留白里直接以文字整齐排列开场问题（`BRAND_QUESTIONS`，已补到 16 条）：
+  上、下各 4 条横向，左、右各 4 条竖排；每条问题保持单行（过长时自动缩字号），
+  不铺档案纸、不加标签，也不参与首屏入场动画。
+- 人格卡：主人格放大到 17%（副人格 14.2%）拉开层级；中央主人格去掉白色相框，
+  五张人格统一为满幅做旧黑白照片（纸纹叠印 + 暗角），去掉底部色块、描边和红色印章；
+  名称（INDIVIDUATION / ROMANTICS 等）直接压在照片下方，删除 PERSON OF INTEREST。
+- 为后续改版预留板面空间：主人格、四张副人格、12 条线索和两张海报的卡片宽度
+  统一乘 `CARD_SCALE = 0.5`（图钉大小、绳径和绳子垂度同步缩放），中心位置不变。
+- 线索纸在各自区域内随机散开，并做间距避让：不与彼此、主人格、四张副人格以及
+  两张电影/专辑海报重叠或贴在一起；局部找不到空位时全板扫描兜底，确保不重叠；
+  刷新和切换主题保持同一套分布。
+- 两张装饰海报（DEAD POETS SOCIETY / OK COMPUTER）只保留画面，删除底部标题/类型描述，
+  图片改为满幅显示。
+- 灯光：用 `RoomEnvironment` 生成程序化环境反射，纸面与图钉有真实高光；一盏
+  `SpotLight` 在入场后跟随鼠标，照亮一小块纸面。
+- 开场明亮，镜头回到主人格后灯光用 2 秒 `sine.inOut` 缓动到 dim light：环境光/方向光
+  压暗，聚光灯保留一处光池；档案板改用受光材质，所以整块板会一起变暗。
+- 验收：`node tools/verify-home-board3d.mjs` 亮/暗/手机各 10 项通过，零控制台错误。
+
+### update: 121 — 2026-12-06
+
+#### 首页去参考站字体与音视频资产
+
+- 字体：`ClueBoard3D` 的 Founder Grotesk / Founder Grotesk Mono 全部换成站内开源字体
+  Oswald（标题）与 JetBrains Mono（等宽），Canvas `ctx.font` 同步替换，删除旧 woff/woff2。
+- 音效：移除参考站 9 个 SFX mp3 与 `useBoardSfx`，首页改用现成的 `useBoardAudio`
+  WebAudio 合成音（补 `boardClick`），不再加载任何外部音频。
+- 视频：删除 Navigation / Quiz 两个光标视频，完成层不再嵌入视频，移除相关 video 标签与样式。
+- 提示：移除 DRAG AND TAP / 游戏说明提示层，连同 `tip` 状态、`showTip/hideTip` 与对应样式。
+- 线索板：按旧 DOM 版 `ClueBoard.vue` 的百分比排版，用 Three.js 程序化重建：
+  中央人格、四张人格、12 张线索、两张装饰海报；图钉和细绳用 Sphere / TubeGeometry
+  自己生成，颜色跟随主题。点击线索直接进对应文章，不再依赖参考站 GLB；
+  `inhrtd_scene_v7.glb`、GLTFLoader 与 `me/mms/textures` 下的参考贴图已移除。
+- 清理参考站代码/文案残留：删除旧 `ClueBoard.vue`、GLB 解析、censor / reveal / flash shader、
+  游戏与成功/完成模板；移除整套后处理管线（LUT / 颗粒 / 尘点 / 暗角 / 色差 / 手电 mask），
+  改为 `renderer` 直接 sRGB 渲染。参考站环境贴图 `env_studio_2.webp` 已删除，场景不再使用
+  environment map。
+- 归档纸张：`manuscript-archive/assets/paper_reference.webp`（GSG 商业纹理）及衍生
+  `paper-aged3.jpg` / 预览图已加入 `.gitignore`，不随仓库分发。
+- 纸张：接入 TextureCan `Paper 0002`（CC0）的 color / normal / roughness 贴图
+  （`me/mms/textures/paper/`）。背景用 2048 法线烘焙成纯白 / 纯黑纸纹（MeshBasic，
+  不受光照影响），内容纸张保留 PBR 法线 / 粗糙度；原程序化纸纹保留为加载失败时的回退。
+- 取消首页配对游戏：移除中央命中面与游戏入口，点击中央纸堆不再进入；人格海报默认直接显示，
+  成功/完成层不再触发；验收脚本移除游戏相关项。
+- 清理 `me/mms/audio`、`me/mms/videos`、`me/mms/fonts`；验收脚本字体检查改为 Oswald，
+  并支持 `THEME=light|dark` 切换验收。
+
+### update: 120 — 2026-12-05
+
+#### 首页完整复刻 mms.inherited.band（GLB + 真实样式资产）
+
+- 以本地 `rea-out/mms-inherited-band` 的完整镜像与格式化源码为准，首页线索板从
+  程序化近似改为**原 GLB 软木板**：`inhrtd_scene_v7.glb` 的 16 张海报、15 张撕纸证据、
+  6 图钉 / 9 绳 / 6 结 / 9 纤维全部沿用；相机 FOV 50、桌面 z=5 / 手机 z=8、
+  DragHead 物理（speed 1 / friction 5 / smoothing 25 / edgeMargin .75）。
+- 后处理逐项对齐：HalfFloat + 桌面 MSAA 2；真实 `lut_zed_32.png` 3D LUT（桌面
+  tetrahedral / 手机三线性）、低分辨率假手电 mask 0.2 + 自发光 mask 0.5、
+  `noise_tv_rgb` 每帧哈希颗粒、30fps 胶片尘、`#130f08` 暗部 / `#1a170a` 暗角、
+  桶形畸变 + 色差、`?srgb` 调试参数。LUT 必须关 mipmap（否则切片混色、画面发绿）。
+- 字体/UI/音频：Founder Grotesk + Founder Grotesk Mono、真实光标视频
+  （Navigation / Quiz）、9 个 SFX mp3；入场（rig -2.25/-4.25 → 0、手电 rough、
+  纸片 2.75–3.25s 落板）、POI（桌面纯文字右栏 / 手机图 fixed 10svh）、
+  配对失误、成功层（top 37.5lvh + 中间 25lvh + bottom 37.5lvh）、完成层全部照抄。
+- 内容全部换成本站数据：4 个人格 → Photography 海报；12 篇 echo → 6 中央 + 6 游戏
+  证据；摄影相册 / 文章摘录 / Credits / 影片 / LIFE 归档 / ORGANIZATION / 两张装饰
+  海报填满 12 个其他海报位；中央「INDIVIDUATION」是独立非游戏纸。
+- 证据纸在板面模式不可点（只作游戏棋子）；中央 1.8×2.2 命中面开游戏，海报开 POI。
+- 新资产在 `me/mms/`（字体 / GLB / 纹理 / UI 视频 / SFX）；`vite.config.js` 补
+  woff2/glb/mp4/webm MIME。验收：`node tools/verify-home-board3d.mjs`（16 项通过）。
+
 ### fix: 119.3 — 2026-12-03
 
 #### 主人格卡去文字，LIVEINPASSION 改大字背景
