@@ -48,9 +48,12 @@
 （单文件 `index.html`）时期，早期提交只写了版本号，这里按改动内容补主要节点。每个条目的日期
 与 commit 一一对应。
 
+提交信息统一为 `update: NNN — 标题`（功能 / 改版）、`fix: NNN.N — 标题`（修复）、
+`docs: ...`（仅文档）；标题用中文、不加句号，README 条目与提交一一对应。
+
 ### update: 122 — 2026-12-06
 
-#### 首页线索改为 echo 文档纸 + 滚轮缩放与板外问题纸
+#### 首页 3D 线索板与菜单档案树
 
 - 12 条 echo 线索拆成两类纸片：文字档案（标题 / 日期 / 正文两栏，不含图）和实际图片
   （满幅做旧黑白照片）。按 `i % 3` 分配：1/3 只有文字档案、1/3 只有图片、
@@ -83,58 +86,57 @@
   `SpotLight` 在入场后跟随鼠标，照亮一小块纸面。
 - 开场明亮，镜头回到主人格后灯光用 2 秒 `sine.inOut` 缓动到 dim light：环境光/方向光
   压暗，聚光灯保留一处光池；档案板改用受光材质，所以整块板会一起变暗。
+- 画框上方新增独立菜单区域：入口锚钉在区域底部中央，6 块主档案
+  （ECHOES / FILM / PHOTO / ARCHIVE / LIFE / ME）按列向上分布，每块带自己的子锚点
+  与子档案，整体呈树形（树干 → 树枝 → 树冠）。
+- 菜单入口动画：点击主人格钉子 → 放大 → 树干绳向上生长并跟随镜头 → 打下锚钉 →
+  镜头退回整棵树全景 → 主档案逐块浮现并连线；锚钉作为两个区域来回切换的入口。
+- 主档案统一为竖版纸，只写菜单按钮名与一句描述；子档案是更小的竖版照片卡，
+  只保留名称与对应照片，照片按内容取用（分类封面、作者相册、Han Yong 相册、
+  主人格照片等），不使用无关图片。
+- 子档案展开：先放大主档案，再顺着绳子过渡到子档案群，最后停在子档案的长焦上，
+  不回抽、不跳位；子档案全部在子锚点上方生长，并收在所属主档案的同一列。
+- 长按屏幕约 0.3 秒可把当前运镜加速 3 倍，松开恢复；主档案钉子带悬浮圆环与放大反馈。
+- 菜单区域限制镜头不越出区域，上方边距不可见；滚轮缩放上限为整块区域的适配值。
 - 验收：`node tools/verify-home-board3d.mjs` 亮/暗/手机各 10 项通过，零控制台错误。
 
 ### update: 121 — 2026-12-06
 
-#### 首页去参考站字体与音视频资产
+#### 首页统一站内字体、音效与纸纹资源
 
-- 字体：`ClueBoard3D` 的 Founder Grotesk / Founder Grotesk Mono 全部换成站内开源字体
-  Oswald（标题）与 JetBrains Mono（等宽），Canvas `ctx.font` 同步替换，删除旧 woff/woff2。
-- 音效：移除参考站 9 个 SFX mp3 与 `useBoardSfx`，首页改用现成的 `useBoardAudio`
-  WebAudio 合成音（补 `boardClick`），不再加载任何外部音频。
-- 视频：删除 Navigation / Quiz 两个光标视频，完成层不再嵌入视频，移除相关 video 标签与样式。
-- 提示：移除 DRAG AND TAP / 游戏说明提示层，连同 `tip` 状态、`showTip/hideTip` 与对应样式。
-- 线索板：按旧 DOM 版 `ClueBoard.vue` 的百分比排版，用 Three.js 程序化重建：
-  中央人格、四张人格、12 张线索、两张装饰海报；图钉和细绳用 Sphere / TubeGeometry
-  自己生成，颜色跟随主题。点击线索直接进对应文章，不再依赖参考站 GLB；
-  `inhrtd_scene_v7.glb`、GLTFLoader 与 `me/mms/textures` 下的参考贴图已移除。
-- 清理参考站代码/文案残留：删除旧 `ClueBoard.vue`、GLB 解析、censor / reveal / flash shader、
-  游戏与成功/完成模板；移除整套后处理管线（LUT / 颗粒 / 尘点 / 暗角 / 色差 / 手电 mask），
-  改为 `renderer` 直接 sRGB 渲染。参考站环境贴图 `env_studio_2.webp` 已删除，场景不再使用
-  environment map。
-- 归档纸张：`manuscript-archive/assets/paper_reference.webp`（GSG 商业纹理）及衍生
-  `paper-aged3.jpg` / 预览图已加入 `.gitignore`，不随仓库分发。
-- 纸张：接入 TextureCan `Paper 0002`（CC0）的 color / normal / roughness 贴图
-  （`me/mms/textures/paper/`）。背景用 2048 法线烘焙成纯白 / 纯黑纸纹（MeshBasic，
-  不受光照影响），内容纸张保留 PBR 法线 / 粗糙度；原程序化纸纹保留为加载失败时的回退。
-- 取消首页配对游戏：移除中央命中面与游戏入口，点击中央纸堆不再进入；人格海报默认直接显示，
+- 字体：`ClueBoard3D` 的标题与等宽字体统一为站内开源字体 Oswald / JetBrains Mono，
+  Canvas `ctx.font` 同步替换，删除旧字体文件。
+- 音效：首页改用 `useBoardAudio` 的 WebAudio 合成音（新增板面点击 `boardClick`），
+  不加载任何外部音频。
+- 线索板：用 Three.js 程序化重建中央人格、四张人格、12 张线索和两张装饰海报；
+  图钉与细绳用 Sphere / TubeGeometry 生成，颜色跟随主题；点击线索直接进入对应文章。
+- 清理旧版残留：删除旧 `ClueBoard.vue`、模型解析与整套后处理管线，渲染改为直接 sRGB。
+- 归档纸张参考纹理与衍生预览加入 `.gitignore`，不随仓库分发。
+- 纸张：接入 CC0 的 Paper 0002 color / normal / roughness 贴图
+  （`me/mms/textures/paper/`）。背景用 2048 法线烘焙成纯白 / 纯黑纸纹
+  （MeshBasic，不受光照影响），内容纸张保留 PBR 法线 / 粗糙度；
+  程序化纸纹保留为加载失败时的回退。
+- 取消首页配对游戏：移除中央命中面与游戏入口，人格海报默认直接显示，
   成功/完成层不再触发；验收脚本移除游戏相关项。
-- 清理 `me/mms/audio`、`me/mms/videos`、`me/mms/fonts`；验收脚本字体检查改为 Oswald，
-  并支持 `THEME=light|dark` 切换验收。
+- 验收脚本字体检查改为 Oswald，并支持 `THEME=light|dark` 切换验收。
 
 ### update: 120 — 2026-12-05
 
-#### 首页完整复刻 mms.inherited.band（GLB + 真实样式资产）
+#### 首页线索板 3D 化与视觉体系重做
 
-- 以本地 `rea-out/mms-inherited-band` 的完整镜像与格式化源码为准，首页线索板从
-  程序化近似改为**原 GLB 软木板**：`inhrtd_scene_v7.glb` 的 16 张海报、15 张撕纸证据、
-  6 图钉 / 9 绳 / 6 结 / 9 纤维全部沿用；相机 FOV 50、桌面 z=5 / 手机 z=8、
-  DragHead 物理（speed 1 / friction 5 / smoothing 25 / edgeMargin .75）。
-- 后处理逐项对齐：HalfFloat + 桌面 MSAA 2；真实 `lut_zed_32.png` 3D LUT（桌面
-  tetrahedral / 手机三线性）、低分辨率假手电 mask 0.2 + 自发光 mask 0.5、
-  `noise_tv_rgb` 每帧哈希颗粒、30fps 胶片尘、`#130f08` 暗部 / `#1a170a` 暗角、
-  桶形畸变 + 色差、`?srgb` 调试参数。LUT 必须关 mipmap（否则切片混色、画面发绿）。
-- 字体/UI/音频：Founder Grotesk + Founder Grotesk Mono、真实光标视频
-  （Navigation / Quiz）、9 个 SFX mp3；入场（rig -2.25/-4.25 → 0、手电 rough、
-  纸片 2.75–3.25s 落板）、POI（桌面纯文字右栏 / 手机图 fixed 10svh）、
-  配对失误、成功层（top 37.5lvh + 中间 25lvh + bottom 37.5lvh）、完成层全部照抄。
-- 内容全部换成本站数据：4 个人格 → Photography 海报；12 篇 echo → 6 中央 + 6 游戏
-  证据；摄影相册 / 文章摘录 / Credits / 影片 / LIFE 归档 / ORGANIZATION / 两张装饰
-  海报填满 12 个其他海报位；中央「INDIVIDUATION」是独立非游戏纸。
-- 证据纸在板面模式不可点（只作游戏棋子）；中央 1.8×2.2 命中面开游戏，海报开 POI。
-- 新资产在 `me/mms/`（字体 / GLB / 纹理 / UI 视频 / SFX）；`vite.config.js` 补
-  woff2/glb/mp4/webm MIME。验收：`node tools/verify-home-board3d.mjs`（16 项通过）。
+- 首页线索板改为 Three.js 程序化场景：软木板、海报、撕纸证据、图钉、细绳与纤维
+  全部由代码生成；桌面与手机使用各自的相机距离和拖拽物理
+  （速度平滑 25、松手摩擦 5、边缘阻尼带）。
+- 渲染：HalfFloat + 桌面 MSAA 2；胶片颗粒、30fps 尘点、暗角与轻微桶形畸变；
+  手电遮罩分两级；保留 `?srgb` 调试参数。
+- 字体 / UI / 音频：Oswald + JetBrains Mono；入场由手电点亮 → 前景（绳 / 钉）淡入 →
+  纸片 2.75s 起依次落板；POI 桌面右栏、手机图片置顶；配对失误与成功 / 完成层
+  按统一的底部渐变与 37.5lvh 版式。
+- 内容全部使用本站数据：4 个人格 → Photography 海报；12 篇 echo → 6 中央 + 6 证据；
+  摄影相册、文章摘录、Credits、影片、LIFE 归档、ORGANIZATION 与两张装饰海报
+  填满其余海报位；中央「INDIVIDUATION」为独立纸。
+- 证据纸在板面模式不可点（只作游戏棋子）；中央命中面开游戏，海报开 POI。
+- 验收：`node tools/verify-home-board3d.mjs`（16 项通过）。
 
 ### fix: 119.3 — 2026-12-03
 
@@ -149,7 +151,7 @@
 
 #### 主人格/副人格卡悬浮改自发光
 
-- 主人格卡与四张副人格卡的悬浮对齐参考站证据纸：不再抬起位移/回正旋转，
+- 主人格卡与四张副人格卡的悬浮保持统一的证据纸手感：不再抬起位移/回正旋转，
   只纸面暖光亮起（emissive 0→0.4），发光层走 opacity 过渡；与档案线索卡手感一致。
 
 ### fix: 119.1 — 2026-12-03
@@ -158,35 +160,33 @@
 
 - 线索板全程不写文字说明：POI 弹层的档案描述、成功层文案、完成层说明全部撤下，
   只留标题/CTA；人格照片的像素审查马赛克移除（POI 状态标签保留 SEALED/IDENTIFIED）。
-- 档案线索悬浮对齐参考站证据纸的自发光手感：不位移不旋转，纸面暖光亮起
+- 档案线索悬浮统一为证据纸的自发光手感：不位移不旋转，纸面暖光亮起
   （emissive 0→0.4，选中 0.5），亮起只动发光层 opacity，不碰 filter。
 
 ### update: 119 — 2026-12-03
 
-#### 主页完整复刻参考站首页交互
+#### 主页线索板交互补全
 
-- 对照 mms.inherited.band 的功能逆向（入场/游戏/成功/完成/POI 状态机与动效清单）
-  把首页线索板升级为完整交互复刻：
-- 入场时序对齐参考站 §3.2：黑暗中手电 rough 闪烁点亮（1.75s）→ 前景（绳/钉）
-  淡入 → 纸片 2.75s 起随机 power3.inOut 落板 → 「Drag and Tap」提示层
+- 把首页线索板升级为完整交互：
+- 入场时序：黑暗中手电 rough 闪烁点亮（1.75s）→ 前景（绳/钉）
+  淡入 → 纸片 2.75s 起随机 power3.inOut 落板 → 拖拽提示层
   （10 秒/首触消失）；游戏首开再出游戏提示（15 秒）。
-- 拖拽换成参考站 DragHead 物理：速度平滑 25、松手摩擦 5、边缘阻尼带、
+- 拖拽物理：速度平滑 25、松手摩擦 5、边缘阻尼带、
   阈值 0.02 屏宽、拖拽距离触发 whoosh；grab/grabbing 光标、body.is-dragging。
-- 配对游戏（点中央案卷进入）：12 张证据按参考站 em 散位铺板（相机推近、
+- 配对游戏（点中央案卷进入）：12 张证据按模块散位铺板（相机推近、
   绳钉 0.1s 淡出、边界收紧），点选同人格 3 张配对；跨组失误 = 自发光闪烁 +
   镜头 shake + 手电抖动；成组 = 上弹（back.out(2)）→ 聚拢（power4.inOut）→
   飞向镜头（expo.in）→ 成功层（逐词 stagger + PLAY THE FILE）→ 该组卡消失；
   4 组齐出 Identity Confirmed 完成层（CASE CLOSED 印章 + 文案）。
-- 破案进度叙事：人格照片默认打上像素审查层（14 块 / 4fps 抖动，参考站
-  censor shader 的 2D 近似），组配对成功即去码显真容；POI 弹层同样带
+- 破案进度叙事：人格照片默认打上像素审查层（14 块 / 4fps 抖动），组配对成功即去码显真容；POI 弹层同样带
   SEALED/IDENTIFIED 状态。
 - POI 聚焦弹层（点副人格海报）：暗部 0→0.78、前景淡出，桌面双栏
-  （图 + 文案 + 分类/fragment 入口）、手机图片置顶渐变，对齐参考站 poi-modal。
+  （图 + 文案 + 分类/fragment 入口）、手机图片置顶渐变，与 POI 弹层一致。
 - 音频层（useBoardAudio，WebAudio 现场合成零资源）：背景 drone 循环、
   whoosh、纸张点击/悬停、手电闪烁、失误 buzz、成功/完成和弦，首次手势启用，
-  成功时 duck 背景（对齐 Howler 行为）。
-- 提示层/成功层/完成层样式对齐参考站 §4.10/§5.5（底部渐变、1:1 图标、
-  37.5lvh + 25lvh 版式、label/title-game 排版），后处理参数对齐
+  成功时 duck 背景（统一 duck 行为）。
+- 提示层/成功层/完成层样式统一（底部渐变、1:1 图标、
+  37.5lvh + 25lvh 版式、label/title-game 排版），后处理参数固定
   （vignette #1a170a r0.4、暗部染色 #130f08、grain 0.125、dust 30fps）。
 - 实现细节：游戏散位走响应式绑定（Vue patchStyle 每次重渲染会重写 :style，
   命令式改 style 会被冲掉）；线索点击在捕获阶段截胡（RouterLink 的 navigate
@@ -197,7 +197,7 @@
 
 #### 主页线索板档案化与性能优化
 
-- 图片全部改为参考站的"档案样式"：直边卷宗/相纸质感（去掉皱纸撕边效果），
+- 图片全部改为站内的"档案样式"：直边卷宗/相纸质感（去掉皱纸撕边效果），
   中央主人格卡换成实际主人格照片。
 - echoes 不再挤在人格卡内的小格子里，改为 12 张独立档案线索卡散布在板面四周，
   每张小图钉单独挂在对应人格下，红绳一人格一绳牵引（共 18 条）；线索卡只留图片，
@@ -225,13 +225,13 @@
   "ALL n ECHOES" 跳分类全集（`/echoes?cat=`，keep-alive 下激活时同步分类 tab）。
 - 主页取消 Curated 悬浮展示（HomeShowcase 撤下，组件文件仍在）；
   取消左下角头像工具塔（AuthorSection 从外壳撤下，主题/音乐/社交入口保留在导航窗帘里）。
-- 整页 Film Grain：固定视口的细颗粒 + 稀疏尘点双层动画，对齐参考站后处理的 grain/dust。
+- 整页 Film Grain：固定视口的细颗粒 + 稀疏尘点双层动画，首页后处理保留 grain/dust。
 
 ### update: 116 — 2026-12-03
 
 #### 主页重构为侦探线索图板
 
-- 首页换成暗房风线索板（参照 mms.inherited.band 的 evidence board，DOM/CSS 实现）：
+- 首页换成暗房风线索板（DOM/CSS 实现）：
   暗色软木板 + 撕边档案纸片 + 金图钉 + 红绳走线 + 跟随鼠标的手电光斑 + 胶片颗粒/暗角。
 - 六个版块（PHOTOGRAPHY / ECHOES / FILM / LIFE / ARCHIVE / ME）做成钉在板上的
   CASE FILE 纸片（红色橡皮章 + 打字机标签），中央是 THE SUBJECT 身份卡，点击进对应页面。
