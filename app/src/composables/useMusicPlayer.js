@@ -3,11 +3,13 @@
 // 状态放模块作用域（旧版是 initMusicPlayer 的闭包，生命周期等于整个页面）：
 // 这样即使组件因任何原因被重新挂载，播放状态、曲目、静音状态都不会被重置。
 //
-// 与旧版**有意**的两处不同（站点负责人定的，别当回归改回去）：
-//   1. 起始曲目固定为第一首（Almost Nothing）。旧版是 Math.floor(Math.random() * length)
-//      随机抽一首 —— 但进站的音乐是"开场的一部分"，每次刷新换一首就不成编排了。
-//   2. 起播就出声。旧版初始 audio.muted = true 且 isMuted = true，所谓自动播放其实是
-//      "静音在放"，要用户自己点音量键才听得到；现在初始化即不静音。
+// 与旧版**有意**的一处不同（站点负责人定的，别当回归改回去）：
+//   起播就出声。旧版初始 audio.muted = true 且 isMuted = true，所谓自动播放其实是
+//   "静音在放"，要用户自己点音量键才听得到；现在初始化即不静音。
+//
+// 起始曲目随机（和旧版的 Math.floor(Math.random() * length) 一致）。中间曾为了
+// "进站音乐是编排的一部分"固定成第一首 Almost Nothing，2026-12-06 站点负责人
+// 要求改回随机 —— 每次进站一首新的。
 //
 // 另外：首屏那个 ENTER 按钮的点击**就是**这里的"首次交互"（document 上的 click 监听会
 // 收到它冒泡上来的事件），所以点 ENTER 即起播是有意为之，不是谁漏了 stopPropagation。
@@ -290,8 +292,8 @@ export function useMusicPlayer() {
     audioEl = el;
     if (!audioEl) return;
     // 顺序沿用旧的：先选曲并 loadTrack，再设音量，最后设静音。
-    // 两处取值换掉了（见文件头）：固定第一首、且不静音。
-    currentTrackIndex.value = 0;
+    // 取值见文件头：起始曲目随机、且不静音。
+    currentTrackIndex.value = Math.floor(Math.random() * playlist.length);
     loadTrack();
     audioEl.volume = 0.3;
     audioEl.muted = false;
