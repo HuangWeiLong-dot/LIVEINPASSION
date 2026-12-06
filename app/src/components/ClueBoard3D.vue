@@ -115,6 +115,16 @@ let moonLight = null;
 let ambientLight = null;
 let spotLight = null;
 let spotTarget = null;
+let lightFocusX = 0;
+let lightFocusY = 0;
+let lightFocusOn = false;
+let lightHold = false;
+// 运镜期间让聚光灯直接追当前生长/聚焦的物件，而不是回到镜头中心
+function focusLightAt(x, y) {
+  lightFocusX = x;
+  lightFocusY = y;
+  lightFocusOn = true;
+}
 let lightsDim = false;
 let raycaster = null;
 const pinMats = [];
@@ -1770,8 +1780,19 @@ function update(dt) {
   // 聚光灯跟随镜头中心；入场结束后改为跟随鼠标
   if (spotLight && spotTarget) {
     const k = 1 - Math.exp(-7 * dt);
-    const tx = boardPan.x + (interactive ? ptr.x * viewSize.w * 0.5 : 0);
-    const ty = boardPan.y + (interactive ? ptr.y * viewSize.h * 0.5 : 0);
+    let tx;
+    let ty;
+    if (interactive && !lightHold) {
+      tx = boardPan.x + ptr.x * viewSize.w * 0.5;
+      ty = boardPan.y + ptr.y * viewSize.h * 0.5;
+      lightFocusOn = false;
+    } else if (lightFocusOn) {
+      tx = lightFocusX;
+      ty = lightFocusY;
+    } else {
+      tx = boardPan.x;
+      ty = boardPan.y;
+    }
     spotTarget.position.x += (tx - spotTarget.position.x) * k;
     spotTarget.position.y += (ty - spotTarget.position.y) * k;
     spotTarget.position.z = 0;
@@ -1993,6 +2014,7 @@ let lastClient = { x: 0, y: 0 };
 function onPointerMove(e) {
   updateNdc(e);
   pointerDirty = true;
+  lightHold = false;
   if (!pointerDown) return;
   const total = Math.hypot(e.clientX - pointerDown.x, e.clientY - pointerDown.y);
   if (!dragActive && total > Math.min(window.innerWidth, window.innerHeight) * 0.02) {
@@ -2245,6 +2267,7 @@ function playMenuNetwork() {
   updateHover(null);
   setPinHover('identity', false);
   audio.paperClick();
+  focusLightAt(pin.x, pin.y);
 
   const zoomState = { z: zoom };
   const setZoom = () => { zoom = zoomState.z; zoomTarget = zoomState.z; };
@@ -2259,6 +2282,7 @@ function playMenuNetwork() {
       inMenuZone = true;
       menuAnimating = false;
       interactive = true;
+      lightHold = true;
       zoomTarget = zoom;
       computeLimits();
       boardPan.x = clamp(boardPan.x, dragLimits.min.x, dragLimits.max.x);
@@ -2284,6 +2308,7 @@ function playMenuNetwork() {
       zoom = z;
       zoomTarget = z;
       const tipY = pin.y + (menuHubPos.y - pin.y) * v;
+      focusLightAt(0, tipY);
       const viewH = 2 * Math.tan((FOV * Math.PI) / 360) * camZ * z;
       boardPan.x = 0;
       boardPan.y = tipY - viewH * 0.12 * Math.sin(Math.PI * v);
@@ -2298,6 +2323,7 @@ function playMenuNetwork() {
     hubPin.scale.setScalar(0.001);
     gsap.to(hubPin.scale, { x: 2, y: 2, z: 2, duration: 0.45, ease: 'back.out(2)' });
     audio.paperClick();
+    focusLightAt(menuHubPos.x, menuHubPos.y);
   }, null, 4.75);
 
   // 锚钉落定后镜头退到整棵树的全景
@@ -2339,6 +2365,7 @@ function playMenuNetwork() {
 function expandParent(entry) {
   if (menuAnimating || !inMenuZone || !interactive) return;
   const focusPos = entry.mesh.position;
+  const parentPin = pinPositions.get(entry.node);
   const sub = menuSubAnchors.get(entry.node);
   const anchorPos = entry.anchorPos;
   if (!focusPos || !sub || !anchorPos) return;
@@ -2348,6 +2375,7 @@ function expandParent(entry) {
   cineCam = true;
   updateHover(null);
   audio.paperClick();
+  focusLightAt(focusPos.x, focusPos.y);
 
   const zoomState = { z: zoom };
   const setZoom = () => { zoom = zoomState.z; zoomTarget = zoomState.z; };
@@ -2382,6 +2410,7 @@ function expandParent(entry) {
       cineCam = false;
       menuAnimating = false;
       interactive = true;
+      lightHold = true;
       zoomTarget = zoom;
       computeLimits();
       boardPan.x = clamp(boardPan.x, dragLimits.min.x, dragLimits.max.x);
@@ -2408,6 +2437,12 @@ function expandParent(entry) {
       zoomTarget = z;
       boardPan.x = focusPos.x + (anchorPos.x - focusPos.x) * v;
       boardPan.y = focusPos.y + (anchorPos.y - focusPos.y) * v;
+      if (parentPin) {
+        focusLightAt(
+          parentPin.x + (anchorPos.x - parentPin.x) * v,
+          parentPin.y + (anchorPos.y - parentPin.y) * v,
+        );
+      }
     },
   }, 1.2);
 
@@ -2419,6 +2454,7 @@ function expandParent(entry) {
     pin.scale.setScalar(0.001);
     gsap.to(pin.scale, { x: 1.45, y: 1.45, z: 1.45, duration: 0.4, ease: 'back.out(2)' });
     audio.paperClick();
+    focusLightAt(cx, cy);
   }, null, 2.6);
   tl.to(boardPan, { x: endX, y: endY, duration: 1.0, ease: 'power2.inOut' }, 2.65);
 
@@ -2457,6 +2493,11 @@ function travelCamera(toY, toZoom, zone, dur) {
   cineCam = true;
   updateHover(null);
   audio.paperClick();
+  // 灯光从当前位置顺着线一起移动，不直接落到目标板块中心
+  const startLX = lightFocusOn ? lightFocusX : (spotTarget ? spotTarget.position.x : 0);
+  const startLY = lightFocusOn ? lightFocusY : (spotTarget ? spotTarget.position.y : 0);
+  lightFocusOn = true;
+  const travel = { v: 0 };
   const zoomState = { z: zoom };
   const setZoom = () => { zoom = zoomState.z; zoomTarget = zoomState.z; };
   const tl = gsap.timeline({
@@ -2465,6 +2506,7 @@ function travelCamera(toY, toZoom, zone, dur) {
       menuAnimating = false;
       interactive = true;
       inMenuZone = zone;
+      lightHold = true;
       zoomTarget = zoom;
       computeLimits();
       boardPan.x = clamp(boardPan.x, dragLimits.min.x, dragLimits.max.x);
@@ -2474,6 +2516,15 @@ function travelCamera(toY, toZoom, zone, dur) {
   trackCine(tl);
   tl.to(boardPan, { x: 0, y: toY, duration: dur, ease: 'power2.inOut' }, 0);
   tl.to(zoomState, { z: toZoom, duration: dur, ease: 'power2.inOut', onUpdate: setZoom }, 0);
+  tl.to(travel, {
+    v: 1,
+    duration: dur,
+    ease: 'power2.inOut',
+    onUpdate() {
+      lightFocusX = startLX + (0 - startLX) * travel.v;
+      lightFocusY = startLY + (toY - startLY) * travel.v;
+    },
+  }, 0);
 }
 
 function goToMenuZone() {
@@ -2695,6 +2746,12 @@ async function boot() {
           moon: moonLight?.intensity,
           spot: spotLight?.intensity,
           env: scene?.environmentIntensity,
+          spotAt: spotTarget ? {
+            x: +spotTarget.position.x.toFixed(3),
+            y: +spotTarget.position.y.toFixed(3),
+          } : null,
+          focusOn: lightFocusOn,
+          hold: lightHold,
         },
       }),
       poiNode: (node) => {
@@ -2702,6 +2759,8 @@ async function boot() {
         if (e) openPoi({ kind: 'poster', entry: e });
       },
       closePoi: () => closePoi(),
+      goBoard: () => goToBoard(),
+      goMenu: () => goToMenuZone(),
       setPan: (x, y) => {
         boardPan.x = x;
         boardPan.y = y;
