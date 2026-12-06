@@ -170,6 +170,10 @@ watch(
 // 页面激活态（给 SiteStats 用：keep-alive 切走时停掉它的轮询）
 const pageActive = ref(true);
 
+// 反射弧提醒（服务器上 reflex.py 每 10 分钟跑一次的确定性规则），
+// 命中的发到 /api/life/alerts，渲染成 LIFE 页顶部的横幅。
+const alerts = ref([]);
+
 // hero 那句副标题跟着视图走：stats 是站点访客，不是生活记录
 const heroSubtitle = computed(() => (
   viewMode.value === 'stats'
@@ -1977,6 +1981,7 @@ async function loadRadarWindow() {
 async function load() {
   if (abortCtl) abortCtl.abort();
   abortCtl = new AbortController();
+  loadAlerts();
 
   try {
     const res = await fetch(`${CMS_BASE}/api/life?days=30`, {
@@ -2009,6 +2014,18 @@ async function load() {
     if (err?.name === 'AbortError') return;
     loading.value = false;
     if (!data.value) error.value = true;
+  }
+}
+
+// 横幅独立取数：它挂了不影响 /api/life，反之亦然。拿不到就先不显示。
+async function loadAlerts() {
+  try {
+    const res = await fetch(`${CMS_BASE}/api/life/alerts`, { cache: 'no-store' });
+    if (!res.ok) return;
+    const json = await res.json();
+    alerts.value = Array.isArray(json.alerts) ? json.alerts : [];
+  } catch {
+    /* 静默 */
   }
 }
 
@@ -2465,6 +2482,16 @@ onBeforeUnmount(() => {
       class="stats-section life-section"
       :class="{ 'is-color': colorMode, 'is-dashboard': viewMode === 'dashboard' }"
     >
+      <!-- 反射弧横幅：服务器确定性规则命中的「现在值得打断你」的状态 -->
+      <aside v-if="alerts.length" class="life-alerts" aria-live="polite">
+        <div v-for="a in alerts" :key="a.id" class="life-alert">
+          <strong class="life-alert-title">
+            <i class="life-alert-dot" aria-hidden="true"></i>{{ a.title }}
+          </strong>
+          <p v-for="(line, i) in a.lines" :key="i" class="life-alert-line">{{ line }}</p>
+        </div>
+      </aside>
+
       <!-- 用 div 不用 header：全局 header 是 position: fixed -->
       <div class="stats-hero">
         <div class="stats-hero-kicker">
@@ -4548,3 +4575,47 @@ onBeforeUnmount(() => {
     </Teleport>
   </main>
 </template>
+
+
+<style scoped>
+/* 反射弧横幅：一行标题 + 几行说明，红边提示「现在值得打断你」 */
+.life-alerts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 0 16px;
+}
+
+.life-alert {
+  padding: 10px 14px;
+  border: 1px solid rgba(224, 80, 80, 0.55);
+  border-left-width: 3px;
+  background: rgba(224, 80, 80, 0.08);
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.life-alert-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-primary);
+}
+
+.life-alert-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #e05050;
+  flex: none;
+}
+
+.life-alert-line {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+</style>
