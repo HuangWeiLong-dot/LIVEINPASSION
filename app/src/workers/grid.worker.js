@@ -555,10 +555,12 @@ class Engine {
         this.scroll.y = this.scroll.targetY = msg.y;
         return this.invalidate();
       case 'snap': {
-        const col = Math.round(-this.scroll.targetX / this.layout.pitchX);
-        const row = Math.round(this.scroll.targetY / this.layout.pitchY);
-        const toX = -col * this.layout.pitchX;
-        const toY = row * this.layout.pitchY;
+        const pitchX = this.layout.pitchX * this.zoom;
+        const pitchY = this.layout.pitchY * this.zoom;
+        const col = Math.round(-this.scroll.targetX / pitchX);
+        const row = Math.round(this.scroll.targetY / pitchY);
+        const toX = -col * pitchX;
+        const toY = row * pitchY;
         this.scroll.targetX = toX;
         this.scroll.targetY = toY;
         this.snap = { fromX: this.scroll.x, fromY: this.scroll.y, toX, toY, start: performance.now() };
@@ -589,12 +591,13 @@ class Engine {
     this.renderer.resize(width, height, this.dpr * this.scale);
     const { pitchX, pitchY, tileW, tileH } = layoutFor(width);
     const tileChanged = tileW !== this.layout.tileW || tileH !== this.layout.tileH;
-    // 换列数时保持“看的是第几格”，而不是死像素位置
-    const col = this.layout.pitchX ? -this.scroll.x / this.layout.pitchX : 0;
-    const row = this.layout.pitchY ? this.scroll.y / this.layout.pitchY : 0;
+    // 换列数时保持“看的是第几格”，而不是死像素位置。位置按当前 zoom 折算，
+    // 否则缩放过再 resize 会把视野挪到别的格。
+    const col = this.layout.pitchX ? -this.scroll.x / (this.layout.pitchX * this.zoom) : 0;
+    const row = this.layout.pitchY ? this.scroll.y / (this.layout.pitchY * this.zoom) : 0;
     this.layout = { tileW, tileH, pitchX, pitchY };
-    this.scroll.x = this.scroll.targetX = -col * pitchX;
-    this.scroll.y = this.scroll.targetY = row * pitchY;
+    this.scroll.x = this.scroll.targetX = -col * pitchX * this.zoom;
+    this.scroll.y = this.scroll.targetY = row * pitchY * this.zoom;
     if (this.pattern && (tileChanged || !this.cellEntries.length)) {
       if (!this.cellEntries.length) this.buildPattern(true);
       else {
@@ -714,8 +717,9 @@ class Engine {
   }
 
   centreOnCell(column, row) {
-    this.scroll.x = this.scroll.targetX = -column * this.layout.pitchX;
-    this.scroll.y = this.scroll.targetY = row * this.layout.pitchY;
+    // 与 cellCentre 必须同解：格子实际间距是 pitch × zoom。
+    this.scroll.x = this.scroll.targetX = -column * this.layout.pitchX * this.zoom;
+    this.scroll.y = this.scroll.targetY = row * this.layout.pitchY * this.zoom;
     this.invalidate();
   }
 

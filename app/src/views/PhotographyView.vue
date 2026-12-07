@@ -1066,13 +1066,17 @@ function landExitFlight() {
     const img = stageImgEl.value;
     if (img) img.style.visibility = 'hidden';
     // 落点按当前盒子宽现算：停留详情期间窗口可能变过，缓存的 gridLayout 会过期。
+    // 缩放过网格时，worker 画出来的格子也是按 zoom 缩放的，落点必须跟着乘同一个 zoom。
     const layout = layoutFor(box.width || window.innerWidth);
+    const zoom = gridZoom.value;
+    const tileW = layout.tileW * zoom;
+    const tileH = layout.tileH * zoom;
     animateCoverFlightTo(
       {
-        left: box.left + box.width / 2 - layout.tileW / 2,
-        top: box.top + box.height / 2 - layout.tileH / 2,
-        width: layout.tileW,
-        height: layout.tileH,
+        left: box.left + box.width / 2 - tileW / 2,
+        top: box.top + box.height / 2 - tileH / 2,
+        width: tileW,
+        height: tileH,
       },
       {
         duration: FLIGHT_S,
@@ -1545,9 +1549,16 @@ async function startExitFlight() {
   const img = stageImgEl.value;
   const r = inFlight || (img ? img.getBoundingClientRect() : null);
   const slug = `${activePerson.value}::${viewIndex.value}`;
-  // 每次退场都重新对中（worker 侧 force focus）；网格还没起过就先记下来
-  if (gridMode.value) postToWorker({ type: 'focus', slug });
-  else pendingFocusSlug = slug;
+  // 每次退场都重新对中（worker 侧 force focus）；网格还没起过就先记下来。
+  // 先把还在缓动中的 zoom 一步落定：详情停留期间 worker 是停的，回来时如果
+  // 继续缓动，飞行的终点格子会在 1.1s 里继续变大/变小，落点又对不上。
+  if (gridMode.value) {
+    if (Math.abs(gridZoom.value - zoomTarget.value) > 0.0005) {
+      gridZoom.value = zoomTarget.value;
+      postToWorker({ type: 'zoom', zoom: zoomTarget.value, immediate: true });
+    }
+    postToWorker({ type: 'focus', slug });
+  } else pendingFocusSlug = slug;
   if (reducedMotion() || !r || !r.width || !r.height || !gridMode.value) return false;
   const photoEntry = (photoCache.get(activePerson.value) || [])[viewIndex.value] || {};
   const currentSrc = img?.currentSrc || img?.src || getCoverFlightMeta().src || '';
@@ -1671,8 +1682,6 @@ onActivated(() => {
     measureRefreshRate();
     if (!isCoverFlightActive()) returnLocked.value = false;
     postToWorker({ type: 'active', active: !atlasActive.value });
-    // 遮罩在别的页面揭开的话，回到索引时才补播进场
-    if (entrancePending) playGridEntrance();
     updateLensBar();
     trackLens(800);
     playReturnVeil();
@@ -1682,6 +1691,11 @@ onActivated(() => {
 
 onDeactivated(() => {
   viewActive = false;
+  // 首次进场只属于“第一次看到这块网格”。离开时作废待播标记：
+  // 否则遮罩曾在后台揭开、或用户进场后立刻换页，回来时会把 alpha 归零重播，
+  // 上一帧还留在画布上的照片会先消失再淡入 —— 也就是“重新加载”。
+  entrancePlayed = true;
+  entrancePending = false;
   flightEnterToken += 1;
   resetReturnVeil();
   cancelCatalogFade();
@@ -1771,8 +1785,10 @@ const counterText = computed(() =>
       </div>
 
       <!-- DOM 回退拼贴：参考站 §3.4 降级分支（inset-0 overflow-auto 图块网格，无文字说明）；
-           隐藏时仍留在 DOM 供 SEO / 验收脚本点击 -->
-      <div v-if="albums.length" class="ph-grid" :hidden="gridMode">
+           只在 WebGL 真正失败后才露面。初始化期间先藏住，否则浏览器缓存的回退图会先闪
+           一下，再被 worker 接管成空白/重新淡入 —— 看起来就是照片消失后又重载。
+           失败时仍留在 DOM 供 SEO / 验收脚本点击 -->
+      <div v-if="albums.length" class="ph-grid" :hidden="!gridFailed">
         <figure v-for="t in fallbackTiles" :key="`${t.person}-${t.index}`" class="ph-card">
           <button class="ph-card__hit" type="button"
             :data-photo-person="t.person"
