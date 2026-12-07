@@ -42,9 +42,12 @@ uniform int uFilterMode;
 uniform float uFilterTime;
 uniform float uFilterSeed;
 uniform vec2 uFilterTiming;
+uniform float uGather;
+uniform ivec2 uFocusCell;
 out vec2 vUv;
 flat out int vLayer;
 flat out float vFilter;
+flat out float vGather;
 
 void main() {
   int sx = gl_InstanceID % uSlotsX;
@@ -66,6 +69,22 @@ void main() {
     : uFilterMode == 3 ? t * t * (3.0 - 2.0 * t)
     : 1.0;
 
+  // 收束：每张照片按自己的顺序延迟，从当前位置汇向屏幕正中并缩小。
+  // 0.68 的错峰让它们不是整屏一起缩，而是一张接一张被吸进去。
+  float gatherOrder = fract(place.x * 0.7548776662 + place.y * 0.5698402910 + 0.23);
+  float gDelay = gatherOrder * 0.68;
+  float gT = clamp((uGather - gDelay) / (1.0 - 0.68), 0.0, 1.0);
+  float gEase = gT * gT * (3.0 - 2.0 * gT);
+  vec2 gatherTarget = uViewport * 0.5;
+  bool isFocus = sx == uFocusCell.x && sy == uFocusCell.y;
+  float focusEase = smoothstep(0.0, 0.75, uGather);
+  centre = mix(centre, gatherTarget, isFocus ? focusEase : gEase);
+  float gatherScale = isFocus ? 1.0 : mix(1.0, 0.02, gEase);
+  px = centre + (aCorner - 0.5) * uTile * uZoom * gatherScale;
+  // 中心那张由上方 DOM 照片层接手，着色器里不再画它，避免同一张出现两份。
+  // uGather=0 时仍保留，平常墙的中心格不能消失。
+  vGather = isFocus ? (uGather > 0.001 ? 0.0 : 1.0) : 1.0 - gEase;
+
   gl_Position = vec4(px.x / uViewport.x * 2.0 - 1.0, 1.0 - px.y / uViewport.y * 2.0, 0.0, 1.0);
   vUv = aCorner;
 }
@@ -79,10 +98,11 @@ uniform float uAlpha[${MAX_LAYERS}];
 in vec2 vUv;
 flat in int vLayer;
 flat in float vFilter;
+flat in float vGather;
 out vec4 color;
 
 void main() {
-  float alpha = vLayer < ${MAX_LAYERS} ? uAlpha[vLayer] * vFilter : 0.0;
+  float alpha = vLayer < ${MAX_LAYERS} ? uAlpha[vLayer] * vFilter * vGather : 0.0;
   if (alpha <= 0.0) discard;
   color = vec4(texture(uLayers, vec3(vUv, float(vLayer))).rgb, alpha);
 }
@@ -186,7 +206,7 @@ class Renderer {
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
 
     this.gridProgram = makeProgram(gl, VS_GRID, FS_GRID);
-    this.gridUniforms = uniforms(gl, this.gridProgram, ['uViewport', 'uDpr', 'uOrigin', 'uPitch', 'uTile', 'uZoom', 'uSlotsX', 'uOffset', 'uPattern', 'uPatternMap', 'uLayers', 'uAlpha', 'uFirst', 'uFilterMode', 'uFilterTime', 'uFilterSeed', 'uFilterTiming']);
+    this.gridUniforms = uniforms(gl, this.gridProgram, ['uViewport', 'uDpr', 'uOrigin', 'uPitch', 'uTile', 'uZoom', 'uSlotsX', 'uOffset', 'uPattern', 'uPatternMap', 'uLayers', 'uAlpha', 'uFirst', 'uFilterMode', 'uFilterTime', 'uFilterSeed', 'uFilterTiming', 'uGather', 'uFocusCell']);
     this.gridVao = gl.createVertexArray();
     gl.bindVertexArray(this.gridVao);
     const corner = gl.createBuffer();
@@ -327,6 +347,12 @@ class Renderer {
     gl.uniform1f(u.uFilterTime, f?.time ?? 0);
     gl.uniform1f(u.uFilterSeed, f?.seed ?? 0);
     gl.uniform2f(u.uFilterTiming, f?.scatter ?? 0, Math.max(f?.fade ?? 1, 1e-3));
+    gl.uniform1f(u.uGather, o.gather ?? 0);
+    const scaledPitchX = o.pitchX * o.zoom;
+    const scaledPitchY = o.pitchY * o.zoom;
+    const focusX = Math.max(0, Math.min(o.slotsX - 1, Math.round((o.width * 0.5 - o.originX) / scaledPitchX)));
+    const focusY = Math.max(0, Math.min(o.slotsY - 1, Math.round((o.height * 0.5 - o.originY) / scaledPitchY)));
+    gl.uniform2i(u.uFocusCell, focusX, focusY);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, o.slotsX * o.slotsY);
     gl.disable(gl.BLEND);
     gl.bindVertexArray(null);
@@ -444,6 +470,7 @@ class Engine {
   scroll = { x: 0, y: 0, targetX: 0, targetY: 0, velX: 0, velY: 0 };
   lerp = LERP_DRAG; dragging = false;
   zoom = 1; targetZoom = 1;
+  gather = 0; gatherFrom = 0; gatherStart = 0; gatherDuration = 0;
   filterPhase = null;
   bar = null; barAt = 0; barVelocity = null; barSettle = null;
   snap = null;
@@ -518,13 +545,27 @@ class Engine {
         this.scroll.targetY += msg.dy;
         return this.invalidate();
       case 'zoom':
-        this.targetZoom = Math.max(0.18, Math.min(1.25, Number(msg.zoom) || 1));
+        this.targetZoom = Math.max(0.6, Math.min(1.25, Number(msg.zoom) || 1));
         if (msg.immediate) {
           this.zoom = this.targetZoom;
           this.lastPostedZoom = this.zoom;
           this.post({ type: 'zoom', zoom: this.zoom });
         }
         return this.invalidate();
+      case 'gather': {
+        const p = Number(msg.progress);
+        if (Number.isFinite(p)) {
+          // 归零/直接设值：回墙前复位。
+          this.gather = Math.max(0, Math.min(1, p));
+          this.gatherStart = 0;
+        } else {
+          // 收束在 worker 自己的帧循环里跑，主线程只发一次，避免 60 条消息/秒的卡顿。
+          this.gatherFrom = this.gather;
+          this.gatherStart = performance.now();
+          this.gatherDuration = Math.max(16, Number(msg.duration) || 650);
+        }
+        return this.invalidate();
+      }
       case 'refreshRate': {
         const rate = Math.max(30, Math.min(240, Number(msg.rate) || 60));
         const frameMs = 1000 / rate;
@@ -905,6 +946,12 @@ class Engine {
     const uploaded = this.drainUploads();
     this.announceReady();
     const filtering = this.stepFilter(now);
+    if (this.gatherStart) {
+      const t = Math.min(1, (now - this.gatherStart) / this.gatherDuration);
+      this.gather = this.gatherFrom + (1 - this.gatherFrom) * t;
+      this.renderRequested = true;
+      if (t >= 1) this.gatherStart = 0;
+    }
     const requested = this.renderRequested;
     this.renderRequested = false;
     const s = this.scroll;
@@ -946,7 +993,7 @@ class Engine {
       this.lastPostedScroll = { x: s.x, y: s.y };
       this.post({ type: 'scroll', x: s.x, y: s.y });
     }
-    if (moving || fading || filtering || this.uploadQueue.length || barAnimating) this.frame = raf((t) => this.update(t), this.frameMs);
+    if (moving || fading || filtering || this.uploadQueue.length || barAnimating || this.gatherStart) this.frame = raf((t) => this.update(t), this.frameMs);
     else this.running = false;
   }
 
@@ -966,6 +1013,7 @@ class Engine {
       slotsX: Math.ceil(width / scaledPitchX) + 4, slotsY: Math.ceil(height / scaledPitchY) + 4,
       pitchX, pitchY, tileW, tileH,
       zoom: this.zoom,
+      gather: this.gather,
       firstColumn: firstCol, firstRow,
       filter: this.filterPhase && {
         mode: this.filterPhase.mode,

@@ -229,7 +229,8 @@ watch(albums, (list) => {
 }, { immediate: true });
 
 function openTile(t, event) {
-  if (returnLocked.value) return;
+  hideSharedPhotoOnWall();
+  if (returnLocked.value || atlasEntering) return;
   if (atlasActive.value) resetGridZoom();
   const img = event?.currentTarget?.querySelector?.('img') || null;
   let rect = null;
@@ -303,7 +304,24 @@ const gridFailed = ref(false);
 const gridCursor = ref('grab');
 const gridZoom = ref(1);
 const zoomTarget = ref(1);
+const GRID_MIN_ZOOM = 0.6;
+const GRID_MAX_ZOOM = 1.25;
+// 回墙停在这个档位：必须高于地图入口阈值，否则一回来就又被判成“缩到最小”再进地图。
+const GRID_RETURN_ZOOM = 0.65;
+// 最小缩放从 18% 提到 60%：缩小幅度减半，缩到尽头不再是一整片密密麻麻。
+// 地图入口贴着新的最小档，墙刚贴近最小就开始接手。
+const ATLAS_ENTER_ZOOM = 0.62;
+const ATLAS_EXIT_ZOOM = 0.68;
 const atlasActive = ref(false);
+const mapRef = ref(null);
+const wallEntryTileHeight = ref(0);
+const wallEntryTileWidth = ref(0);
+const wallReturnTileHeight = ref(0);
+const wallReturnTileWidth = ref(0);
+let atlasEntering = false;
+let atlasEnterToken = 0;
+// 进入地图时摄影墙中心那张照片，决定地图先贴近哪个地点
+const atlasFocusSlug = ref('');
 const atlasPhotos = computed(() => albums.value.flatMap((album) => {
   const person = albumPerson(album);
   return albumPhotos(album).map((photo) => ({ ...photo, person }));
@@ -329,12 +347,15 @@ let themeObserver = null;
 let hoverTimers = [];
 let hoverTile = null;
 let drag = null;
+const gridPointers = new Map();
+let gridPinch = null;
 let gridInputRaf = 0;
 let hoverRaf = 0;
 let hoverPoint = null;
 let pendingDrag = null;
 let pendingWheel = null;
 let viewActive = true;
+const pageActive = ref(true);
 let refreshRate = 60;
 let refreshRaf = 0;
 let refreshTimer = 0;
@@ -392,6 +413,8 @@ function clearGridInput() {
   gridInputRaf = 0;
   pendingDrag = null;
   pendingWheel = null;
+  gridPointers.clear();
+  gridPinch = null;
 }
 
 function measureRefreshRate() {
@@ -419,7 +442,23 @@ function measureRefreshRate() {
   refreshRaf = requestAnimationFrame(step);
 }
 
+function hideSharedPhotoOnWall() {
+  if (!atlasActive.value) mapRef.value?.hideSharedPhoto?.();
+}
+
+function updateWallTileSizes() {
+  const width = gridBox.value?.clientWidth || window.innerWidth || 1200;
+  const layout = layoutFor(width);
+  wallEntryTileHeight.value = layout.tileH * gridZoom.value;
+  wallEntryTileWidth.value = layout.tileW * gridZoom.value;
+  wallReturnTileHeight.value = layout.tileH * GRID_RETURN_ZOOM;
+  wallReturnTileWidth.value = layout.tileW * GRID_RETURN_ZOOM;
+  return layout;
+}
+
 function scheduleRefreshMeasure() {
+  hideSharedPhotoOnWall();
+  updateWallTileSizes();
   stageViewport.value = { width: window.innerWidth, height: window.innerHeight };
   measureSoon();
   clearTimeout(refreshTimer);
@@ -577,13 +616,14 @@ function onWorkerMessage(ev) {
     case 'zoom':
       gridZoom.value = msg.zoom;
       if (atlasActive.value) {
-        if (msg.zoom >= 0.42) atlasActive.value = false;
-      } else if (msg.zoom <= 0.34) {
-        atlasActive.value = true;
-        clearGridInput();
-        clearHover();
-        postToWorker({ type: 'active', active: false });
-        updateLensBar();
+        if (msg.zoom >= ATLAS_EXIT_ZOOM) {
+          atlasActive.value = false;
+          mapRef.value?.hideSharedPhoto?.();
+        }
+      } else if (msg.zoom <= ATLAS_ENTER_ZOOM) {
+        // 墙缩到最小：先把中心那张照片在地图里预渲染好，再开始收墙；
+        // 这样地图出现时不会先闪一下占位色/旧照片。
+        void enterAtlas(centerTileSlug());
       }
       break;
     case 'scroll':
@@ -852,6 +892,112 @@ function tileAt(clientX, clientY) {
   };
 }
 
+/** 视口正中那张拼贴照片的 slug：缩小进地图时用来决定初始镜头对准的地点。 */
+function centerTileSlug() {
+  const box = gridBox.value?.getBoundingClientRect();
+  if (!box || !patternCells.length || !patternCols || !patternRows) return '';
+  const pitchX = gridLayout.pitchX * gridZoom.value;
+  const pitchY = gridLayout.pitchY * gridZoom.value;
+  if (!pitchX || !pitchY) return '';
+  // 与 worker 的 uFocusCell 保持同一算法：取离视口中心最近的那一格，
+  // 即使中心点正好落在格间空隙里，也要有一张照片作为收束目标。
+  const col = Math.round(-gridScroll.x / pitchX);
+  const row = Math.round(gridScroll.y / pitchY);
+  const cell = patternCells[mod(row, patternRows) * patternCols + mod(col, patternCols)];
+  return cell?.slug || '';
+}
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * 收墙前先把地图的封面照片真正画好。
+ * 地图组件一直挂着，只是幕布没拉开；这里等它的焦点照片纹理就绪，
+ * 然后才启动收墙和地图淡入，避免两边交接时闪一帧占位色。
+ */
+async function enterAtlas(slug) {
+  if (atlasActive.value || atlasEntering) return;
+  atlasEntering = true;
+  const token = ++atlasEnterToken;
+  atlasFocusSlug.value = slug;
+  clearGridInput();
+  clearHover();
+  updateLensBar();
+  // 收束期间墙必须静止：把 worker 的惯性、缩放和滚动都钉在当前帧。
+  postToWorker({ type: 'zoom', zoom: gridZoom.value, immediate: true });
+  postToWorker({ type: 'scrollTo', x: gridScroll.x, y: gridScroll.y });
+
+  await nextTick();
+  await nextTick();
+  if (token !== atlasEnterToken || !viewActive) {
+    atlasEntering = false;
+    return;
+  }
+  const ready = mapRef.value?.whenCoverReady?.();
+  if (ready) {
+    try {
+      await Promise.race([ready, delay(1100)]);
+    } catch {
+      /* 照片没准备好也继续：宁可不收墙也别卡死在这里 */
+    }
+  }
+  if (token !== atlasEnterToken || !viewActive) {
+    atlasEntering = false;
+    return;
+  }
+
+  const entryLayout = updateWallTileSizes();
+
+  // 同一张照片从这里开始：先放在墙中心格，之后一直由地图组件移动它。
+  const photo = slug
+    ? atlasPhotos.value.find((p) => `${p.person}::${p.index}` === slug)
+    : null;
+  const box = gridBox.value?.getBoundingClientRect();
+  if (photo?.src && box) {
+    const tileW = entryLayout.tileW * gridZoom.value;
+    const tileH = entryLayout.tileH * gridZoom.value;
+    const pitchX = gridLayout.pitchX * gridZoom.value;
+    const pitchY = gridLayout.pitchY * gridZoom.value;
+    const col = pitchX ? Math.round(-gridScroll.x / pitchX) : 0;
+    const row = pitchY ? Math.round(gridScroll.y / pitchY) : 0;
+    // 中心格真实屏幕位置（可能就是偏离视口正中的那一格）。
+    const startRect = {
+      left: box.left + box.width / 2 + col * pitchX + gridScroll.x - tileW / 2,
+      top: box.top + box.height / 2 + row * pitchY - gridScroll.y - tileH / 2,
+      width: tileW,
+      height: tileH,
+    };
+    const targetRect = {
+      left: box.left + box.width / 2 - tileW / 2,
+      top: box.top + box.height / 2 - tileH / 2,
+      width: tileW,
+      height: tileH,
+    };
+    mapRef.value?.showSharedPhoto?.(photo, startRect, targetRect);
+  }
+
+  postToWorker({ type: 'active', active: true });
+  playGridGather(1500);
+  atlasActive.value = true;
+  atlasEntering = false;
+}
+
+function resetGridGather(active = false) {
+  if (!worker) return;
+  postToWorker({ type: 'gather', progress: 0 });
+  postToWorker({ type: 'active', active });
+}
+
+/** 进地球之前：worker 自己按错峰顺序逐张汇向屏幕中心并缩小。 */
+function playGridGather(duration = 1500) {
+  if (!worker) return;
+  if (reducedMotion()) {
+    postToWorker({ type: 'gather', progress: 0 });
+    postToWorker({ type: 'active', active: false });
+    return;
+  }
+  postToWorker({ type: 'gather', duration });
+}
+
 function clearHover() {
   cancelAnimationFrame(hoverRaf);
   hoverRaf = 0;
@@ -863,7 +1009,26 @@ function clearHover() {
 }
 
 function onGridPointerDown(e) {
-  if (returnLocked.value || atlasActive.value || !gridMode.value || (e.button !== undefined && e.button !== 0)) return;
+  hideSharedPhotoOnWall();
+  if (returnLocked.value || atlasActive.value || atlasEntering || !gridMode.value || (e.button !== undefined && e.button !== 0)) return;
+  if (e.pointerType !== 'mouse') {
+    gridPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try { gridBox.value?.setPointerCapture?.(e.pointerId); } catch { /* ignore */ }
+    if (gridPointers.size >= 2) {
+      const [a, b] = [...gridPointers.values()];
+      if (!gridPinch) {
+        gridPinch = {
+          dist: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)),
+          zoom: zoomTarget.value,
+        };
+        flushGridInput();
+        drag = null;
+        postToWorker({ type: 'pointerUp' });
+      }
+      gridCursor.value = 'grab';
+      return;
+    }
+  }
   drag = {
     id: e.pointerId,
     sx: e.clientX, sy: e.clientY,
@@ -879,9 +1044,22 @@ function onGridPointerDown(e) {
 }
 
 function onGridPointerMove(e) {
-  if (returnLocked.value) {
+  if (returnLocked.value || atlasEntering || atlasActive.value) {
     drag = null;
     gridCursor.value = 'grab';
+    return;
+  }
+  if (gridPointers.has(e.pointerId)) {
+    gridPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  }
+  if (gridPinch && gridPointers.size >= 2) {
+    const [a, b] = [...gridPointers.values()];
+    const dist = Math.max(20, Math.hypot(a.x - b.x, a.y - b.y));
+    zoomTarget.value = Math.max(
+      GRID_MIN_ZOOM,
+      Math.min(GRID_MAX_ZOOM, gridPinch.zoom * (dist / gridPinch.dist)),
+    );
+    postToWorker({ type: 'zoom', zoom: zoomTarget.value });
     return;
   }
   if (drag && e.pointerId === drag.id) {
@@ -918,7 +1096,15 @@ function onGridPointerMove(e) {
 }
 
 function onGridPointerUp(e) {
-  if (returnLocked.value) {
+  hideSharedPhotoOnWall();
+  if (gridPointers.has(e.pointerId)) gridPointers.delete(e.pointerId);
+  if (gridPinch) {
+    if (gridPointers.size < 2) gridPinch = null;
+    drag = null;
+    gridCursor.value = 'grab';
+    return;
+  }
+  if (returnLocked.value || atlasEntering || atlasActive.value) {
     drag = null;
     gridCursor.value = 'grab';
     return;
@@ -954,11 +1140,12 @@ function onGridPointerUp(e) {
 }
 
 function onGridWheel(e) {
-  if (!gridMode.value || atlasActive.value || e.ctrlKey) return;
+  hideSharedPhotoOnWall();
+  if (!gridMode.value || atlasActive.value || atlasEntering || e.ctrlKey) return;
   e.preventDefault();
   if (returnLocked.value) return;
   const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-  zoomTarget.value = Math.max(0.18, Math.min(1.25, zoomTarget.value * Math.exp(-delta * 0.0018)));
+  zoomTarget.value = Math.max(GRID_MIN_ZOOM, Math.min(GRID_MAX_ZOOM, zoomTarget.value * Math.exp(-delta * 0.0018)));
   postToWorker({ type: 'zoom', zoom: zoomTarget.value });
 }
 
@@ -971,18 +1158,34 @@ function resetGridZoom() {
   updateLensBar();
 }
 
-function returnFromAtlas() {
-  atlasActive.value = false;
-  zoomTarget.value = 0.7;
+async function returnFromAtlas(payload) {
+  resetGridGather(true);
+  zoomTarget.value = GRID_RETURN_ZOOM;
+  // 先把墙在幕布后准备好：地图还盖着的时候，worker 已按回到墙的 zoom 聚焦。
   postToWorker({ type: 'active', active: viewActive && !isDetail.value });
-  postToWorker({ type: 'zoom', zoom: zoomTarget.value });
+  const photo = payload?.photo || null;
+  const slug = photo?.person && Number.isFinite(photo.index)
+    ? `${photo.person}::${photo.index}`
+    : '';
+  postToWorker({ type: 'zoom', zoom: zoomTarget.value, immediate: true });
+  if (slug) postToWorker({ type: 'focus', slug });
   updateLensBar();
-}
 
-function openAtlasPhoto(photo) {
-  resetGridZoom();
-  postToWorker({ type: 'focus', slug: `${photo.person}::${photo.index}` });
-  openAlbumFlight(photo.person, photo.index, null);
+  if (!photo?.src || !slug) {
+    atlasActive.value = false;
+    mapRef.value?.hideSharedPhoto?.();
+    return;
+  }
+  // 照片仍由同一个 DOM 元素承载；镜头推进期间它一直跟着地图节点走。
+  returnLocked.value = true;
+  await delay(130);
+  atlasActive.value = false;
+  updateLensBar();
+
+  // 地图淡出、墙在下面浮现；照片层继续留在墙中心，和墙里的同一张照片
+  // 完全重合，不再做“上层照片淡出、露出底层实际图”的交接。
+  await delay(850);
+  returnLocked.value = false;
 }
 
 function updateHover(cx, cy) {
@@ -1585,6 +1788,7 @@ async function backToIndex() {
 
 // 浏览器后退 / 导航胶囊回目录不走 backToIndex，也要有同一趟回归飞行（README §5.1）
 onBeforeRouteLeave(async (to) => {
+  mapRef.value?.hideSharedPhoto?.();
   if (isDetail.value && to.name === indexRouteName.value && !isCoverFlightActive()) {
     const started = await startExitFlight();
     if (!started && isCoverFlightActive()) hideCoverFlight();
@@ -1595,6 +1799,8 @@ onBeforeRouteLeave(async (to) => {
 });
 
 function onKeydown(e) {
+  // 地图只能通过点击地点照片回墙；这里把索引的键盘操作让开，不做 Esc 退场。
+  if (atlasActive.value) return;
   if (!isDetail.value || !activeAlbum.value) return;
   if (lightboxOpen.value) return;
   if (e.key === 'ArrowRight') { e.preventDefault(); glide('x', 1); }
@@ -1626,6 +1832,7 @@ watch(activePhotoName, () => {
 
 watch(isDetail, (toDetail) => {
   if (toDetail) {
+    mapRef.value?.hideSharedPhoto?.();
     if (atlasActive.value) resetGridZoom();
     resetReturnVeil();
     returnLocked.value = false;
@@ -1669,6 +1876,7 @@ onMounted(() => {
 
 onActivated(() => {
   viewActive = true;
+  pageActive.value = true;
   window.addEventListener('keydown', onKeydown);
   window.addEventListener('resize', scheduleRefreshMeasure);
   stageViewport.value = { width: window.innerWidth, height: window.innerHeight };
@@ -1691,6 +1899,11 @@ onActivated(() => {
 
 onDeactivated(() => {
   viewActive = false;
+  pageActive.value = false;
+  atlasEnterToken += 1;
+  atlasEntering = false;
+  mapRef.value?.hideSharedPhoto?.();
+  resetGridGather(false);
   // 首次进场只属于“第一次看到这块网格”。离开时作废待播标记：
   // 否则遮罩曾在后台揭开、或用户进场后立刻换页，回来时会把 alpha 归零重播，
   // 上一帧还留在画布上的照片会先消失再淡入 —— 也就是“重新加载”。
@@ -1717,6 +1930,10 @@ onDeactivated(() => {
 });
 
 onBeforeUnmount(() => {
+  atlasEnterToken += 1;
+  atlasEntering = false;
+  mapRef.value?.hideSharedPhoto?.();
+  resetGridGather(false);
   resetReturnVeil();
   cancelCatalogFade();
   returnLocked.value = false;
@@ -1739,6 +1956,9 @@ onBeforeUnmount(() => {
 });
 
 const pad = (n) => String(n + 1).padStart(2, '0');
+const coarsePointer = typeof window !== 'undefined'
+  && (window.matchMedia?.('(pointer: coarse)').matches || (navigator.maxTouchPoints || 0) > 0);
+const zoomHintLabel = coarsePointer ? 'PINCH TO ZOOM' : 'SCROLL TO ZOOM';
 const counterText = computed(() =>
   `${pad(viewIndex.value)} / ${String(detailPhotos.value.length).padStart(2, '0')}`
 );
@@ -1773,15 +1993,20 @@ const counterText = computed(() =>
 
       <PhotographyMap
         v-if="albums.length"
-        v-show="atlasActive && !isDetail"
+        ref="mapRef"
         class="ph-atlas-layer"
         :photos="atlasPhotos"
-        @select="openAtlasPhoto"
+        :active="atlasActive && !isDetail && pageActive"
+        :focus-slug="atlasFocusSlug"
+        :entry-tile-height="wallEntryTileHeight"
+        :entry-tile-width="wallEntryTileWidth"
+        :return-tile-height="wallReturnTileHeight"
+        :return-tile-width="wallReturnTileWidth"
         @return="returnFromAtlas"
       />
 
       <div v-if="!isDetail && !atlasActive" class="ph-zoom-hint" aria-hidden="true">
-        SCROLL TO ZOOM <span>{{ zoomPercent }}</span>
+        {{ zoomHintLabel }} <span>{{ zoomPercent }}</span>
       </div>
 
       <!-- DOM 回退拼贴：参考站 §3.4 降级分支（inset-0 overflow-auto 图块网格，无文字说明）；
@@ -1818,7 +2043,7 @@ const counterText = computed(() =>
 
       <!-- 其他摄影师：旧版窗户墙档案页（入口之一；三点菜单里也有 ARCHIVE） -->
       <router-link
-        v-if="!isDetail && !hidden"
+        v-if="!isDetail && !hidden && !atlasActive"
         class="ph-others"
         :to="{ name: 'photography-archive' }"
       >OTHER PHOTOGRAPHERS <span aria-hidden="true">↗</span></router-link>
