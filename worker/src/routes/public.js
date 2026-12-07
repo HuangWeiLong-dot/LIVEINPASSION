@@ -395,11 +395,13 @@ app.get('/albums/hidden', async (c) => {
   const photosByAlbum = {};
   for (const p of photos.results) {
     if (!photosByAlbum[p.album_id]) photosByAlbum[p.album_id] = [];
+    // 只给模糊图地址：原图/压缩图的 R2 key 不出现在隐藏页的 HTML、JSON 或图片请求里。
+    const blurSrc = `${CDN_BASE}/blur/${p.id}`;
     photosByAlbum[p.album_id].push({
       id: p.id,
       filename: p.file_name,
-      src: p.compressed_key ? `${CDN_BASE}/${p.compressed_key}` : `${CDN_BASE}/${p.original_key}`,
-      fullSrc: `${CDN_BASE}/${p.original_key}`,
+      src: blurSrc,
+      fullSrc: blurSrc,
       createdAt: p.created_at || null,
       locationCountry: p.location_country || null,
       locationCountryName: p.location_country_name || null,

@@ -1,6 +1,8 @@
 name = "liveinpassion-cms"
 main = "src/index.js"
 compatibility_date = "2024-09-23"
+# jpeg-js 的编码器内部用 Buffer；Workers 通过 nodejs_compat 提供。
+compatibility_flags = ["nodejs_compat"]
 
 # 自定义域（Cloudflare 自动创建 DNS 记录与证书）
 routes = [

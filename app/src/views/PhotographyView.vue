@@ -230,7 +230,7 @@ watch(albums, (list) => {
 
 function openTile(t, event) {
   hideSharedPhotoOnWall();
-  if (returnLocked.value || atlasEntering) return;
+  if (returnLocked.value || atlasEntering || props.hidden) return;
   if (atlasActive.value) resetGridZoom();
   const img = event?.currentTarget?.querySelector?.('img') || null;
   let rect = null;
@@ -620,7 +620,7 @@ function onWorkerMessage(ev) {
           atlasActive.value = false;
           mapRef.value?.hideSharedPhoto?.();
         }
-      } else if (msg.zoom <= ATLAS_ENTER_ZOOM) {
+      } else if (!props.hidden && msg.zoom <= ATLAS_ENTER_ZOOM) {
         // 墙缩到最小：先把中心那张照片在地图里预渲染好，再开始收墙；
         // 这样地图出现时不会先闪一下占位色/旧照片。
         void enterAtlas(centerTileSlug());
@@ -1135,7 +1135,7 @@ function onGridPointerUp(e) {
     // 点击即冻结当前可见位置：解码期间不要让惯性把原图块从飞行层底下移走。
     postToWorker({ type: 'scrollTo', x: gridScroll.x, y: gridScroll.y });
     const hit = tileAt(e.clientX, e.clientY);
-    if (hit) selectTile(hit);
+    if (hit && !props.hidden) selectTile(hit);
   }
 }
 
@@ -1195,7 +1195,7 @@ function updateHover(cx, cy) {
   if (same) return;
   clearHover();
   hoverTile = hit;
-  gridCursor.value = hit ? 'zoom-in' : 'grab';
+  gridCursor.value = hit && !props.hidden ? 'zoom-in' : 'grab';
   if (!hit) return;
   setBlockCursorHot(gridBox.value, true);
   const cell = hit.cell;
@@ -1211,11 +1211,13 @@ function updateHover(cx, cy) {
 }
 
 function selectTile(hit) {
+  if (props.hidden) return;
   openAlbumFlight(hit.cell.person, hit.cell.index, hit.rect);
 }
 
 // 封面起飞（README §五 1)）：1100ms glide + 280ms 交接；reduced-motion 直接跳。
 async function openAlbumFlight(person, index, rect) {
+  if (props.hidden) return;
   const token = ++openAlbumFlightToken;
   pendingEnterIndex = index;
   let flightStarted = false;
@@ -1799,6 +1801,8 @@ onBeforeRouteLeave(async (to) => {
 });
 
 function onKeydown(e) {
+  // 暗房只保留拖动与缩放，不做键盘翻页 / 退场。
+  if (props.hidden) return;
   // 地图只能通过点击地点照片回墙；这里把索引的键盘操作让开，不做 Esc 退场。
   if (atlasActive.value) return;
   if (!isDetail.value || !activeAlbum.value) return;
@@ -2101,7 +2105,7 @@ const counterText = computed(() =>
       </div>
 
       <!-- 边缘热区：贴当前格的实测矩形，目标与首页拼贴的空间邻位一致 -->
-      <template v-if="zones">
+      <template v-if="zones && !hidden">
         <button v-if="canStep('x', -1)" class="ph-zone ph-zone--w" type="button"
           :style="zones.w"
           :title="neighborTitle('x', -1)"

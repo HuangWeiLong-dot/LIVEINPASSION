@@ -21,6 +21,7 @@ import {
   buildClearCookie,
 } from './lib/auth.js';
 import { renderLoginPage } from './lib/loginPage.js';
+import { blurredJpeg, placeholderBlur } from './lib/blur.js';
 
 const app = new Hono();
 
@@ -48,6 +49,54 @@ app.get('/api/health', (c) => {
 //
 // 缓存：先查边缘缓存（Cache API），miss 才回源 R2，再写回缓存。
 // 桶里的对象名本身带内容 hash、且上传时就写了 immutable，所以这里可以放心长缓存。
+// 未显影照片的模糊图：只接受 photo id，只对 visible=0 的照片生效。
+// 对外永远不暴露原图 R2 key；输出是 48px 级 JPEG，下载/查看源码也只能拿到模糊图。
+app.get('/img/blur/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  if (!Number.isInteger(id) || id <= 0) return c.notFound();
+
+  const cache = caches.default;
+  const cacheKey = new Request(new URL(c.req.url).toString(), { method: 'GET' });
+  const hit = await cache.match(cacheKey);
+  if (hit) return hit;
+
+  let row = null;
+  try {
+    row = await c.env.DB.prepare(
+      `SELECT compressed_key, original_key, COALESCE(visible, 1) AS visible
+       FROM photos WHERE id = ?`
+    ).bind(id).first();
+  } catch {
+    return c.notFound();
+  }
+  if (!row || Number(row.visible) !== 0) return c.notFound();
+
+  const key = row.compressed_key || row.original_key;
+  if (!key) return c.notFound();
+  const obj = await c.env.IMG_BUCKET.get(key);
+  if (!obj) return c.notFound();
+
+  let body;
+  try {
+    const bytes = new Uint8Array(await obj.arrayBuffer());
+    const mime = obj.httpMetadata?.contentType || '';
+    body = blurredJpeg(bytes, mime, id) || placeholderBlur(id);
+  } catch {
+    body = placeholderBlur(id);
+  }
+  if (!body) body = placeholderBlur(id);
+
+  const res = new Response(body, {
+    headers: {
+      'Content-Type': 'image/jpeg',
+      'Cache-Control': 'public, max-age=86400',
+      'Access-Control-Allow-Origin': '*',
+    },
+  });
+  c.executionCtx.waitUntil(cache.put(cacheKey, res.clone()).catch(() => {}));
+  return res;
+});
+
 app.get('/img/*', async (c) => {
   const raw = c.req.path.slice('/img/'.length);
   let key = '';
