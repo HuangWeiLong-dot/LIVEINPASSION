@@ -63,8 +63,13 @@ const MIN_RADIUS = 1.08;
 const MAX_RADIUS_FACTOR = 2.15;
 const FOV = 38;
 const DEG = Math.PI / 180;
-const countries = feature(world, world.objects.countries).features;
-const countriesFeature = { type: 'FeatureCollection', features: countries };
+let countryFeatures = null;
+let countryFeatureCollection = null;
+function ensureCountries() {
+  if (countryFeatures) return;
+  countryFeatures = feature(world, world.objects.countries).features;
+  countryFeatureCollection = { type: 'FeatureCollection', features: countryFeatures };
+}
 
 const state = { theta: 0, phi: Math.PI / 2, radius: FOCUS_RADIUS };
 const goal = { theta: 0, phi: Math.PI / 2, radius: FOCUS_RADIUS };
@@ -166,6 +171,7 @@ function dragRotationScale() {
 }
 
 function makeGlobeTexture() {
+  ensureCountries();
   const W = window.innerWidth > 900 ? 4096 : 2048;
   const H = W / 2;
   const c = document.createElement('canvas');
@@ -186,7 +192,7 @@ function makeGlobeTexture() {
   const path = geoPath(projection, ctx);
 
   ctx.beginPath();
-  path(countriesFeature);
+  path(countryFeatureCollection);
   ctx.fillStyle = land;
   ctx.fill();
 
@@ -242,8 +248,9 @@ function lineGeometryFor(lines, radius) {
 }
 
 function buildCountryOutlines() {
+  ensureCountries();
   const rings = [];
-  for (const country of countries) {
+  for (const country of countryFeatures) {
     const polygons = country.geometry.type === 'Polygon'
       ? [country.geometry.coordinates]
       : country.geometry.coordinates;
@@ -340,6 +347,9 @@ function beginCoverWait() {
 }
 
 function whenCoverReady() {
+  // 地图 WebGL/纹理只在第一次真的要进地图时才初始化，首屏摄影墙不为它买单。
+  if (!initialized) init();
+  if (!initialized) return Promise.resolve();
   // watcher 还没跑（或 focusSlug 在两次 tick 之间刚变）时补一次同步
   if (coverWaitSlug !== props.focusSlug) syncMarkers();
   return coverWaitPromise;
@@ -982,7 +992,6 @@ watch(isDark, applyTheme);
 defineExpose({ whenCoverReady, showSharedPhoto, hideSharedPhoto, fadeSharedPhoto });
 
 onMounted(() => {
-  init();
   const el = canvas.value;
   if (el) {
     el.addEventListener('wheel', onWheel, { passive: false });
@@ -993,6 +1002,8 @@ onMounted(() => {
     el.addEventListener('pointerleave', onPointerLeave);
   }
   if (props.active) {
+    if (!initialized) init();
+    if (!initialized) return;
     resetView();
     ensureLoop();
   }
