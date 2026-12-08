@@ -45,6 +45,7 @@ async function main() {
   let blogOk = false;
   let albumsOk = false;
   let showcaseOk = false;
+  let fragmentsOk = false;
 
   // 拉取博客
   try {
@@ -95,7 +96,17 @@ async function main() {
     console.warn('    Keeping existing showcase.json snapshot.');
   }
 
-  if (!blogOk || !albumsOk || !showcaseOk) {
+  // 拉取 REVERIE 碎片（短篇随笔 / 诗文 / 思想）
+  try {
+    const data = await fetchJson('/api/fragments');
+    safeWrite(resolve(contentDir, 'fragments.json'), data);
+    fragmentsOk = true;
+  } catch (err) {
+    console.warn(`  ⚠ Fragments fetch failed: ${err.message}`);
+    console.warn('    Keeping existing fragments.json snapshot.');
+  }
+
+  if (!blogOk || !albumsOk || !showcaseOk || !fragmentsOk) {
     console.warn('\n⚠ Some content fetches failed. Build will use last committed snapshot.');
     // 不退出非零：让构建继续使用快照，不阻断发布
   } else {

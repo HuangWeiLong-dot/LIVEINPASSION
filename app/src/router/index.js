@@ -15,6 +15,7 @@ import GalleryView from '../views/GalleryView.vue';
 import PhotographyView from '../views/PhotographyView.vue';
 import PhotographyArchiveView from '../views/PhotographyArchiveView.vue';
 import PhotographyUndevelopedView from '../views/PhotographyUndevelopedView.vue';
+import ReverieView from '../views/ReverieView.vue';
 import { PHOTO_OWNER } from '../data/photoUtils.js';
 import LifeView from '../views/LifeView.vue';
 import LifeArchiveView from '../views/LifeArchiveView.vue';
@@ -56,6 +57,8 @@ const routes = [
       ? { name: 'photography-archive-person', params: { person: to.params.person } }
       : true),
   },
+  // REVERIE：短篇随笔 / 诗文 / 思想的碎片集合，与 PHOTOGRAPHY·ARCHIVE 平行的入口。
+  { path: '/reverie', name: 'reverie', component: ReverieView },
   { path: '/life', name: 'life', component: LifeView },
   { path: '/life/archive/:kind', name: 'life-archive', component: LifeArchiveView },
   { path: '/me/organization', name: 'me-organization', component: OrganizationView },

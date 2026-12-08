@@ -50,6 +50,10 @@ export const STATIC_PAGES = {
     title: `Photography · Archive — ${SITE_NAME}`,
     description: 'Guest photography in the LIVEINPASSION archive — other photographers, one window wall.',
   },
+  reverie: {
+    title: `Reverie — ${SITE_NAME}`,
+    description: 'Short prose, verses and stray thoughts by Huang Wei Long — fragments worth keeping.',
+  },
   'photography-undeveloped': {
     title: `Undeveloped — ${SITE_NAME}`,
     description: 'A darkroom of frames that were never meant to be developed.',
@@ -192,6 +196,7 @@ const STATIC_CRUMBS = {
   gallery: [['Home', '/'], ['Gallery', '/gallery']],
   photography: [['Home', '/'], ['Photography', '/photography']],
   'photography-archive': [['Home', '/'], ['Photography', '/photography'], ['Archive', '/photography/archive']],
+  reverie: [['Home', '/'], ['Reverie', '/reverie']],
   life: [['Home', '/'], ['Life', '/life']],
   'me-organization': [['Home', '/'], ['Me', '/me'], ['Organization', '/me/organization']],
 };
@@ -402,6 +407,7 @@ function pathOf(name, params) {
     case 'photography': return '/photography';
     case 'photography-person': return `/photography/${encodeURIComponent(person)}${photo ? `/${encodeURIComponent(photo)}` : ''}`;
     case 'photography-archive': return '/photography/archive';
+    case 'reverie': return '/reverie';
     case 'photography-undeveloped': return '/photography/undeveloped';
     case 'photography-undeveloped-person': return `/photography/undeveloped/${encodeURIComponent(person)}${photo ? `/${encodeURIComponent(photo)}` : ''}`;
     case 'photography-archive-person': return `/photography/archive/${encodeURIComponent(person)}`;

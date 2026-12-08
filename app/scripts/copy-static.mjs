@@ -66,6 +66,7 @@ function readSnapshot(file) {
 
 const posts = readSnapshot('blogPosts.json')?.posts || [];
 const albums = readSnapshot('albums.json')?.albums || [];
+const fragments = readSnapshot('fragments.json')?.fragments || [];
 
 // ── 路由清单：静态页 + 博客 slug + 摄影人名 + LIFE 归档 ─────────────────
 const routes = [
@@ -76,6 +77,7 @@ const routes = [
   { name: 'gallery', params: {} },
   { name: 'photography', params: {} },
   { name: 'photography-archive', params: {} },
+  { name: 'reverie', params: {} },
   { name: 'life', params: {} },
   { name: 'me-organization', params: {} },
   { name: 'projection', params: {} },
@@ -163,7 +165,7 @@ function patchHtml(html, meta) {
 // 正常访客完全看不到，也不会额外请求图片。
 const NAV_LINKS = [
   ['Home', '/'], ['Echoes', '/echoes'], ['Photography', '/photography'],
-  ['Archive', '/photography/archive'],
+  ['Archive', '/photography/archive'], ['Reverie', '/reverie'],
   ['Gallery', '/gallery'], ['Life', '/life'], ['Me', '/me'],
 ];
 
@@ -249,6 +251,14 @@ function noscriptHtml(route, meta) {
     } else {
       body = `<h1>${escapeHtml(meta.title)}</h1>`;
     }
+  } else if (route.name === 'reverie') {
+    body = '<h1>Reverie</h1>'
+      + (fragments.length
+        ? '<ul>' + fragments.map((f) => (
+          `<li>${escapeHtml(f.title || '')}${f.title ? ' — ' : ''}`
+          + `${escapeHtml(bodyText(f.body)).replace(/\n/g, ' ')}</li>`
+        )).join('') + '</ul>'
+        : '<p>Nothing gathered here yet.</p>');
   } else {
     body = `<h1>${escapeHtml(meta.title)}</h1><p>${escapeHtml(meta.description)}</p>`;
   }

@@ -24,6 +24,7 @@ const SECTIONS = {
   gallery: 'GALLERY',
   photography: 'PHOTOGRAPHY',
   'photography-archive': 'ARCHIVE',
+  reverie: 'REVERIE',
   'photography-undeveloped': 'UNDEVELOPED',
   'photography-undeveloped-person': 'UNDEVELOPED',
   life: 'LIFE',

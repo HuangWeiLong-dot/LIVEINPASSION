@@ -88,6 +88,7 @@ const activeKey = computed(() => {
   if (p.startsWith('/projection')) return 'film';
   if (p.startsWith('/photography/archive')) return 'archive';
   if (p.startsWith('/photography') || p.startsWith('/gallery')) return 'photo';
+  if (p.startsWith('/reverie')) return 'reverie';
   if (p.startsWith('/life')) return 'life';
   if (p.startsWith('/me')) return 'me';
   return '';
@@ -95,6 +96,8 @@ const activeKey = computed(() => {
 
 const navItems = computed(() => [
   { key: 'echoes', label: 'ECHOES', to: '/echoes' },
+  // 与 ECHOES 平行的入口：短篇随笔 / 诗文 / 思想的碎片集合
+  { key: 'reverie', label: 'REVERIE', to: '/reverie' },
   { key: 'film', label: 'FILM', to: '/projection' },
   { key: 'photo', label: 'PHOTO', to: '/photography' },
   // PHOTOGRAPHY 的另一个入口：其他摄影师的旧版窗户墙档案
@@ -109,15 +112,17 @@ const curtainItems = computed(() => [
   ...navItems.value,
 ]);
 
-// PHOTO 与 ARCHIVE 在菜单里并排占同一行（"平行"，不是上下两行），
-// 其余入口仍各自一行。delay 保留全局错峰顺序。
+// 幕布里并排占同一行的入口（"平行"，不是上下两行）：
+//   ARCHIVE 跟在 PHOTO 后、REVERIE 跟在 ECHOES 后，其余入口各自一行。
+// delay 保留全局错峰顺序。
+const curtainPairs = { archive: 'photo', reverie: 'echoes' };
 const curtainRows = computed(() => {
   const rows = [];
   let delay = 0;
   for (const item of curtainItems.value) {
     const entry = { ...item, delay: delay++ };
     const last = rows[rows.length - 1];
-    if (item.key === 'archive' && last?.length === 1 && last[0].key === 'photo') {
+    if (curtainPairs[item.key] && last?.length === 1 && last[0].key === curtainPairs[item.key]) {
       last.push(entry);
     } else {
       rows.push([entry]);
