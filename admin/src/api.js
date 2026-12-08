@@ -33,6 +33,16 @@ export const blogApi = {
   remove: (id) => request(`/api/admin/posts/${id}`, { method: 'DELETE' }),
 };
 
+// REVERIE 碎片（短篇随笔 / 诗文 / 思想）
+export const fragmentApi = {
+  list: () => request('/api/admin/fragments'),
+  get: (id) => request(`/api/admin/fragments/${id}`),
+  create: (data) => request('/api/admin/fragments', { method: 'POST', body: JSON.stringify(data) }),
+  update: (id, data) => request(`/api/admin/fragments/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  setStatus: (id, status) => request(`/api/admin/fragments/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+  remove: (id) => request(`/api/admin/fragments/${id}`, { method: 'DELETE' }),
+};
+
 export const poeticApi = {
   complete: (context, signal) => request('/api/admin/ai/poetic-completion', {
     method: 'POST',

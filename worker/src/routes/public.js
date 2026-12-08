@@ -335,6 +335,24 @@ app.get('/posts/:slug', async (c) => {
   });
 });
 
+// REVERIE 碎片列表（仅已发布）：短篇随笔 / 诗文 / 思想，前台网格平铺展示。
+app.get('/fragments', async (c) => {
+  const db = c.env.DB;
+  const rows = await db.prepare(
+    `SELECT id, title, content_html, published_at
+     FROM fragments WHERE status='published' ORDER BY published_at DESC, id DESC`
+  ).all();
+
+  const fragments = rows.results.map((row) => ({
+    id: row.id,
+    title: row.title || '',
+    date: formatDate(row.published_at),
+    body: row.content_html,
+  }));
+
+  return c.json({ fragments });
+});
+
 // 相册列表（含照片，仅返回有照片的或全部？返回全部相册及其照片）
 app.get('/albums', async (c) => {
   const db = c.env.DB;

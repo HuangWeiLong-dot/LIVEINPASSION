@@ -84,10 +84,11 @@ onUnmounted(() => {
 
       <nav id="admin-nav-links" class="nav-links" :class="{ 'is-open': menuOpen }">
         <RouterLink to="/" class="nav-item" @click="closeMenu">Posts <span class="nav-en">01</span></RouterLink>
-        <RouterLink to="/albums" class="nav-item" @click="closeMenu">Albums <span class="nav-en">02</span></RouterLink>
-        <RouterLink to="/showcase" class="nav-item" @click="closeMenu">Showcase <span class="nav-en">03</span></RouterLink>
-        <RouterLink to="/films" class="nav-item" @click="closeMenu">Films <span class="nav-en">04</span></RouterLink>
-        <RouterLink to="/taxonomy" class="nav-item" @click="closeMenu">Taxonomy <span class="nav-en">05</span></RouterLink>
+        <RouterLink to="/reverie" class="nav-item" @click="closeMenu">Reverie <span class="nav-en">02</span></RouterLink>
+        <RouterLink to="/albums" class="nav-item" @click="closeMenu">Albums <span class="nav-en">03</span></RouterLink>
+        <RouterLink to="/showcase" class="nav-item" @click="closeMenu">Showcase <span class="nav-en">04</span></RouterLink>
+        <RouterLink to="/films" class="nav-item" @click="closeMenu">Films <span class="nav-en">05</span></RouterLink>
+        <RouterLink to="/taxonomy" class="nav-item" @click="closeMenu">Taxonomy <span class="nav-en">06</span></RouterLink>
         <a href="https://liveinpassion.me" target="_blank" rel="noopener" class="nav-item nav-item--ghost" @click="closeMenu">
           Site <span class="nav-en">↗</span>
         </a>

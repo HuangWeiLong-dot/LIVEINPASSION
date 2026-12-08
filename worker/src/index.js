@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { postsRoutes } from './routes/posts.js';
+import { fragmentsRoutes } from './routes/fragments.js';
 import { albumsRoutes } from './routes/albums.js';
 import { uploadsRoutes } from './routes/uploads.js';
 import { publicRoutes } from './routes/public.js';
@@ -239,6 +240,7 @@ app.on('GET', ['/admin', '/admin/*'], async (c, next) => {
 
 // 路由：admin 写操作在 /api/admin/*，public 只读在 /api/*
 app.route('/api/admin/posts', postsRoutes);
+app.route('/api/admin/fragments', fragmentsRoutes);
 app.route('/api/admin/ai', aiRoutes);
 app.route('/api/admin/albums', albumsRoutes);
 app.route('/api/admin/uploads', uploadsRoutes);
