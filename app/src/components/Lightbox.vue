@@ -155,7 +155,17 @@ function revealIfNeeded() {
     stageEl.value?.querySelectorAll('.fx-glitch').forEach((node) => node.remove());
     return;
   }
-  playGlitchReveal(img, stageEl.value);
+  // 舞台的宽高是按 aspect 算的行内样式，而 aspect 刚刚才被这张图的自然比例
+  // 校正过（首次打开时上一次还是默认 1:1）。playGlitchReveal 量的是 img 的
+  // 布局尺寸：不等这一帧渲染落位就开演，画布会定格成旧尺寸（实测 351×351
+  // 盖在 351×468 的舞台上）——故障只扫过上半截，且按方形裁切和下面的图错位。
+  // 等 DOM 更新 + 一帧布局完成后再量，开演的画布和真实大图严丝合缝。
+  nextTick(() => requestAnimationFrame(() => {
+    if (!isOpen.value || imgEl.value !== img || !img.isConnected) return;
+    // 等帧期间飞行层又接管了舞台（切篇 / 重开）：挪到落地那一刻再演
+    if (flightHidden.value || flightPending.value) return;
+    playGlitchReveal(img, stageEl.value);
+  }));
 }
 
 /** 飞行层落地：把大图交还给灯箱自己的 <img>；图还没解码完就多等一拍 */
