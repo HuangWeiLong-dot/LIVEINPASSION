@@ -17,6 +17,8 @@ import BlockCursor from './components/BlockCursor.vue';
 import RouteProgress from './components/RouteProgress.vue';
 import CoverFlight from './components/CoverFlight.vue';
 import AppFooter from './components/AppFooter.vue';
+import BlogsView from './views/BlogsView.vue';
+import BlogDetailView from './views/BlogDetailView.vue';
 import { useBrandOverlay } from './composables/useBrandOverlay.js';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
@@ -60,6 +62,14 @@ const route = useRoute();
 // HOME 是整屏线索板（fix: 117.1），页脚抽屉会压住板面下缘，也不挂。
 const showGlobalFooter = computed(
   () => !['home', 'echo-detail', 'me', 'me-organization', 'projection'].includes(route.name)
+);
+
+// ECHOES 家族（列表 + 详情）单独渲染：详情打开时**列表保持挂载、不卸载**，
+// 垫在左半边继续可见（右侧浮起详情诗笺，见 BlogDetailView 的桌面分栏样式）。
+// 之前走 router-view 时 keep-alive 会把列表整个摘出文档 —— 那就没有
+// "左列表 / 右详情"的分开感了。两边各用一层 keep-alive，离开家族再回来状态仍在。
+const echoFamily = computed(
+  () => route.name === 'echoes' || route.name === 'echo-detail'
 );
 
 // 同一批键盘快捷键都走这一个入口：
@@ -149,9 +159,24 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
   <!-- ECHOES ⇄ 详情之间那张会飞的封面。整站唯一一份，两个视图只负责给矩形。 -->
   <CoverFlight />
 
+  <!-- ECHOES 家族：列表常驻且**保持可见**（不 v-show 藏起来 —— 详情打开后
+       它就垫在左半边，是"动画之后仍然留在那儿的那一页"）。右侧浮起详情诗笺
+       （见 BlogDetailView 的桌面分栏样式）；窄屏详情整屏不透明，露不出来也无妨。 -->
+  <template v-if="echoFamily">
+    <keep-alive>
+      <BlogsView :class="{ 'is-under-split': route.name === 'echo-detail' }" />
+    </keep-alive>
+    <keep-alive>
+      <BlogDetailView v-if="route.name === 'echo-detail'" />
+    </keep-alive>
+  </template>
+
+  <!-- 其它路由照旧走 router-view。⚠ 这一层 keep-alive 必须**一直挂着**：
+       家族路由期间它只是不渲染当前组件（v-if 在 keep-alive 内层），
+       HOME 等的缓存实例因此不会随 v-else 的卸载被一起丢掉。 -->
   <router-view v-slot="{ Component }">
     <keep-alive>
-      <component :is="Component" />
+      <component :is="Component" v-if="!echoFamily" />
     </keep-alive>
   </router-view>
 

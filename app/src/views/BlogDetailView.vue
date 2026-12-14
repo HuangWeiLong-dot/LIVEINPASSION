@@ -22,15 +22,16 @@ import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMoun
 import { useRoute, useRouter } from 'vue-router';
 import { gsap } from 'gsap';
 import { CustomEase } from 'gsap/CustomEase';
+import { createMirror3D } from '../composables/useMirror3D.js';
 import { blogPosts, blogBySlug } from '../data/blogPosts.js';
 import { loadImage } from '../composables/useImageLoader.js';
-import { playGlitchReveal } from '../composables/useCardFx.js';
 import { useLightbox } from '../composables/useLightbox.js';
 import { readCoverHandoff, markReturningFromDetail, setCoverCurtain } from '../composables/useCoverHandoff.js';
 import { skipNextPageTransition } from '../composables/usePageTransition.js';
 import {
   animateCoverFlightTo,
   beginCoverFlight,
+  getCoverFlightEl,
   getCoverFlightMeta,
   getCoverFlightMode,
   getCoverFlightRect,
@@ -39,6 +40,7 @@ import {
   isCoverFlightActive,
   liftCoverFlightTo,
   setCoverFlightMode,
+  takeCoverFlightOver,
 } from '../composables/useCoverFlight.js';
 import AppFooter from '../components/AppFooter.vue';
 import BlogBook from '../components/BlogBook.vue';
@@ -94,11 +96,321 @@ const coverWrapRef = ref(null);
 const coverMediaEl = () => coverWrapRef.value?.querySelector('.bd-media') || null;
 const coverInnerEl = () => coverWrapRef.value?.querySelector('.bd-media__inner') || null;
 
-// 封面落定后的一次抖色故障揭示：把"列表小图长成大图"的最后一下接上
-function revealCoverGlitch() {
+// 封面落定：挂上"梦境边缘"（is-aura）—— 大图四边羽化，外加一圈缓慢游动的
+// 黑雾/墨粒。原先的抖色故障揭示已移除（要的是"飞出时溶解、落位后留虚雾"，不是故障感）。
+function auraCover() {
+  coverInnerEl()?.classList.add('is-aura');
+  tryActivateMirror3D();
+}
+
+// ── 雾镜交互（桌面分栏题图）──────────────────────────────────────────────
+// 两套驱动并存：
+//   · 3D（Three.js，见 composables/useMirror3D.js）：贴图就绪且封面落定后接管，
+//     真实水波折射 + 椭圆 fbm 云雾层 + 指针视差（无粒子颗粒）；
+//   · 2D 兜底（SVG 滤镜 + CSS 烟云）：WebGL 不可用 / reduced-motion 时保留。
+// 指针位置、拖动能量、悬停状态在这里维护，每帧喂给两者。
+const mirrorCanvasRef = ref(null);
+const mirrorState = {
+  energy: 0, lastX: 0, lastY: 0, lastT: 0, hasLast: false,
+  px: 0, py: 0, tpx: 0, tpy: 0, hover: 0, thover: 0,
+  overlap: 0, toverlap: 0, overlapTick: 0, cssOverlap: -1,
+};
+
+// 正文与椭圆（雾镜）当前的重叠程度 0..1：滚动时文字从镜面下穿过 → > 0。
+// 粗略按与椭圆矩形相交的标题/正文块面积估算；每几帧算一次，避免逐帧量 DOM。
+function computeTextOverlap() {
+  const media = coverMediaEl();
+  if (!media) return 0;
+  const mr = media.getBoundingClientRect();
+  if (!mr.width || !mr.height) return 0;
+  const targets = [];
+  const meta = infoRef.value?.querySelector?.('.blog-meta');
+  if (meta) targets.push(meta);
+  if (titleRef.value) targets.push(titleRef.value);
+  const body = bodyRef.value;
+  if (body) {
+    for (const el of body.children) {
+      if (targets.length >= 28) break;
+      targets.push(el);
+    }
+  }
+  let area = 0;
+  for (const el of targets) {
+    const r = el.getBoundingClientRect();
+    if (r.bottom <= mr.top || r.top >= mr.bottom || r.right <= mr.left || r.left >= mr.right) continue;
+    const w = Math.min(r.right, mr.right) - Math.max(r.left, mr.left);
+    const h = Math.min(r.bottom, mr.bottom) - Math.max(r.top, mr.top);
+    if (w > 0 && h > 0) area += w * h;
+  }
+  return Math.max(0, Math.min(1, area / (mr.width * mr.height * 0.5)));
+}
+let mirrorRaf = 0;
+let mirrorPrevT = 0;
+let mirror3d = null;
+let mirror3dObserver = null;
+let mirror3dTextureReady = false;
+let mirror3dActive = false;
+let mirror3dUrl = '';
+// 飞行层上的 3D 镜面（三幕入场"化梦境 → 飞入详情"用同一套 Three.js 渲染）
+let flightMirror3d = null;
+let flightMirrorHost = null;
+let flightMirrorCanvas = null;
+let flightMirrorSize = null;
+
+function resizeMirror3D() {
+  if (!mirror3d) return;
+  const media = coverMediaEl();
+  if (!media) return;
+  const r = media.getBoundingClientRect();
+  if (r.width < 2 || r.height < 2) return;
+  mirror3d.setSize(r.width, r.height);
+}
+
+function deactivateMirror3D() {
+  mirror3dActive = false;
+  const media = coverMediaEl();
+  media?.classList.remove('is-mirror3d');
+  media?.closest('.bd-cover')?.classList.remove('is-mirror3d');
+}
+
+function tryActivateMirror3D() {
+  if (!mirror3d || !mirror3dTextureReady || mirror3dActive) return;
+  const media = coverMediaEl();
   const inner = coverInnerEl();
-  const img = inner?.querySelector('img');
-  if (img) playGlitchReveal(img, inner);
+  if (!media || !inner?.classList.contains('is-aura')) return; // 等落定再交班
+  mirror3dActive = true;
+  media.classList.add('is-mirror3d');
+  media.closest('.bd-cover')?.classList.add('is-mirror3d');
+  resizeMirror3D();
+}
+
+function loadMirror3DTexture() {
+  if (!mirror3d) return;
+  const src = post.value?.image?.src;
+  if (!src) return;
+  if (src !== mirror3dUrl) {
+    mirror3dUrl = src;
+    mirror3dTextureReady = false;
+    deactivateMirror3D(); // 换篇：新贴图到位前先让 DOM 封面顶着（同一张图）
+  }
+  mirror3d.setTexture(src, () => {
+    mirror3dTextureReady = true;
+    tryActivateMirror3D();
+  });
+}
+
+function ensureMirror3D() {
+  if (reducedMotion || mirror3d) return;
+  if (!splitDesktop()) return;
+  const canvas = mirrorCanvasRef.value;
+  if (!canvas) return;
+  mirror3d = createMirror3D(canvas);
+  if (!mirror3d) return; // 无 WebGL：保留 CSS/SVG 兜底
+  // 详情右栏保持椭圆模式：画布是竖直的，梦境就是边缘羽化的竖直大椭圆
+  mirror3dObserver?.disconnect();
+  mirror3dObserver = typeof ResizeObserver === 'function'
+    ? new ResizeObserver(() => resizeMirror3D())
+    : null;
+  const media = coverMediaEl();
+  if (media) mirror3dObserver?.observe(media);
+  resizeMirror3D();
+  loadMirror3DTexture();
+}
+
+function onMirrorEnter(e) {
+  const el = coverMediaEl();
+  if (!el) return;
+  el.classList.add('is-dream-hover'); // 悬浮：光圈进入梦境
+  // 进入的瞬间就把光圈放到指针处（不等第一次 move）
+  if (e && typeof e.clientX === 'number') {
+    const r = el.getBoundingClientRect();
+    if (r.width && r.height) {
+      const nx = Math.max(-0.5, Math.min(0.5, (e.clientX - r.left) / r.width - 0.5));
+      const ny = Math.max(-0.5, Math.min(0.5, (e.clientY - r.top) / r.height - 0.5));
+      mirrorState.tpx = nx;
+      mirrorState.tpy = ny;
+      el.style.setProperty('--mx', `${((nx + 0.5) * 100).toFixed(1)}%`);
+      el.style.setProperty('--my', `${((ny + 0.5) * 100).toFixed(1)}%`);
+    }
+  }
+  if (reducedMotion) return;
+  mirrorState.thover = 1;
+  el.style.setProperty('--hover', '1');
+}
+
+function onMirrorMove(e) {
+  if (reducedMotion) return;
+  const el = coverMediaEl();
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  const nx = Math.max(-0.5, Math.min(0.5, (e.clientX - r.left) / r.width - 0.5));
+  const ny = Math.max(-0.5, Math.min(0.5, (e.clientY - r.top) / r.height - 0.5));
+  mirrorState.tpx = nx;
+  mirrorState.tpy = ny;
+  mirrorState.thover = 1;
+  el.style.setProperty('--hover', '1');
+  el.style.setProperty('--mx', `${((nx + 0.5) * 100).toFixed(1)}%`);
+  el.style.setProperty('--my', `${((ny + 0.5) * 100).toFixed(1)}%`);
+  el.style.setProperty('--drag-x', `${(-nx * 16).toFixed(1)}px`);
+  el.style.setProperty('--drag-y', `${(-ny * 12).toFixed(1)}px`);
+  const now = performance.now();
+  if (mirrorState.hasLast) {
+    const dt = Math.max(8, now - mirrorState.lastT);
+    const dist = Math.hypot(e.clientX - mirrorState.lastX, e.clientY - mirrorState.lastY);
+    const speed = dist / dt; // px/ms
+    mirrorState.energy = Math.min(1.4, mirrorState.energy + speed * 0.09 + 0.015);
+  }
+  mirrorState.lastX = e.clientX;
+  mirrorState.lastY = e.clientY;
+  mirrorState.lastT = now;
+  mirrorState.hasLast = true;
+}
+
+function onMirrorLeave() {
+  mirrorState.hasLast = false;
+  mirrorState.tpx = 0;
+  mirrorState.tpy = 0;
+  mirrorState.thover = 0;
+  const el = coverMediaEl();
+  if (!el) return;
+  el.classList.remove('is-dream-hover'); // 离开：梦境 → 完整 cover
+  el.style.setProperty('--hover', '0');
+  el.style.setProperty('--drag-x', '0px');
+  el.style.setProperty('--drag-y', '0px');
+}
+
+function mirrorFrame(t) {
+  mirrorRaf = requestAnimationFrame(mirrorFrame);
+  const dt = mirrorPrevT ? Math.min(64, t - mirrorPrevT) : 16;
+  mirrorPrevT = t;
+  mirrorState.energy *= Math.exp(-dt / 420); // 能量衰减（松开后约 1~2s 回稳）
+  mirrorState.px += (mirrorState.tpx - mirrorState.px) * 0.1;
+  mirrorState.py += (mirrorState.tpy - mirrorState.py) * 0.1;
+  mirrorState.hover += (mirrorState.thover - mirrorState.hover) * 0.08;
+
+  // 与正文重叠检测（每 6 帧量一次）→ 驱动"入梦"特效
+  mirrorState.overlapTick += 1;
+  if (mirrorState.overlapTick % 6 === 0) {
+    mirrorState.toverlap = computeTextOverlap();
+  }
+  mirrorState.overlap += (mirrorState.toverlap - mirrorState.overlap) * 0.12;
+  const ov = mirrorState.overlap;
+  const frameEnergy = mirrorState.energy + ov * 0.35;
+
+  // 3D 雾镜（接管后主视觉）
+  if (mirror3d) {
+    mirror3d.setPointer(mirrorState.px, mirrorState.py);
+    mirror3d.setHover(mirrorState.hover);
+    mirror3d.setEnergy(frameEnergy); // 文字穿过时水波也活一点
+    mirror3d.setOverlap(ov);
+    mirror3d.frame(t);
+  }
+
+  // 飞行层上的同一个镜面：喂完全相同的 uniforms 同一个时间帧 ——
+  // 中央的梦境、飞入中的形态、落地后详情里的镜面，逐像素同一套效果。
+  if (flightMirror3d) {
+    syncFlightMirrorSize();
+    flightMirror3d.setPointer(mirrorState.px, mirrorState.py);
+    flightMirror3d.setHover(mirrorState.hover);
+    flightMirror3d.setEnergy(frameEnergy);
+    flightMirror3d.setOverlap(ov);
+    flightMirror3d.frame(t);
+  }
+
+  // 透镜层透明度（CSS backdrop 模糊提亮），只在变化明显时写，避免每帧 style 重算
+  if (Math.abs(ov - mirrorState.cssOverlap) > 0.01) {
+    mirrorState.cssOverlap = ov;
+    coverMediaEl()?.style.setProperty('--overlap', ov.toFixed(3));
+  }
+
+  // 悬浮光圈的"飘忽扭曲"：湍流频率与置换幅度多频叠加、随时游走，圆周被周围不断拉扯
+  const lensNoise = document.getElementById('bd-lens-noise');
+  const lensDisp = document.getElementById('bd-lens-disp');
+  if (lensNoise && lensDisp) {
+    const bt = t * 0.001;
+    const fx2 = 0.012 + 0.006 * Math.sin(bt / 2.3) + 0.004 * Math.sin(bt / 0.9 + 1.7);
+    const fy2 = 0.018 + 0.008 * Math.cos(bt / 3.1) + 0.004 * Math.sin(bt / 1.3 + 0.4);
+    lensNoise.setAttribute('baseFrequency', `${fx2.toFixed(4)} ${fy2.toFixed(4)}`);
+    const lensScale = 26 + 12 * Math.sin(bt / 1.7) + 6 * Math.cos(bt / 0.7 + 0.9);
+    lensDisp.setAttribute('scale', Math.max(4, lensScale).toFixed(1));
+  }
+
+  // 2D 兜底（SVG 滤镜参数）
+  const noiseEl = document.getElementById('bd-mirror-noise');
+  const dispEl = document.getElementById('bd-mirror-disp');
+  if (!noiseEl || !dispEl) return;
+  const slow = Math.sin((t / 11000) * Math.PI * 2);
+  const fast = Math.sin((t / 5200) * Math.PI * 2);
+  const e = mirrorState.energy;
+  const fx = 0.007 + 0.002 * slow + e * 0.006;
+  const fy = 0.013 + 0.004 * slow + e * 0.008;
+  const scale = 34 + 16 * fast + e * 44; // 自动 18~50，划过时最多再加 62
+  noiseEl.setAttribute('baseFrequency', `${fx.toFixed(4)} ${fy.toFixed(4)}`);
+  dispEl.setAttribute('scale', String(Math.max(0, Math.round(scale))));
+}
+
+function startMirrorLoop() {
+  if (reducedMotion) return;
+  ensureMirror3D();
+  if (!mirrorRaf) {
+    mirrorPrevT = 0;
+    mirrorRaf = requestAnimationFrame(mirrorFrame);
+  }
+  // keep-alive 回来 / 首次挂载：媒体盒尺寸可能变了，补一次重排
+  requestAnimationFrame(resizeMirror3D);
+}
+
+function stopMirrorLoop() {
+  if (mirrorRaf) cancelAnimationFrame(mirrorRaf);
+  mirrorRaf = 0;
+  mirrorPrevT = 0;
+}
+
+function disposeMirror3D() {
+  mirror3dObserver?.disconnect();
+  mirror3dObserver = null;
+  mirror3d?.dispose();
+  mirror3d = null;
+  mirror3dActive = false;
+  mirror3dTextureReady = false;
+  mirror3dUrl = '';
+}
+
+// ── 飞行层 3D 镜面（三幕入场的"化梦境 / 飞入"）──────────────────────────
+function syncFlightMirrorSize(force = false) {
+  if (!flightMirror3d || !flightMirrorHost) return;
+  const r = flightMirrorHost.getBoundingClientRect();
+  if (r.width < 2 || r.height < 2) return;
+  if (!force && flightMirrorSize
+    && Math.abs(flightMirrorSize.w - r.width) < 0.5
+    && Math.abs(flightMirrorSize.h - r.height) < 0.5) return;
+  flightMirrorSize = { w: r.width, h: r.height };
+  flightMirror3d.setSize(r.width, r.height);
+}
+
+function startFlightMirror(flyEl) {
+  const canvas = flyEl?.querySelector?.('.cover-flight__mirror');
+  if (!canvas) return null;
+  disposeFlightMirror();
+  const inst = createMirror3D(canvas);
+  if (!inst) return null; // 无 WebGL：退回 CSS 梦境近似
+  flightMirror3d = inst;
+  flightMirrorHost = flyEl;
+  flightMirrorCanvas = canvas;
+  const src = post.value?.image?.src || getCoverFlightMeta()?.src || '';
+  if (src) inst.setTexture(src);
+  syncFlightMirrorSize(true);
+  return canvas;
+}
+
+function disposeFlightMirror() {
+  flightMirror3d?.dispose();
+  flightMirror3d = null;
+  flightMirrorHost = null;
+  flightMirrorSize = null;
+  if (flightMirrorCanvas) flightMirrorCanvas.style.opacity = '0';
+  flightMirrorCanvas = null;
 }
 
 // 封面盒子的比例 = 图自身的比例（盒子的高度是 aspect-ratio 撑的）。
@@ -136,6 +448,17 @@ const prevPost = computed(() => (index.value > 0 ? blogPosts[index.value - 1] : 
 const nextPost = computed(() => (
   index.value >= 0 && index.value < blogPosts.length - 1 ? blogPosts[index.value + 1] : null
 ));
+// 页边竖排编号：ECHO 07 / 24 — NOV 19。日期从 post.date（如 "NOVEMBER 19, 2026 · …"）里
+// 取月份缩写 + 日，长度适合竖排一列；取不到就只留编号。
+const marginNote = computed(() => {
+  const p = post.value;
+  if (!p) return '';
+  const cur = String((index.value >= 0 ? index.value : 0) + 1).padStart(2, '0');
+  const total = String(blogPosts.length).padStart(2, '0');
+  const m = /^([A-Za-z]+)\s+(\d{1,2})/.exec(String(p.date || ''));
+  const day = m ? `${m[1].slice(0, 3).toUpperCase()} ${m[2].padStart(2, '0')}` : '';
+  return day ? `ECHO ${cur} / ${total} — ${day}` : `ECHO ${cur} / ${total}`;
+});
 
 let handoff = null;
 // 列表交给飞行层的底色（dark 下列表比站点默认更深一档）。没走飞行层时退回 handoff。
@@ -177,6 +500,13 @@ const CV_FONTS = [
 //   错位标题）是为宽屏做的，手机上封面本来就是左侧抽屉那一套。所以直接叠一个
 //   `!isNarrow` —— 带 ?view=... 直接打开也只按普通详情渲染。
 const isCorner = computed(() => route.query.view === 'corner' && !isNarrow.value);
+// 桌面分栏布局（左 ECHOES 列表 / 右详情诗笺）：≥1025px 且不在墙角 / 封面视图。
+// 和样式里那段 @media (min-width: 1025px) 的边界保持一致。
+function splitDesktop() {
+  return !isNarrow.value && !isCorner.value && !isCoverView.value
+    && typeof window !== 'undefined'
+    && window.matchMedia('(min-width: 1025px)').matches;
+}
 // 「封面视图」：只把封面放大到屏幕中间、标题错位压在它斜上方（见下面那段样式）。
 // 和墙角是并列的两种模式，靠同一个 query 切换。
 const isCoverView = computed(() => route.query.view === 'cover' && !isNarrow.value);
@@ -288,6 +618,29 @@ const detailRef = ref(null);      // 挂 .is-bg-off 的那一层
 const bgOn = ref(true);
 function toggleBg() {
   bgOn.value = !bgOn.value;
+}
+
+// 花体模式：默认开 —— 正文 / 日期 / 标题 / 标签 / 页脚全部手写花体；
+// 点一下梦境椭圆（.bd-media）切换回原来的字体（Poppins / mono / Oswald）。
+// 切换时整列文字先化进雾里（切字体发生在隐去的中段）再凝回，避免生硬跳字。
+const floral = ref(true);
+const fontSwitching = ref(false);
+let fontSwapTimer = 0;
+let fontSwapEndTimer = 0;
+function toggleFloral() {
+  if (reducedMotion) {
+    floral.value = !floral.value;
+    return;
+  }
+  if (fontSwitching.value) return; // 动画中途再点先忽略，别叠加
+  fontSwitching.value = true;
+  // 顺带搅一下镜面：水波能量瞬间抬一档
+  mirrorState.energy = Math.min(1.4, mirrorState.energy + 0.9);
+  clearTimeout(fontSwapTimer);
+  clearTimeout(fontSwapEndTimer);
+  // 隐去（约 0.2s 处）时换字体，再等动画走完摘掉过渡类
+  fontSwapTimer = window.setTimeout(() => { floral.value = !floral.value; }, 200);
+  fontSwapEndTimer = window.setTimeout(() => { fontSwitching.value = false; }, 700);
 }
 
 // 窄屏那颗"看完整封面"：开**站内灯箱**（App.vue 里那个全局 Lightbox，z-index 1000
@@ -432,6 +785,12 @@ function pinStageBg() {
   stageBgTween?.kill();
   stageBgTween = null;
   if (!detailRef.value) return;
+  // 桌面分栏（左列表 / 右诗笺）：覆盖层整层透明，右边那页有自己的底色；
+  // 再刷整屏底色会把左边还挂着的 ECHOES 列表盖黑。
+  if (splitDesktop()) {
+    gsap.set(detailRef.value, { clearProps: 'backgroundColor' });
+    return;
+  }
   const from = flightStageBg || handoff?.stageBg;
   if (from) gsap.set(detailRef.value, { backgroundColor: from });
   else gsap.set(detailRef.value, { clearProps: 'backgroundColor' });
@@ -441,6 +800,7 @@ function pinStageBg() {
 function toPageBg(duration, at = 0) {
   const to = pageBg();
   if (!(flightStageBg || handoff?.stageBg) || !detailRef.value || !to) return;
+  if (splitDesktop()) return;
   stageBgTween?.kill();
   stageBgTween = gsap.to(detailRef.value, {
     backgroundColor: to,
@@ -452,6 +812,7 @@ function toPageBg(duration, at = 0) {
 
 /** 走回列表那一页的底色（退场）：走完这一趟，覆盖层和列表同色。 */
 function toStageBg(duration) {
+  if (splitDesktop()) return;
   const from = flightStageBg || handoff?.stageBg;
   if (!from || !detailRef.value) return;
   stageBgTween?.kill();
@@ -493,37 +854,84 @@ function stopTyping() {
   typing.value = false;
 }
 
-// 把 root 里的文本节点按字符拆成一堆 span（空白照原样留成文本节点，不占节奏）。
-// root 也可以直接是一个文本节点（分批拆字时会这么传，见 startTyping）。
-function wrapTextNodes(root) {
+// 逐行浮现的打包：按块容器把内容按 <br> 切成一行一个的 **block 级** .tw-line
+// （行块里的 <strong>/<em> 等内联标签原样保留在行内），行块自带 transform 过渡，
+// 也避免内联原子盒在段落里造成排版错乱。
+// 已经包装过（keep-alive 再激活 / 重复 startTyping）就直接复用现有行。
+function wrapLineNodes(root) {
   if (!root) return [];
-  const nodes = [];
-  if (root.nodeType === Node.TEXT_NODE) {
-    if (root.nodeValue && root.nodeValue.trim()) nodes.push(root);
-  } else {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-      acceptNode: (n) => (n.nodeValue && n.nodeValue.trim()
-        ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
-    });
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n);
+  if (root.nodeType === Node.ELEMENT_NODE && root.querySelector('.tw-line')) {
+    const existing = [...root.querySelectorAll('.tw-line')];
+    existing.forEach((l) => l.classList.remove('is-on'));
+    [...root.children].forEach((el) => el.classList.remove('is-on'));
+    return existing;
   }
-  const chars = [];
-  nodes.forEach((node) => {
-    const frag = document.createDocumentFragment();
-    for (const ch of String(node.nodeValue)) {
-      if (/\s/.test(ch)) {
-        frag.appendChild(document.createTextNode(ch));
-        continue;
-      }
-      const span = document.createElement('span');
-      span.className = 'tw-ch';
-      span.textContent = ch;
-      frag.appendChild(span);
-      chars.push(span);
+  if (root.nodeType === Node.TEXT_NODE) {
+    if (!root.nodeValue || !root.nodeValue.trim()) return [];
+    const span = document.createElement('span');
+    span.className = 'tw-line';
+    span.textContent = root.nodeValue;
+    root.parentNode.replaceChild(span, root);
+    return [span];
+  }
+  const lines = [];
+  const containers = [];
+  const walk = (el) => {
+    if (el.classList?.contains('tw-line')) return;
+    const hasDirectText = [...el.childNodes].some(
+      (n) => n.nodeType === Node.TEXT_NODE && n.nodeValue && n.nodeValue.trim()
+    );
+    if (hasDirectText) {
+      containers.push(el);
+      return; // 这个块自己就是行容器；内联子元素跟着行一起保留
     }
-    node.parentNode.replaceChild(frag, node);
+    [...el.children].forEach((c) => {
+      if (c.tagName === 'BR' || c.tagName === 'IMG' || c.tagName === 'VIDEO' || c.tagName === 'SVG') return;
+      if (c.classList?.contains('tw-line')) return;
+      walk(c);
+    });
+  };
+  [...root.children].forEach((c) => {
+    if (c.tagName === 'IMG' || c.tagName === 'SVG') return;
+    walk(c);
   });
-  return chars;
+
+  containers.forEach((el) => {
+    const kids = [...el.childNodes];
+    el.textContent = '';
+    let line = null;
+    let sawLine = false;
+    const flush = () => {
+      if (!line) return;
+      if ((line.textContent || '').trim().length > 0) {
+        el.appendChild(line);
+        lines.push(line);
+        sawLine = true;
+      }
+      line = null;
+    };
+    kids.forEach((node) => {
+      if (node.nodeType === Node.ELEMENT_NODE && node.tagName === 'BR') {
+        if (line) {
+          flush();
+        } else if (sawLine) {
+          // 连续 <br>：诗句之间的空行，用零宽占位保住一个行高
+          const ghost = document.createElement('span');
+          ghost.className = 'tw-line is-gap';
+          ghost.textContent = '\u200B';
+          el.appendChild(ghost);
+        }
+        return;
+      }
+      if (!line) {
+        line = document.createElement('span');
+        line.className = 'tw-line';
+      }
+      line.appendChild(node);
+    });
+    flush();
+  });
+  return lines;
 }
 
 // ── 右侧封面：跟着鼠标倾斜（3D 卡片）────────────────────────────────────
@@ -592,105 +1000,108 @@ function moveCaret(el) {
   caret.style.transform = `translate3d(${Math.round(r.right)}px, ${Math.round(r.top)}px, 0)`;
 }
 
+// ── 暗房显影：正文图片在被"敲"出来的那一刻开始等，滚进视口后从
+//    模糊 + 偏暗 + 缩微里慢慢显影（CSS 在 main.css 的 img.bd-dev）。
+//    不挂 IntersectionObserver 的浏览器 / reduced-motion：直接原样显示。 ──
+const developObserver = typeof window !== 'undefined' && typeof IntersectionObserver === 'function'
+  ? new IntersectionObserver((entries) => {
+    for (const en of entries) {
+      if (!en.isIntersecting) continue;
+      en.target.classList.add('is-in');
+      developObserver.unobserve(en.target);
+    }
+  }, { rootMargin: '0px 0px -6% 0px', threshold: 0.12 })
+  : null;
+
+function armDevelop(root) {
+  if (!root || reducedMotion || !developObserver) return;
+  root.querySelectorAll('img').forEach((img) => {
+    if (img.classList.contains('bd-dev')) return;
+    img.classList.add('bd-dev');
+    developObserver.observe(img);
+  });
+}
+
 function startTyping() {
   stopTyping();
+  developObserver?.disconnect(); // 上一篇的图节点已随 v-html 换掉，观察一并作废
   const run = typeRun; // 这一代的编号（stopTyping 刚 +1）
   const title = titleRef.value;
   const body = bodyRef.value;
   const info = infoRef.value;
-  // 书页模式下没有可敲的正文节点（body 为 null），只敲标题；书页自己已经在场
+  // 书页模式下没有可浮现的正文节点（body 为 null），只走标题；书页自己已经在场
   if (!title || !info) return;
 
   if (body) info.classList.add('is-typing');
-  const stream = wrapTextNodes(title);
+  const titleLines = wrapLineNodes(title);
+  if (body) {
+    wrapLineNodes(body); // 正文按块容器切成一行一个的 .tw-line（一行一步）
+  }
 
-  // 拆完之后（以及每一块内部的逐字节奏）都在这里，和下面的分批拆字分开：
-  // 拆字是同步的重活，敲字是每 16ms 一次的轻活。
-  const play = () => {
+  // 行级顺序：标题行 → 正文按块依次（块的第一行出现时整块放出来，图块自己单独成步）。
+  const steps = titleLines.map((l) => ({ line: l }));
+  if (body) {
+    [...body.children].forEach((el) => {
+      const lines = [...el.querySelectorAll('.tw-line')];
+      if (!lines.length) {
+        steps.push({ block: el });
+        return;
+      }
+      lines.forEach((l) => steps.push({ line: l, block: el }));
+    });
+  }
+
+  const revealAll = () => {
+    titleLines.forEach((l) => l.classList.add('is-on'));
+    if (body) {
+      body.querySelectorAll('.tw-line').forEach((l) => l.classList.add('is-on'));
+      [...body.children].forEach((el) => {
+        el.classList.add('is-on');
+        armDevelop(el);
+      });
+      info.classList.remove('is-typing');
+      armDevelop(body); // 兜底：排版之外的图也挂上显影
+    }
+  };
+
+  if (reducedMotion || !steps.length) {
+    revealAll();
+    gsap.set(info, { opacity: 1 });
+    return;
+  }
+
+  // 节奏：整篇大约 3.2s 走完，行与行之间夹在 55–180ms 之间 ——
+  // 短诗是一行一行慢慢浮，长文也不至于让人干等。
+  const gap = Math.min(180, Math.max(55, 3200 / steps.length));
+  let si = 0;
+  // 容器只亮这一次（0.25s），行自己负责浮现，避免"整块淡入 + 逐行淡入"叠成闪两次
+  gsap.fromTo(info, { opacity: 0 }, { opacity: 1, duration: 0.25, ease: 'power1', overwrite: true });
+
+  const tickStep = () => {
     if (run !== typeRun) return; // 已经被换篇/退场顶掉
-    if (!stream.length) {
-      if (body) info.classList.remove('is-typing');
-      return;
+    const s = steps[si];
+    si += 1;
+    if (s.block && !s.block.classList.contains('is-on')) {
+      s.block.classList.add('is-on');
+      armDevelop(s.block); // 块第一次露面时给它的图挂上暗房显影
     }
-    // 每一块的第一个字符在流里的位置 —— 打到那儿就把整块（含图）放出来
-    const blocks = body
-      ? [...body.children]
-        .map((el) => ({ el, at: stream.indexOf(el.querySelector('.tw-ch')) }))
-        .filter((b) => b.at >= 0)
-        .sort((a, b) => a.at - b.at)
-      : [];
-
-    const revealAll = () => {
-      stream.forEach((c) => c.classList.add('is-on'));
-      blocks.forEach((b) => b.el.classList.add('is-on'));
-      if (body) info.classList.remove('is-typing');
-    };
-
-    if (reducedMotion) {
+    s.line?.classList.add('is-on');
+    if (si >= steps.length) {
       revealAll();
-      gsap.set(info, { opacity: 1 });
+      stopTyping();
       return;
     }
-
-    const rate = Math.min(TW_MAX, Math.max(TW_MIN, stream.length / TW_TARGET));
-    let i = 0;
-    let bi = 0;
-    typing.value = true;
-    // 容器只亮这一次（0.25s）—— 之前"整块淡入 + 逐行淡入"两套叠着演，就是"闪两次"的来源
-    gsap.fromTo(info, { opacity: 0 }, { opacity: 1, duration: 0.25, ease: 'power1', overwrite: true });
-    typeTimer = window.setInterval(() => {
-      const step = Math.max(1, Math.round(rate / 60));
-      for (let k = 0; k < step && i < stream.length; k += 1, i += 1) stream[i].classList.add('is-on');
-      while (bi < blocks.length && blocks[bi].at <= i) {
-        blocks[bi].el.classList.add('is-on');
-        bi += 1;
-      }
-      moveCaret(stream[Math.min(i, stream.length) - 1]);
-      if (i >= stream.length) {
-        revealAll();
-        stopTyping();
-      }
-    }, 16);
-
-    // 兜底：万一这套没跑起来（异常 / 被打断），2.5s 后把文字全放出来，别留一页空白
-    clearTimeout(typeSafety);
-    typeSafety = window.setTimeout(() => {
-      if (!typing.value) {
-        revealAll();
-        gsap.set(info, { opacity: 1 });
-      }
-    }, 2500);
+    typeTimer = window.setTimeout(tickStep, gap);
   };
+  tickStep();
 
-  if (!body) {
-    play();
-    return;
-  }
-
-  // 正文**按块分批拆字**。整篇一次性拆（53 块 / 5000 字）实测是一笔 ~96ms 的主线程
-  // 长任务，而这一拍（TYPE_AT = 0.34s）正好落在封面飞行的中段 —— 逐帧看就是
-  // 画面突然"卡一下"。改成每帧给 8ms 预算、拆完再开始敲：总耗时差不多，
-  // 但摊到十几帧里，最长的一笔降到 8ms 上下，飞行完全不掉帧。
-  const nodes = [...body.childNodes];
-  if (!nodes.length) {
-    play();
-    return;
-  }
-  let cursor = 0;
-  const wrapChunk = () => {
-    if (run !== typeRun) return;
-    const deadline = performance.now() + 8;
-    do {
-      stream.push(...wrapTextNodes(nodes[cursor]));
-      cursor += 1;
-    } while (cursor < nodes.length && performance.now() < deadline);
-    if (cursor < nodes.length) {
-      requestAnimationFrame(wrapChunk);
-      return;
-    }
-    play();
-  };
-  requestAnimationFrame(wrapChunk);
+  // 兜底：万一这套没跑起来（异常 / 被打断），把全部行放出来，别留一页空白。
+  // 时长按实际节奏放宽 —— 长文排 30 多行也来得及，不会被兜底截断。
+  clearTimeout(typeSafety);
+  typeSafety = window.setTimeout(() => {
+    revealAll();
+    gsap.set(info, { opacity: 1 });
+  }, 2500 + steps.length * gap);
 }
 
 // ── 进入 ────────────────────────────────────────────────────────────────
@@ -700,6 +1111,10 @@ function playEnter() {
   const inner = coverInnerEl();
   const panel = panelRef.value;
   if (!inner || !panel) return;
+  // 非飞行进场（墙角 / 封面视图 / 直接打开等）：终点站位恢复可见
+  // （飞行入场途中曾被藏起，防止提前露出）
+  const mediaEl = coverMediaEl();
+  if (mediaEl) gsap.set(mediaEl, { opacity: 1 });
 
   // 墙角模式：**不做 FLIP**。那两块各自带着 rotateY，父级有 transform 之后
   // position: fixed 的飞行内层会改以它当包含块（这份文件开头就记过这个坑），
@@ -718,7 +1133,7 @@ function playEnter() {
     gsap.set(panel, { opacity: 1 });
     setCoverCurtain(false);
     document.querySelector('.jb-card.is-flying')?.classList.remove('is-flying');
-    requestAnimationFrame(revealCoverGlitch);
+    requestAnimationFrame(auraCover);
     startTyping();
     return;
   }
@@ -779,7 +1194,7 @@ function playEnter() {
       if (img) gsap.set(img, { clearProps: 'width,height,maxWidth,maxHeight' });
       inner.dataset.settled = '1'; // 自动化断言用：封面已就位
       enableTilt(); // 落定之后才允许跟着鼠标倾斜
-      revealCoverGlitch(); // 同时来一次故障揭示，接上小图长大的那一下
+      auraCover(); // 落位后保留梦境边缘（飞出时由飞行层的雾化 mask 负责溶解）
     },
   }, 0);
   if (img) {
@@ -808,6 +1223,44 @@ function playEnter() {
 //   ② 同一拍里淡入左侧面板、开始打字、撤幕布（全部叠在飞行途中）；
 //   ③ 落地同一帧隐藏飞行层、显示详情自己的封面。
 // 右列封面从头到尾是 opacity: 0 的占位，不存在"两个元素换手"的那一帧。
+/** 飞行层落地交接：等详情自己的 <img> 解码就绪，同一帧收回飞行层交给详情封面 */
+function handOverFlightEnter(inner) {
+  const img = inner.querySelector('img');
+  const finish = () => {
+    if (leaving) return; // 解码等的那几帧里用户已经按 Esc 了
+    // 同一帧：显示终点站位（.bd-media + 内层封面）→ 收起飞行层 → 点亮 3D 镜面
+    const mediaEl = coverMediaEl();
+    if (mediaEl) gsap.set(mediaEl, { opacity: 1 });
+    inner.classList.remove('is-flipping', 'is-measuring');
+    gsap.set(inner, {
+      clearProps: 'position,left,top,right,bottom,margin,width,height,transform',
+      opacity: 1,
+    });
+    if (img) gsap.set(img, { clearProps: 'width,height,maxWidth,maxHeight' });
+    inner.dataset.settled = '1';
+    enableTilt();
+    auraCover(); // 点亮详情里的同一套 3D 镜面（准备就绪，悬浮时出场）
+    // 飞行层的"梦境"淡出、露出右栏里的完整 cover：连贯的梦境散去，而不是硬切
+    const flyLayer = getCoverFlightEl();
+    if (flyLayer && !reducedMotion) {
+      gsap.to(flyLayer, {
+        opacity: 0,
+        duration: 0.38,
+        ease: 'power1.out',
+        onComplete: () => {
+          hideCoverFlight();
+          disposeFlightMirror();
+        },
+      });
+    } else {
+      hideCoverFlight();
+      disposeFlightMirror();
+    }
+  };
+  if (img?.decode) img.decode().catch(() => {}).then(finish);
+  else finish();
+}
+
 function playFlightEnter(box) {
   const inner = coverInnerEl();
   const panel = panelRef.value;
@@ -822,6 +1275,91 @@ function playFlightEnter(box) {
   const at = (s) => (reducedMotion ? 0 : s);
 
   timeline = gsap.timeline();
+  const flyEl = getCoverFlightEl();
+  // 三幕入场（仅桌面带溶解的 ECHOES 入场）：
+  //   ① 从原位丝滑浮到浏览器正中央
+  //   ② 在中央逐渐化成"梦境"雾镜（椭圆 + 羽化 + 水波置换 + 半透明）
+  //   ③ 从中央飞入右侧诗笺的雾镜位置，落地后才展示文章
+  const staged = Boolean(flyEl && flyEl.classList.contains('is-dissolve') && !reducedMotion);
+
+  if (staged) {
+    takeCoverFlightOver(); // 内部起势补间交给我们接管
+    const mirrorCanvas = startFlightMirror(flyEl); // 飞行层上的同一个 3D 镜面
+    const flightImg = flyEl.querySelector('img');
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const ch = Math.min(vh * 0.56, (vw * 0.72) / 1.6);
+    const cw = ch * 1.6;
+    const cx = (vw - cw) / 2;
+    const cy = (vh - ch) / 2;
+
+    const A = 1.05; // 浮到中央（缓慢、丝滑）
+    const B = 0.72; // 中央化成梦境
+    const H = 0.34; // 停一拍
+    const C = 0.95; // 飞入详情
+    const tB = A;
+    const tHold = tB + B;
+    const tC = tHold + H;
+    const tEnd = tC + C;
+
+    // ① 浮到正中：边缘同时开始明显溶解（羽化一路压到 82%）
+    timeline.to(flyEl, {
+      x: cx, y: cy, width: cw, height: ch,
+      duration: A, ease: 'power3.inOut',
+    }, 0);
+    timeline.to(flyEl, {
+      '--fly-clear': '82%', filter: 'blur(1.8px)', opacity: 0.95,
+      duration: A, ease: 'power2.inOut',
+    }, 0);
+
+    // ② 化为梦境：交给和详情同一套 Three.js 镜面着色器
+    //    （图片淡出、3D 画布淡入；同时撤掉 CSS 羽化/模糊/圆角，由 shader 的
+    //     椭圆噪声羽化 + 水波折射接管）—— 中央的梦境 = 详情里的梦境。
+    if (mirrorCanvas) {
+      timeline.to(flyEl, {
+        '--fly-clear': '155%', filter: 'blur(0px)', opacity: 1,
+        duration: 0.55, ease: 'power2.inOut',
+      }, tB);
+      // 图片较快地淡出、3D 梦境稍慢地浮现（叠成连贯的溶解，而不是硬切）
+      timeline.to(mirrorCanvas, { opacity: 1, duration: 0.6, ease: 'power2.inOut' }, tB + 0.04);
+      if (flightImg) {
+        timeline.to(flightImg, { opacity: 0, duration: 0.36, ease: 'power1.in' }, tB);
+      }
+    } else {
+      // 无 WebGL 兜底：CSS/SVG 近似（原本的滤镜路线）
+      timeline.to(flyEl, {
+        '--fly-clear': '62%', '--fly-radius': '50%',
+        filter: 'blur(4px)', opacity: 0.9,
+        duration: B, ease: 'power2.inOut',
+      }, tB);
+      timeline.call(() => flyEl.classList.add('is-dream'), null, tB);
+    }
+
+    // 停一拍（呼吸）：3D 镜面的水波自己在动
+    timeline.to({}, { duration: H }, tHold);
+
+    // ③ 从正中央飞入右侧诗笺的雾镜盒：3D 画布随盒子尺寸逐帧重排，
+    //    里面的镜面一路跟着飞过去（中间过渡，不是直接出现）
+    timeline.to(flyEl, {
+      x: box.left, y: box.top, width: box.width, height: box.height,
+      duration: C, ease: 'power3.inOut',
+    }, tC);
+    if (!mirrorCanvas) {
+      timeline.to(flyEl, {
+        '--fly-clear': '155%', filter: 'blur(0px)', opacity: 0.72,
+        duration: C, ease: 'power2.inOut',
+      }, tC);
+    }
+
+    // 幕布在第三幕掀开（左栏总览回归）；正文面板在快落地时淡入，落地后逐行浮现
+    timeline.add(() => { setCoverCurtain(false); }, tC + 0.12);
+    timeline.to(panel, { opacity: 1, duration: T_PANEL, ease: 'power1' }, Math.max(tC, tEnd - 0.36));
+    timeline.call(() => { startTyping(); }, null, tEnd + 0.02);
+    timeline.call(() => { handOverFlightEnter(inner); }, null, tEnd);
+    return;
+  }
+
+  // 非三幕路径（reduced-motion / 无飞行层）：沿用单段飞行 + 文字并行
   timeline.to(panel, { opacity: 1, duration: at(T_PANEL), ease: 'power1' }, at(PANEL_AT));
   timeline.add(() => startTyping(), at(TYPE_AT));
   timeline.add(() => { setCoverCurtain(false); }, at(CURTAIN_AT));
@@ -829,19 +1367,9 @@ function playFlightEnter(box) {
   animateCoverFlightTo(box, {
     duration: reducedMotion ? 0 : T_MAIN,
     ease: EASE_TRAVEL,
-    onComplete: () => {
-      hideCoverFlight();
-      inner.classList.remove('is-flipping', 'is-measuring');
-      gsap.set(inner, {
-        clearProps: 'position,left,top,right,bottom,margin,width,height,transform',
-        opacity: 1,
-      });
-      const img = inner.querySelector('img');
-      if (img) gsap.set(img, { clearProps: 'width,height,maxWidth,maxHeight' });
-      inner.dataset.settled = '1';
-      enableTilt();
-      revealCoverGlitch();
-    },
+    // 雾镜是半透明的（img opacity .72）：飞行层落地前也降到同一档，交接不闪
+    opacity: 0.72,
+    onComplete: () => handOverFlightEnter(inner),
   });
 }
 
@@ -849,6 +1377,8 @@ function playFlightEnter(box) {
 function revealStaticEnter() {
   const inner = coverInnerEl();
   const panel = panelRef.value;
+  const mediaEl = coverMediaEl();
+  if (mediaEl) gsap.set(mediaEl, { opacity: 1 });
   if (inner) {
     inner.classList.remove('is-measuring', 'is-flipping');
     gsap.set(inner, {
@@ -862,6 +1392,7 @@ function revealStaticEnter() {
   setCoverCurtain(false);
   document.querySelectorAll('.jb-card.is-flying, .ba-frame.is-flying, .is-flight-source')
     .forEach((el) => el.classList.remove('is-flying', 'is-flight-source'));
+  auraCover();
   startTyping();
 }
 
@@ -1005,6 +1536,19 @@ function close() {
       setCoverFlightMode('exit', route.params.slug);
       if (innerEl) gsap.set(innerEl, { opacity: 0 });
       timeline?.kill();
+      // 三幕进场被打断（梦境/中央阶段按 Esc）：把飞行层的梦境样式收回清晰矩形，
+      // 退场飞行从当前矩形接着飞回列表。
+      const exitEl = getCoverFlightEl();
+      if (exitEl) {
+        exitEl.classList.remove('is-dream');
+        exitEl.style.setProperty('--fly-radius', '0%');
+        exitEl.style.setProperty('--fly-clear', '155%');
+        exitEl.style.filter = 'none';
+        const exitImg = exitEl.querySelector('img');
+        if (exitImg) exitImg.style.opacity = '1';
+        gsap.set(exitEl, { opacity: 1 });
+      }
+      disposeFlightMirror();
       stopTyping();
       disableTilt();
       toStageBg(0.24);
@@ -1191,6 +1735,10 @@ function scheduleEnter() {
       const img = inner.querySelector('img');
       if (img) gsap.set(img, { clearProps: 'width,height,maxWidth,maxHeight' });
     }
+    // 飞行途中终点站位不能提前露出来：.bd-media 自己的玻璃底 / 遮罩 / 滤镜
+    // （即使内层 img 已透明）也要一起藏到落地交接那一帧。
+    const pendingMedia = coverMediaEl();
+    if (pendingMedia) gsap.set(pendingMedia, { opacity: 0 });
     clearTimeout(infoSafety);
     infoSafety = window.setTimeout(() => {
       if (!typing.value) gsap.set(infoRef.value, { opacity: 1 });
@@ -1311,6 +1859,7 @@ onMounted(() => {
   syncShort(shortMql || { matches: false });
   solidifyHeader(true);
   loadFeatured();
+  startMirrorLoop();
   scheduleEnter();
 });
 
@@ -1320,7 +1869,9 @@ onActivated(() => {
   lockPageScroll(true);
   solidifyHeader(true);
   bgOn.value = true;  // 每次进来都是"看到照片"那一档；要安静读书自己点那颗键
+  floral.value = true; // 每次进来默认花体；点梦境椭圆切回原字体，不跨篇记忆
   gsap.set(panelRef.value, { clearProps: 'opacity' });
+  startMirrorLoop();
   scheduleEnter();
 });
 
@@ -1329,6 +1880,7 @@ onDeactivated(() => {
   // 可能还没落地：不能把它留在下一张页面上。退场飞行（mode = exit）自己
   // 拥有飞行层，别在这里收。
   if (isCoverFlightActive() && getCoverFlightMode() === 'enter') hideCoverFlight();
+  stopMirrorLoop();
   lockPageScroll(false);
   solidifyHeader(false);
   bgOn.value = true;  // 同上：留给下一次进来的是默认那一档，不是上次点过的状态
@@ -1337,6 +1889,10 @@ onDeactivated(() => {
   clearTimeout(typeSafety);
   clearTimeout(infoSafety);
   clearTimeout(enterFallback);
+  clearTimeout(fontSwapTimer);
+  clearTimeout(fontSwapEndTimer);
+  fontSwitching.value = false;
+  disposeFlightMirror();
   // 退场那条时间线**故意把封面留在落点**（理由见 close 的注释），收尾挪到这里：
   // keep-alive 已经把这棵 DOM 移出文档，怎么复位都看不见。
   const inner = coverInnerEl();
@@ -1346,6 +1902,9 @@ onDeactivated(() => {
     const img = inner.querySelector('img');
     if (img) gsap.set(img, { clearProps: 'width,height,maxWidth,maxHeight' });
   }
+  // 飞行入场途中 .bd-media 曾被藏起（opacity 0）防提前露出：复位，下次进入才正常
+  const deactMedia = coverMediaEl();
+  if (deactMedia) gsap.set(deactMedia, { clearProps: 'opacity' });
   // 覆盖层的行内底色也还回去：下一次可能是"直接开链接"进来的，那时该用站点默认底色
   stageBgTween?.kill();
   stageBgTween = null;
@@ -1357,6 +1916,11 @@ onDeactivated(() => {
 });
 
 onBeforeUnmount(() => {
+  stopMirrorLoop();
+  disposeMirror3D();
+  disposeFlightMirror();
+  clearTimeout(fontSwapTimer);
+  clearTimeout(fontSwapEndTimer);
   document.removeEventListener('keydown', onKeydown);
   narrowMql?.removeEventListener('change', syncNarrow);
   shortMql?.removeEventListener('change', syncShort);
@@ -1370,13 +1934,28 @@ onBeforeUnmount(() => {
   clearTimeout(enterFallback);
 });
 
-watch(() => route.params.slug, async () => {
+watch(() => route.params.slug, async (slug) => {
   handoff = readCoverHandoff(route.params.slug) || handoff;
   // 详情里用 ←/→ 换篇时，让还活着的 ECHOES 把 ARCHIVE 的焦点也跟着移过去。
   // 这样按 Esc 返回时，封面落的是**当前这一篇**的正中相框，而不是上一篇的预览。
   window.dispatchEvent(new CustomEvent('echoes-detail-slug', {
     detail: { slug: route.params.slug },
   }));
+  // 分栏左栏直接点另一篇：有一趟 enter 飞行正把这个新 slug 带过来。
+  // 详情是 keep-alive 的单实例，切 slug 不会重新挂载 —— 手动把入场序重跑一遍
+  // （scheduleEnter 的 flightEntry 分支会接管飞行层、落地交还封面）。
+  const flyEnter = isCoverFlightActive()
+    && getCoverFlightMode() === 'enter'
+    && getCoverFlightSlug() === slug;
+  if (flyEnter) {
+    stopTyping();
+    timeline?.kill();
+    enterArmed = false;
+    leaving = false;
+    gsap.set(panelRef.value, { opacity: 0 });
+    gsap.set(infoRef.value, { opacity: 0 });
+    requestAnimationFrame(() => requestAnimationFrame(() => scheduleEnter()));
+  }
   await nextTick();
 });
 
@@ -1388,6 +1967,7 @@ watch(
   async () => {
     await nextTick();
     loadFeatured();
+    loadMirror3DTexture();
   },
   { immediate: true }
 );
@@ -1414,12 +1994,15 @@ if (typeof window !== 'undefined') {
 </script>
 
 <template>
-  <main class="page active blog-detail-page">
+  <main
+    class="page active blog-detail-page"
+    :class="{ 'is-split': !isNarrow && !isCorner && !isCoverView }"
+  >
     <section
       v-if="post"
       ref="detailRef"
       class="blog-detail"
-      :class="{ 'is-bg-off': !bgOn, 'is-corner': isCorner, 'is-coverview': isCoverView }"
+      :class="{ 'is-bg-off': !bgOn, 'is-corner': isCorner, 'is-coverview': isCoverView, 'is-floral': floral, 'is-font-switching': fontSwitching }"
       :style="{
         '--corner': `${cornerAngle}deg`,
         '--room-zoom': `${roomZoom}`,
@@ -1538,12 +2121,35 @@ if (typeof window !== 'undefined') {
         <button class="bd-corner-flat" type="button" @click="goView(null)">FLAT</button>
       </div>
 
+      <!-- 题图"雾镜"的滤镜定义：湍流 + 置换把椭圆边缘揉成不规则的水波纹。
+           参数（baseFrequency / scale）由脚本逐帧驱动：自动呼吸 + 鼠标拖动的增强。 -->
+      <svg class="bd-mirror-defs" aria-hidden="true" focusable="false">
+        <defs>
+          <filter id="bd-mirror-flow" x="-22%" y="-22%" width="144%" height="144%" color-interpolation-filters="sRGB">
+            <feTurbulence id="bd-mirror-noise" type="fractalNoise" baseFrequency="0.007 0.013" numOctaves="2" seed="7" result="noise" />
+            <feDisplacementMap id="bd-mirror-disp" in="SourceGraphic" in2="noise" scale="36" xChannelSelector="R" yChannelSelector="G" />
+            <feGaussianBlur stdDeviation="1.8" />
+          </filter>
+          <!-- 悬浮梦境光圈用的"飘忽扭曲"滤镜：把圆形边界与画面一起揉得随时被周围拉扯 -->
+          <filter id="bd-lens-wobble" x="-14%" y="-14%" width="128%" height="128%" color-interpolation-filters="sRGB">
+            <feTurbulence id="bd-lens-noise" type="fractalNoise" baseFrequency="0.012 0.018" numOctaves="2" seed="3" result="lensNoise" />
+            <feDisplacementMap id="bd-lens-disp" in="SourceGraphic" in2="lensNoise" scale="26" xChannelSelector="R" yChannelSelector="G" />
+          </filter>
+        </defs>
+      </svg>
+
       <!-- 墙组：房间（.blog-detail）铺满视口、不动；**缩放与俯仰作用在这一层**，
            所以调小的是"里面的两堵墙"，房间那个空间本身一直是满的。
            平铺模式下它就是一层普通容器（网格布局挂在它身上，和原来一模一样）。 -->
       <div class="bd-room">
       <!-- ── 左：正文面板（换篇时它整块交叉淡，位置不动）────────────────── -->
       <div ref="panelRef" class="bd-panel" :class="{ 'is-book': bookMode }">
+        <!-- 页边竖排编号（书的侧边那种小字）：只在常规详情里出现 -->
+        <span
+          v-if="marginNote && !isCorner && !isCoverView"
+          class="bd-margin"
+          aria-hidden="true"
+        >{{ marginNote }}</span>
         <div ref="scrollRef" class="bd-panel-inner" :class="{ 'is-book': bookMode }">
           <div ref="infoRef" class="bd-info" :class="{ 'is-book': bookMode }">
             <!-- 没有 Close 按钮（已按需求删掉）：退出的路是 —— 点封面以外的空白、Esc、
@@ -1631,7 +2237,14 @@ if (typeof window !== 'undefined') {
         <div class="bd-closezone" @click="close()"></div>
 
         <div ref="coverWrapRef" class="bd-cover">
-          <figure class="bd-media" :style="{ '--ratio': ratio }">
+          <figure
+            class="bd-media"
+            :style="{ '--ratio': ratio }"
+            @click="toggleFloral"
+            @pointerenter="onMirrorEnter"
+            @pointermove="onMirrorMove"
+            @pointerleave="onMirrorLeave"
+          >
             <!-- 这里**不放 skeleton-loader**：封面就是列表里那张已经解码好的图
                  （同一个 URL、缓存命中，实测第一帧就 ready），骨架屏纯属多余；
                  而且全局那条 .skeleton-loader 自带的 ::after 流光，只把底色改透明
@@ -1650,6 +2263,13 @@ if (typeof window !== 'undefined') {
                 decoding="async"
               >
             </div>
+
+            <!-- 透镜层：正文滚到椭圆下面时，让透过来的字有一层隔雾的模糊提亮 -->
+            <div class="bd-mirror-lens" aria-hidden="true"></div>
+
+            <!-- 3D 雾镜（Three.js）：接管后盖在 DOM 封面上（同一张贴图），
+                 CSS/SVG 的那套水波退居兜底 -->
+            <canvas ref="mirrorCanvasRef" class="bd-mirror-canvas" aria-hidden="true"></canvas>
 
           </figure>
         </div>
@@ -2194,7 +2814,50 @@ if (typeof window !== 'undefined') {
   opacity: 0;
 }
 
+/* ── 纸面质感：极淡的噪点 + 暗角，垫在正文下面当"纸" ─────────────────────
+   两层分开写：噪点用 SVG feTurbulence（本文件内嵌、零请求），暗角用
+   radial-gradient；都压在 .bd-panel-inner（z-index: 1）之下。 */
+.bd-panel::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.05;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.6'/%3E%3C/svg%3E");
+  background-size: 140px 140px;
+}
+
+.bd-panel::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse 120% 90% at 50% 36%, transparent 52%, rgba(0, 0, 0, 0.3) 100%);
+}
+
+/* ── 页边竖排编号：像书的侧边小字，压在左侧呼吸位里 ─────────────────── */
+.bd-margin {
+  position: absolute;
+  z-index: 1;
+  left: 18px;
+  top: calc(var(--bd-top) + 6px);
+  writing-mode: vertical-rl;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 9px;
+  letter-spacing: 0.34em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  opacity: 0.5;
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+}
+
 .bd-panel-inner {
+  position: relative;
+  z-index: 1; /* 压在地纸面噪点（.bd-panel::after）之上，字才不会被噪点糊 */
   height: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -2402,6 +3065,27 @@ if (typeof window !== 'undefined') {
   opacity: 1;
 }
 
+/* ── 逐行浮现（现在的正文出场）：每行从雾里浮上来 ─────────────────────
+   行 = 按 <br> 切出来的 block 级行块（见 wrapLineNodes）。必须是块级：
+   ① transform / filter 才能作用；② 行盒会环绕首字下沉的浮动首字
+   （inline-block 的内联原子盒会困住浮动、导致后续行不对齐）。 */
+:deep(.tw-line) {
+  display: block;
+  opacity: 0;
+  transform: translate3d(0, 0.4em, 0);
+  filter: blur(6px);
+  transition:
+    opacity 0.75s ease,
+    transform 0.9s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.9s ease;
+}
+
+:deep(.tw-line.is-on) {
+  opacity: 1;
+  transform: none;
+  filter: none;
+}
+
 /* 正文里的块（段落、图文块）整块先藏着，敲到它才放出来 ——
    否则缝在正文里的图会抢在文字前面出现。 */
 .bd-info.is-typing :deep(.blog-detail-content > *) {
@@ -2526,6 +3210,68 @@ if (typeof window !== 'undefined') {
   transform-origin: 0 0;
 }
 
+/* ── 落定后的"梦境边缘"（传说卡那种雾/墨粒感）──────────────────────────
+   落位后（.is-aura）：大图自身用椭圆 mask 羽化四边；再叠一圈**只在边缘可见**
+   的暗晕 + 噪点颗粒，极慢地游动、呼吸。飞出时由飞行层的雾化 mask 负责溶解，
+   两者接在同一口气里。只在桌面常规详情里挂（窄屏整屏背景不加）。 */
+@media (min-width: 1025px) {
+  .bd-media__inner.is-aura img {
+    -webkit-mask-image: radial-gradient(ellipse 97% 97% at 50% 50%, #000 70%, rgba(0, 0, 0, 0.82) 85%, transparent 100%);
+    mask-image: radial-gradient(ellipse 97% 97% at 50% 50%, #000 70%, rgba(0, 0, 0, 0.82) 85%, transparent 100%);
+  }
+
+  .bd-media__inner.is-aura::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    /* 边缘暗晕 + 噪点颗粒；中段透明，只有边上一圈露出来 */
+    background-image:
+      radial-gradient(ellipse 96% 96% at 50% 50%, transparent 58%, rgba(0, 0, 0, 0.34) 82%, rgba(0, 0, 0, 0.6) 98%, transparent 100%),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.85'/%3E%3C/svg%3E");
+    background-size: auto, 160px 160px;
+    -webkit-mask-image: radial-gradient(ellipse 94% 94% at 50% 50%, transparent 56%, #000 84%);
+    mask-image: radial-gradient(ellipse 94% 94% at 50% 50%, transparent 56%, #000 84%);
+    opacity: 0.5;
+    animation:
+      bd-aura-drift 22s linear infinite,
+      bd-aura-breathe 8s ease-in-out infinite;
+  }
+}
+
+/* 噪点沿对角线慢慢游动（雾气的"活"感都在这条上） */
+@keyframes bd-aura-drift {
+  to { background-position: 0 0, 160px 160px; }
+}
+
+/* 极慢的呼吸：边缘光晕在 0.5 ↔ 0.3 之间起伏 */
+@keyframes bd-aura-breathe {
+  50% { opacity: 0.3; }
+}
+
+/* 雾镜的呼吸起伏 */
+@keyframes bd-mirror-breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.022); }
+}
+
+.bd-mirror-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+/* 3D 雾镜画布默认收起（窄屏 / 不支持时不显示）；分栏媒体查询里才 display:block */
+.bd-mirror-canvas {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bd-media__inner.is-aura::after { animation: none; }
+  .bd-media__inner.is-aura { animation: none !important; }
+}
+
 /* ══ 窄屏：正文压在**封面背景**上 ════════════════════════════════════════
    和宽屏那套"左正文 / 右封面 + 封面从列表飞过来"是两条独立的路：
    窄屏先给完整正文，封面铺成**固定不滚的整屏背景**，上面压一层固定强度的暗幕、
@@ -2534,6 +3280,354 @@ if (typeof window !== 'undefined') {
    ⚠ 这套是**替换**掉原来的"左侧抽屉 + 边缘把手（点/拖拉出来）"那一套的：
      凡是还写着 --cover-open / --cover-w / is-cover-open / is-cover-dragging 的地方
      都已经跟着删干净了，别只把某一条改回去 —— 那套的驱动量已经不存在了。 */
+/* ── 桌面分栏：左 ECHOES 列表 / 右详情诗笺 ──────────────────────────────
+   列表在路由切换后仍挂载在下面（App.vue 的 echoFamily），覆盖层整层透明、
+   且**不吃左栏的指针事件** —— 左半边露出来的总览是可以直接交互的（滚轮、
+   点另一篇直接切过来）。墙角 / 封面视图 / 窄屏都走它们自己的老布局。 */
+@media (min-width: 1025px) {
+  /* 这一页的"纸"只属于右半边的诗笺：外层整页透明、脱离文档流，
+     左侧露出下面还挂着的 ECHOES 列表（见 App.vue 的 echoFamily）。 */
+  .blog-detail-page.is-split {
+    position: fixed;
+    inset: 0;
+    min-height: 0;
+    background: transparent;
+    pointer-events: none; /* 左栏的事件穿透给下面的 ECHOES 总览 */
+  }
+
+  .blog-detail:not(.is-corner):not(.is-coverview) {
+    background: transparent;
+    pointer-events: none;
+  }
+
+  /* 详情占右侧 2/3（左 1/3 是导航），内部再分两栏：
+     中间正文（1/3）+ 右侧梦境/封面（1/3），三等分。 */
+  .blog-detail:not(.is-corner):not(.is-coverview) .bd-room {
+    display: flex;
+    flex-direction: row;
+    width: 66.6667vw;
+    margin-left: auto;
+    padding-inline: 0;
+    background: var(--jb-bg, var(--bg));
+    border: 0;
+    box-shadow: none;
+    pointer-events: auto;
+  }
+
+  /* 右栏：梦境/封面列（1/3 宽）。默认展示完整 cover（平面），鼠标悬浮其上
+     才化入梦境；不再压在正文上。 */
+  .blog-detail:not(.is-corner):not(.is-coverview) .bd-right {
+    order: 2;
+    flex: 0 0 33.3333vw;
+    width: 33.3333vw;
+    height: 100%;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0; /* 封面整幅铺满整个右栏 */
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    overflow: hidden;
+    z-index: 3;
+    pointer-events: auto;
+  }
+
+  .blog-detail:not(.is-corner):not(.is-coverview) .bd-cover {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    overflow: hidden;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    pointer-events: none;
+  }
+
+  /* 题图浮层不吃事件（文字可穿透），但顶部空白仍是"点空白关闭"的热区 */
+  .blog-detail:not(.is-corner):not(.is-coverview) .bd-closezone {
+    pointer-events: auto;
+  }
+
+  /* 中间正文列：独立的滚动列，不再与梦境重叠 */
+  .blog-detail:not(.is-corner):not(.is-coverview) .bd-panel-inner {
+    padding: var(--bd-top) 28px 96px;
+  }
+
+  /* 右栏的封面：整幅平铺铺满右栏（不管比例，直接 cover 占满），
+     默认是干净的平面封面；鼠标悬浮时只有光标附近一圈显示梦境。 */
+  .blog-detail:not(.is-corner):not(.is-coverview) .bd-media {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    width: 100%;
+    height: 100%;
+    aspect-ratio: auto;
+    max-width: none;
+    max-height: none;
+    overflow: hidden;
+    border: 0;
+    box-shadow: none;
+    background: transparent;
+    pointer-events: auto;
+  }
+
+  .blog-detail:not(.is-corner):not(.is-coverview) .bd-media::after {
+    display: none; /* 其它画面隐藏：只留光标那圈椭圆梦境 */
+  }
+
+  /* 默认右栏不显示任何画面（只留底色）；只有鼠标所在的那圈里才显现 */
+  .blog-detail:not(.is-corner):not(.is-coverview) .bd-media__inner img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0;
+    transition: opacity 0.3s ease;
+  }
+
+  /* 悬浮梦境（无 WebGL 兜底）：圆形 mask 常驻，hover 只切 opacity + 水波滤镜 */
+  .blog-detail:not(.is-corner):not(.is-coverview) .bd-media.is-dream-hover:not(.is-mirror3d) .bd-media__inner img {
+    opacity: 1;
+    filter: url(#bd-mirror-flow) brightness(0.92);
+  }
+
+  .blog-detail:not(.is-corner):not(.is-coverview) .bd-media:not(.is-mirror3d) .bd-media__inner img {
+    -webkit-mask-image: radial-gradient(
+      circle clamp(105px, 18vh, 190px) at var(--mx, 50%) var(--my, 50%),
+      #000 44%,
+      rgba(0, 0, 0, 0.6) 74%,
+      transparent 100%
+    );
+    mask-image: radial-gradient(
+      circle clamp(105px, 18vh, 190px) at var(--mx, 50%) var(--my, 50%),
+      #000 44%,
+      rgba(0, 0, 0, 0.6) 74%,
+      transparent 100%
+    );
+  }
+
+  .blog-detail:not(.is-corner):not(.is-coverview) .bd-media.is-dream-hover:not(.is-mirror3d) .bd-media__inner.is-aura {
+    animation: bd-mirror-breathe 7.5s ease-in-out infinite;
+  }
+
+  /* 旧的 aura 羽化 mask / 噪点圈在分栏里让位给雾镜效果 */
+  .blog-detail:not(.is-corner):not(.is-coverview) .bd-media__inner.is-aura img {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
+  .blog-detail:not(.is-corner):not(.is-coverview) .bd-media__inner.is-aura::after {
+    display: none;
+  }
+
+  /* ── 3D 雾镜（Three.js canvas，见 composables/useMirror3D.js）──────────
+     接管后关掉 CSS/SVG 那套 2D 效果：水波、羽化边、椭圆形状、指针高光
+     全在 shader 里；DOM 封面退居幕后（同一张贴图在 canvas 里）。 */
+  .bd-mirror-lens {
+    display: none;
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    border-radius: 50%;
+    opacity: var(--overlap, 0);
+    -webkit-backdrop-filter: blur(1.6px) brightness(1.3) saturate(1.2) contrast(1.04);
+    backdrop-filter: blur(1.6px) brightness(1.3) saturate(1.2) contrast(1.04);
+    -webkit-mask-image: radial-gradient(ellipse 94% 92% at 50% 50%, #000 55%, transparent 100%);
+    mask-image: radial-gradient(ellipse 94% 92% at 50% 50%, #000 55%, transparent 100%);
+  }
+
+  .bd-mirror-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  .blog-detail:not(.is-corner):not(.is-coverview) .bd-media.is-mirror3d {
+    /* 悬浮光圈的飘忽扭曲：对整块应用 SVG 置换滤镜，圆周边界与画面一起被周围拉扯 */
+    filter: url(#bd-lens-wobble);
+    -webkit-mask-image: none;
+    mask-image: none;
+    border-radius: 0;
+    background: transparent;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  /* 3D 梦境画布：画面本身是竖直大椭圆（shader 羽化边），这里再叠一层
+     跟随鼠标的圆形 mask —— mask **常驻**（不随 hover 类增删），所以移出时
+     只是 opacity 淡出，绝不会有一帧露出完整/未遮罩的画像。
+     边缘经父级 wobble 置换后变成被周围拉扯的飘忽圆周。 */
+  .blog-detail:not(.is-corner):not(.is-coverview) .bd-media.is-mirror3d .bd-mirror-canvas {
+    opacity: 0;
+    filter: blur(1.4px); /* 边缘与画面更柔更雾 */
+    transition: opacity 0.3s ease;
+    -webkit-mask-image: radial-gradient(
+      circle clamp(105px, 18vh, 190px) at var(--mx, 50%) var(--my, 50%),
+      #000 44%,
+      rgba(0, 0, 0, 0.6) 74%,
+      transparent 100%
+    );
+    mask-image: radial-gradient(
+      circle clamp(105px, 18vh, 190px) at var(--mx, 50%) var(--my, 50%),
+      #000 44%,
+      rgba(0, 0, 0, 0.6) 74%,
+      transparent 100%
+    );
+  }
+
+  .blog-detail:not(.is-corner):not(.is-coverview) .bd-media.is-mirror3d.is-dream-hover .bd-mirror-canvas {
+    opacity: 1;
+  }
+
+  .blog-detail:not(.is-corner):not(.is-coverview) .bd-media.is-mirror3d::after {
+    display: none; /* 指针高光在 shader 里 */
+  }
+
+  /* 中间正文列：吃剩余宽度，独立滚动 */
+  .blog-detail:not(.is-corner):not(.is-coverview) .bd-panel {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 100%;
+    min-height: 0;
+    background: var(--jb-bg, var(--bg));
+    border-right: 0;
+  }
+
+  /* 换篇交叉淡的旧正文替身：底色同样统一 */
+  .blog-detail:not(.is-corner):not(.is-coverview) .bd-out {
+    background: var(--jb-bg, var(--bg));
+  }
+
+  /* 纸面噪点（::before）会让右半边的底比左侧亮一点、暗角（::after）会在中线
+     那侧压出暗边 —— 分栏时两层都关掉，左右就是同一块纯底色（--jb-bg）。 */
+  .blog-detail:not(.is-corner):not(.is-coverview) .bd-panel::before,
+  .blog-detail:not(.is-corner):not(.is-coverview) .bd-panel::after {
+    display: none;
+  }
+
+  /* 书页阅读模式的"纸"也是正文背景：统一成同一块底色，纸边线去掉 */
+  .blog-detail:not(.is-corner):not(.is-coverview) :deep(.bd-book__paper),
+  .blog-detail:not(.is-corner):not(.is-coverview) :deep(.bd-book__under),
+  .blog-detail:not(.is-corner):not(.is-coverview) :deep(.bd-book__leaf) {
+    background: var(--jb-bg, var(--bg));
+  }
+
+  .blog-detail:not(.is-corner):not(.is-coverview) :deep(.bd-book__paper) {
+    border-color: transparent;
+  }
+}
+
+/* ── 切换字体的过渡：整列文字先化进雾里（换字体发生在隐去的中段）再凝回 ── */
+.blog-detail.is-font-switching .bd-panel-inner,
+.blog-detail.is-font-switching .bd-margin {
+  animation: bd-font-morph 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes bd-font-morph {
+  0% { opacity: 1; filter: blur(0); transform: translate3d(0, 0, 0); }
+  30% { opacity: 0.06; filter: blur(10px); transform: translate3d(0, 6px, 0); }
+  50% { opacity: 0.06; filter: blur(10px); transform: translate3d(0, 6px, 0); }
+  100% { opacity: 1; filter: blur(0); transform: translate3d(0, 0, 0); }
+}
+
+/* ── 花体模式（默认开，点梦境椭圆切回原字体）───────────────────────────
+   正文 / 日期(meta) / 标签 / 详情页脚全部用 Dancing Script；摘掉 is-floral 后
+   一切回到原来的 Poppins / JetBrains Mono / Oswald（正文基础样式在 main.css）。 */
+.blog-detail.is-floral :deep(.blog-detail-content) {
+  font-family: 'Dancing Script', var(--font-body);
+  font-size: 1.4rem;
+  line-height: 1.72;
+}
+
+/* 标题也在花体范围内（Oswald → Dancing Script）；封面视图 / 墙角视图除外
+   （那两个模式标题有自己的字体切换/排版）。Dancing Script 字高较饱满，比 Pinyon 收一档。 */
+.blog-detail.is-floral:not(.is-coverview):not(.is-corner) .blog-detail-title {
+  font-family: 'Dancing Script', var(--font-body);
+  font-size: clamp(2.3rem, 4.6vw, 4rem);
+  font-weight: 400;
+  line-height: 1.15;
+  letter-spacing: 0.01em;
+}
+
+.blog-detail.is-floral:not(.is-coverview):not(.is-corner) .bd-info.is-book > .blog-detail-title {
+  font-size: clamp(1.7rem, 2.9vw, 2.5rem);
+  line-height: 1.15;
+}
+
+.blog-detail.is-floral .blog-meta .blog-date,
+.blog-detail.is-floral .blog-meta .bd-tag,
+.blog-detail.is-floral .blog-meta .bd-cover-credit {
+  font-family: 'Dancing Script', var(--font-body);
+  font-size: 0.95rem;
+  letter-spacing: 0.03em;
+}
+
+.blog-detail.is-floral .blog-meta .bd-cover-credit__arrow {
+  font-family: var(--font-body);
+}
+
+.blog-detail.is-floral .blog-tags__label,
+.blog-detail.is-floral .blog-tag {
+  font-family: 'Dancing Script', var(--font-body);
+  font-size: 1.05rem;
+  letter-spacing: 0.03em;
+}
+
+/* 详情页底部的 compact 页脚（AppFooter）也在花体范围内 */
+.blog-detail.is-floral .bd-panel-inner :deep(.site-footer__wordmark),
+.blog-detail.is-floral .bd-panel-inner :deep(.site-footer__slogan),
+.blog-detail.is-floral .bd-panel-inner :deep(.site-footer__legal) {
+  font-family: 'Dancing Script', var(--font-body);
+  letter-spacing: 0.04em;
+  text-transform: none;
+}
+
+.blog-detail.is-floral .bd-panel-inner :deep(.site-footer__wordmark) {
+  font-size: 1.35rem;
+}
+
+.blog-detail.is-floral .bd-panel-inner :deep(.site-footer__slogan),
+.blog-detail.is-floral .bd-panel-inner :deep(.site-footer__legal) {
+  font-size: 0.95rem;
+}
+
+/* 统一花体：详情里其它零星的文字件（页边竖排编号、书页模式的页码与翻页键、
+   正文里若有的小标题 / 引用）也一并换成 Dancing Script，不再夹杂 mono 字体。 */
+.blog-detail.is-floral .bd-margin {
+  font-family: 'Dancing Script', var(--font-body);
+  font-size: 0.95rem;
+  letter-spacing: 0.18em;
+}
+
+.blog-detail.is-floral :deep(.bd-book__stamp),
+.blog-detail.is-floral :deep(.bd-book__btn) {
+  font-family: 'Dancing Script', var(--font-body);
+  letter-spacing: 0.06em;
+}
+
+.blog-detail.is-floral :deep(.bd-book__stamp) {
+  font-size: 0.85rem;
+  letter-spacing: 0.1em;
+}
+
+.blog-detail.is-floral :deep(.bd-book__btn) {
+  font-size: 0.95rem;
+}
+
+.blog-detail.is-floral :deep(.blog-detail-content h2),
+.blog-detail.is-floral :deep(.blog-detail-content blockquote) {
+  font-family: 'Dancing Script', var(--font-body);
+}
+
 @media (max-width: 1024px) {
   .blog-detail {
     --bd-top: 0px;
@@ -2570,6 +3664,11 @@ if (typeof window !== 'undefined') {
      中间那几行会被它压住字头。46 = 键 28 + 18 的间隙。 */
   .bd-panel-inner {
     padding: 104px 24px 96px 46px;
+  }
+
+  /* 窄屏左缘是固定的小键列，放不下竖排编号 */
+  .bd-margin {
+    display: none;
   }
 
   .bd-out {

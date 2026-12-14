@@ -1460,6 +1460,8 @@
         }
 
         .blog-detail-content {
+            /* 基础（原字体）：Poppins 继承自 body。ECHOES 详情默认的花体由
+               .blog-detail.is-floral 覆盖（点梦境椭圆切回这里）。 */
             font-size: 1.125rem;
             color: var(--text-secondary);
         }
@@ -1482,6 +1484,21 @@
             margin: 32px 0;
             font-style: italic;
             color: var(--text-primary);
+        }
+
+        /* ── 暗房显影：正文图片先待在模糊 + 偏暗里（JS 挂 .bd-dev），
+           滚进视口后加 .is-in，慢慢显影成清晰原图 ─────────────────────── */
+        .blog-detail-content img.bd-dev {
+            opacity: 0.4;
+            filter: blur(14px) brightness(0.6) saturate(0.85);
+            transform: scale(1.014);
+            transition: opacity 1.15s ease, filter 1.25s ease, transform 1.25s ease;
+        }
+
+        .blog-detail-content img.bd-dev.is-in {
+            opacity: 1;
+            filter: blur(0) brightness(1) saturate(1);
+            transform: scale(1);
         }
 
         /* ===== 正文照片排版：masonry / justified / collage / bento / text+photo ===== */

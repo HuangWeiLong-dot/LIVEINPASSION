@@ -50,6 +50,26 @@ const activeIndex = ref(0);
 const progress = ref(0);
 const dragging = ref(false);
 const opening = ref(false);
+// 当前"飞进右侧详情"的那一篇（slug）：左栏里它那一格封面要一直空着 —— 滚轮/
+// 方向键滚动总览时帧节点会被重建，DOM 类标记会丢、封面就"复活"了；状态放这里
+// 才能保证"没了就是没了"，只有切换另一篇或回到列表才恢复。
+const awaySlug = ref('');
+// 刚刚从详情里"回归原位"的那一篇：模板给它挂 is-returning 播一次雾化浮现。
+const returningSlug = ref('');
+let returningTimer = 0;
+
+// LOOKBACK 轨道：awaySlug 变化会增删一张卡（循环周期变了）—— 等 DOM 更新后
+// 按实际的新宽度/新周期重新量一遍，轨道才不会跳到旧位置。
+watch(awaySlug, async () => {
+  if (viewMode.value !== 'lookback') return;
+  await nextTick();
+  measure();
+  readCards();
+  syncTarget();
+  // 重新插进来的那张卡是新的 <img>（只有 data-src）：补挂懒加载观察器，否则它
+  // 没有 src 可显示 —— 回归时会缺一张图。
+  observeCovers();
+});
 // 页面是否处于激活态（keep-alive 离开时不跑世界视图的逐帧循环）
 const pageActive = ref(false);
 
@@ -221,8 +241,13 @@ const tlMarks = computed(() => {
 });
 const loopCards = computed(() => {
   const out = [];
+  // 被抽走（在右侧详情里）的那一篇不在左侧导航里 —— 三份循环里都跳过它，
+  // 其余卡片顺次合拢；切换另一篇/回到列表时它自动回到原位。
+  const list = blogPosts
+    .map((post, i) => ({ post, i }))
+    .filter((x) => !(awaySlug.value && x.post.slug === awaySlug.value));
   for (let c = 0; c < LOOP_COPIES; c += 1) {
-    blogPosts.forEach((post, i) => out.push({ post, i, key: `${c}-${post.slug ?? i}` }));
+    list.forEach(({ post, i }) => out.push({ post, i, key: `${c}-${post.slug ?? i}` }));
   }
   return out;
 });
@@ -296,22 +321,52 @@ const archiveWorks = computed(() => {
 });
 
 const archiveIndex = ref(0);
+
+// "抽走"逻辑：awaySlug 对应的那一篇在详情里 —— 它不在左侧导航中存在（不占位），
+// 其余作品顺次合拢；切换另一篇时它回到原位，新的一篇被抽走。
+function isAway(work) {
+  return Boolean(awaySlug.value) && work?.slug === awaySlug.value;
+}
+
+// 导航的焦点下标：如果 archiveIndex 正好指着被抽走的那篇，顺位落到它的下一位
+// （没有下一位就上一位）—— 中心始终是一张"还在导航里"的封面。
+function navCenterIndex() {
+  const list = archiveWorks.value;
+  if (!list.length) return 0;
+  let i = Math.max(0, Math.min(list.length - 1, archiveIndex.value));
+  if (isAway(list[i])) {
+    if (i + 1 < list.length) i += 1;
+    else if (i - 1 >= 0) i -= 1;
+  }
+  return i;
+}
+
 // 当前项上下的邻居：做成竖向预览框（参考站中图上下会露出前后作品）。
-// 只渲染 active 前后各 2 篇，51 篇全渲染会白白拉一堆图。
+// 只渲染 active 前后各 2 篇；被抽走的那篇跳过（不占位，其余顺次合拢 ——
+// .ba-frame 自带 transform 过渡，合拢就是滑过来的）。
 const archiveFrames = computed(() => {
   const list = archiveWorks.value;
   const n = list.length;
   if (!n) return [];
-  const from = Math.max(0, archiveIndex.value - 2);
-  const to = Math.min(n, archiveIndex.value + 3);
+  const center = navCenterIndex();
   const out = [];
-  for (let i = from; i < to; i += 1) {
-    out.push({ work: list[i], no: i, d: i - archiveIndex.value });
+  let before = 0;
+  for (let i = center - 1; i >= 0 && before < 2; i -= 1) {
+    if (isAway(list[i])) continue;
+    out.unshift({ work: list[i], no: i, d: -(before + 1) });
+    before += 1;
+  }
+  out.push({ work: list[center], no: center, d: 0 });
+  let after = 0;
+  for (let i = center + 1; i < n && after < 2; i += 1) {
+    if (isAway(list[i])) continue;
+    out.push({ work: list[i], no: i, d: after + 1 });
+    after += 1;
   }
   return out;
 });
 
-const activeWork = computed(() => archiveWorks.value[archiveIndex.value] || null);
+const activeWork = computed(() => archiveWorks.value[navCenterIndex()] || null);
 
 // 当前是往上翻还是往下翻：左右两栏的信息跟着这个方向滚，而不是原地换字。
 const archiveDir = ref(1);
@@ -321,16 +376,37 @@ const archiveDir = ref(1);
 const archiveIndexWindow = computed(() => {
   const list = archiveWorks.value;
   const n = list.length;
-  const span = 21;
   if (!n) return [];
-  let start = Math.max(0, archiveIndex.value - 10);
-  let end = Math.min(n, start + span);
-  if (end - start < span) start = Math.max(0, end - span);
-  return list.slice(start, end).map((w, k) => ({
-    work: w,
-    no: start + k,
-    d: start + k - archiveIndex.value,
-  }));
+  const center = navCenterIndex();
+  const out = [];
+  let before = 0;
+  for (let i = center - 1; i >= 0 && before < 10; i -= 1) {
+    if (isAway(list[i])) continue;
+    out.unshift({ work: list[i], no: i, d: -(before + 1) });
+    before += 1;
+  }
+  out.push({ work: list[center], no: center, d: 0 });
+  let after = 0;
+  for (let i = center + 1; i < n && after < 10; i += 1) {
+    if (isAway(list[i])) continue;
+    out.push({ work: list[i], no: i, d: after + 1 });
+    after += 1;
+  }
+  return out;
+});
+
+// 进度读数（右下角）：总数/位置都按"导航里实际还在的作品"算（被抽走的那篇不算）。
+const archiveProgress = computed(() => {
+  const list = archiveWorks.value;
+  const center = navCenterIndex();
+  let total = 0;
+  let cur = 0;
+  for (let i = 0; i < list.length; i += 1) {
+    if (isAway(list[i])) continue;
+    total += 1;
+    if (i <= center) cur += 1;
+  }
+  return { cur, total };
 });
 
 // 离中心越远越淡；中心那一行全亮。
@@ -340,16 +416,27 @@ function railOpacity(d) {
 }
 
 function setArchiveIndex(i) {
-  const n = archiveWorks.value.length;
+  const list = archiveWorks.value;
+  const n = list.length;
   if (!n) return;
-  const next = Math.max(0, Math.min(n - 1, i));
+  let next = Math.max(0, Math.min(n - 1, i));
+  // 目标正好是被抽走的那篇：不在导航里 —— 朝同一方向再跨一格（到边界就反向）。
+  if (isAway(list[next])) {
+    const dir = next >= archiveIndex.value ? 1 : -1;
+    const cand = next + dir;
+    const back = next - dir;
+    if (cand >= 0 && cand < n && !isAway(list[cand])) next = cand;
+    else if (back >= 0 && back < n && !isAway(list[back])) next = back;
+    else return;
+  }
   if (next === archiveIndex.value) return;
   archiveDir.value = next > archiveIndex.value ? 1 : -1;
   archiveIndex.value = next;
 }
 
 function stepArchive(dir) {
-  setArchiveIndex(archiveIndex.value + dir);
+  // 以"当前可见的中心"为基准步进（archiveIndex 可能正指着被抽走的那篇）
+  setArchiveIndex(navCenterIndex() + dir);
 }
 
 // 滚轮翻页。窗口已经锁死不能滚动，滚轮在这里只负责换上一篇/下一篇；
@@ -533,6 +620,17 @@ function listStageBg() {
 function openPost(post, el = null, query = null, instant = false) {
   if (opening.value || !post) return;
   opening.value = true;
+  // 这一篇的封面从这一刻起被"抽出"导航（其余封面顺次合拢）；上一篇若还在
+  // 详情里，它回到原来的位置并播一次雾化回归。中断的分支会把它复位。
+  const prevAway = awaySlug.value;
+  awaySlug.value = post.slug;
+  if (prevAway && prevAway !== post.slug) {
+    returningSlug.value = prevAway;
+    clearTimeout(returningTimer);
+    returningTimer = window.setTimeout(() => {
+      if (returningSlug.value === prevAway) returningSlug.value = '';
+    }, 760);
+  }
   // 过渡的第一拍：**除这张卡片之外全部渐隐**（header、字标、页脚条、悬浮件，
   // 以及轨道上其余卡片）。这里只负责在点击的这一刻把幕布挂上；
   // 视觉规则分两处：列表自己那几个块在 BlogDetailView，站点固定件在 App.vue
@@ -572,10 +670,12 @@ function openPost(post, el = null, query = null, instant = false) {
         stageBg: listStageBg(),
         sourceEl: clicked,
         sourceSlug: post.slug,
+        dissolve: true,
       });
     }
     if (flightStarted) {
-      // 封面已经由飞行层接管：列表里那一格把图藏掉，整格跟着幕布一起淡出。
+      // 封面已经由飞行层接管：给被点的这一格挂上飞行标记（幕布规则用），
+      // 同时它马上会因为 awaySlug 从导航里被抽走（模板按 slug 过滤）。
       clicked.classList.add('is-flying', 'is-flight-source');
       // 列表淡出的 240ms 里先轻微起势 —— 点下去就有东西在动，不再"愣一下"。
       // 后面的 fly 会从当前矩形接着走，不会跳。
@@ -632,9 +732,11 @@ function openPost(post, el = null, query = null, instant = false) {
       // ⚠ 用 route.name 而不是 route.path：GitHub Pages 会把 /echoes 变成
       //   /echoes/（目录尾斜杠），直接比字符串会让这里永远成立 —— 飞行层起来了、
       //   路由却不跳，封面就停在屏幕上。
-      if (route.name !== 'echoes') {
+      // /echoes/:slug 也放行：分栏布局里左栏是可以交互的，直接点另一篇就是切篇。
+      if (route.name !== 'echoes' && route.name !== 'echo-detail') {
         setCoverCurtain(false);
         hideCoverFlight();
+        awaySlug.value = '';
         opening.value = false;
         return;
       }
@@ -642,7 +744,7 @@ function openPost(post, el = null, query = null, instant = false) {
       skipNextPageTransition();
       router
         .push({ name: 'echo-detail', params: { slug: post.slug }, ...(query ? { query } : {}) })
-        .catch(() => {})
+        .catch(() => { awaySlug.value = ''; })
         .finally(() => { opening.value = false; });
     }, TAKEOVER_MS);
     return;
@@ -653,10 +755,13 @@ function openPost(post, el = null, query = null, instant = false) {
   clearTimeout(holdTimer);
   holdTimer = window.setTimeout(() => {
     // 这 240ms 里用户已经从别处离开了这页：收掉飞行层，别再把他拽回详情
-    // 同样按 route.name 判断（/echoes/ 的尾斜杠见上面那条注释）。
-    if (route.name !== 'echoes' || (flightStarted && !isCoverFlightActive())) {
+    // 同样按 route.name 判断（/echoes/ 的尾斜杠见上面那条注释）；
+    // /echoes/:slug 同样放行 —— 从分栏左栏点另一篇 = 在详情之间切篇。
+    if ((route.name !== 'echoes' && route.name !== 'echo-detail')
+      || (flightStarted && !isCoverFlightActive())) {
       hideCoverFlight();
       setCoverCurtain(false);
+      awaySlug.value = '';
       opening.value = false;
       return;
     }
@@ -664,7 +769,7 @@ function openPost(post, el = null, query = null, instant = false) {
     router
       .push({ name: 'echo-detail', params: { slug: post.slug }, ...(query ? { query } : {}) })
       // 导航被守卫拦下 / 失败：飞行层不能留在列表上
-      .catch(() => { hideCoverFlight(); })
+      .catch(() => { hideCoverFlight(); awaySlug.value = ''; })
       .finally(() => { opening.value = false; });
   }, TAKEOVER_MS);
 }
@@ -1836,11 +1941,43 @@ function flightTargetFor(slug) {
 watch(
   () => route.name,
   async () => {
+    // 进详情：这一页收进左半区（App.vue 挂 is-under-split），宽度、卡片尺寸
+    // 都变了 —— 等 DOM 更新后按新宽度重排一次，露出来时就是"适应过的"样子。
+    // ⚠ 来源格上的 is-flying / is-flight-source **故意保留**：封面已经飞进右侧
+    //   诗笺，左栏那格就该留一个空位（"它飞走了"）。返程路由 watcher 会清掉
+    //   标记并把图接回来。
+    if (route.name === 'echo-detail') {
+      await nextTick();
+      measure();
+      readCards();
+      syncTarget();
+      // 分栏宽度的过渡要 0.85s 才走完；LOOKBACK 的卡片是按实测宽度摆位的，
+      // 等过渡结束再按最终宽度重排一次，不然卡片量到的是动画中段的半成品。
+      window.setTimeout(() => {
+        if (route.name !== 'echo-detail') return;
+        measure();
+        readCards();
+        syncTarget();
+      }, 900);
+      return;
+    }
     // path 在 Pages 上可能是 /echoes/，用 name 判断更稳。
-    if (route.name !== 'echoes') return;
+    if (route.name !== 'echoes') {
+      awaySlug.value = ''; // 离开 ECHOES 家族：空位全部恢复
+      return;
+    }
+    awaySlug.value = ''; // 回到列表：空位全部恢复
+    // 回到列表先撤幕布：列表现在"常驻不卸载"，onActivated / activate() 不会再跑，
+    // 幕布类（html/.shell 上的 bd-taking-cover）如果没人摘，列表和头部会一直藏着 ——
+    // 表现就是"飞行回来之后 echoes 页面不显示了"。
+    setCoverCurtain(false);
     // 不是从详情返回的飞行：可能是上一次点击被中断留下的残影，直接收掉。
     if (!consumeReturningFromDetail()) {
       if (isCoverFlightActive()) hideCoverFlight();
+      // 不管怎么回来的（浏览器后退 / 点导航），都把"飞走了"的空位补回图 ——
+      // 列表现在不卸载，onActivated 不会再跑，必须在这里收尾。
+      document.querySelectorAll('.is-flying, .is-flight-source')
+        .forEach((el) => el.classList.remove('is-flying', 'is-flight-source'));
       return;
     }
     const slug = getCoverFlightSlug();
@@ -1849,6 +1986,13 @@ watch(
     const willLand = isCoverFlightActive();
 
     await nextTick(); // 等列表的 DOM 真的回到文档里，再去找元素
+
+    // 从分栏的左半区回到整屏：宽度、卡片尺寸都变了，先按新布局重量一遍
+    // （落点矩形就是在这之后量的，否则封面会飞回"分栏时"的旧位置）。
+    measure();
+    readCards();
+    syncTarget();
+    if (viewMode.value === 'lookback') observeCovers();
 
     // 先清掉上一趟的标记，再给这一趟的目标挂上（图先藏起来，等飞行层落地）
     document.querySelectorAll('.is-flying, .is-flight-source').forEach((el) => {
@@ -1898,9 +2042,25 @@ watch(
             // 飞行层跟着暗到同一档，落地再交还时亮度不变。
             opacity: Number(getComputedStyle(target).opacity) || 1,
             onComplete: () => {
-              // 同一帧：交还飞行层 + 交还落点格的图
-              hideCoverFlight();
-              target.classList.remove('is-flying', 'is-flight-target');
+              // 同一张图的交接：等落点格的图解码就绪再收起飞行层（同一帧交还）。
+              // 落点格刚因 awaySlug 清空重新渲染过，直接交还可能闪一帧空白。
+              const imgs = [...target.querySelectorAll('img')];
+              const handBack = () => {
+                hideCoverFlight();
+                target.classList.remove('is-flying', 'is-flight-target');
+              };
+              if (!imgs.length || imgs.every((im) => im.complete && im.naturalWidth)) {
+                handBack();
+                return;
+              }
+              let handed = false;
+              const once = () => {
+                if (handed) return;
+                handed = true;
+                handBack();
+              };
+              imgs.forEach((im) => im.addEventListener('load', once, { once: true }));
+              window.setTimeout(once, 300); // 兜底：图坏了也别把飞行层留在屏幕上
             },
           });
         } else {
@@ -2104,6 +2264,10 @@ function onVisibility() {
             v-for="card in loopCards"
             :key="card.key"
             class="jb-card"
+            :class="{
+              'is-away': card.post.slug === awaySlug,
+              'is-returning': card.post.slug === returningSlug,
+            }"
             :data-post-index="card.i"
             tabindex="0"
             @click="onCardActivate(card.post, $event)"
@@ -2282,7 +2446,11 @@ function onVisibility() {
                 :key="f.work.slug"
                 type="button"
                 class="ba-frame"
-                :class="{ 'is-active': f.d === 0 }"
+                :class="{
+                  'is-active': f.d === 0,
+                  'is-away': f.work.slug === awaySlug,
+                  'is-returning': f.work.slug === returningSlug,
+                }"
                 :data-slug="f.work.slug"
                 :style="{ '--d': String(f.d), '--s': f.d === 0 ? 1 : 0.86, zIndex: 10 - Math.abs(f.d) }"
                 :aria-label="f.d === 0 ? `打开 ${f.work.cardTitle}` : `切换到 ${f.work.cardTitle}`"
@@ -2297,7 +2465,6 @@ function onVisibility() {
                   crossorigin="anonymous"
                 />
                 <span v-else class="ba-frame__blank">{{ pad(f.work.globalIndex) }}</span>
-                <span v-if="f.d === 0" class="ba-frame__hint">VIEW ↗</span>
               </button>
             </div>
 
@@ -2341,10 +2508,10 @@ function onVisibility() {
         <p v-else class="ba-empty">No entries match.</p>
 
         <!-- 右下：进度（参考站那枚 02 / 24） -->
-        <div v-if="archiveWorks.length" class="ba-progress">
-          {{ String(archiveWorks.length - archiveIndex).padStart(2, '0') }}
+        <div v-if="archiveProgress.total" class="ba-progress">
+          {{ String(archiveProgress.cur).padStart(2, '0') }}
           <span>/</span>
-          {{ String(archiveWorks.length).padStart(2, '0') }}
+          {{ String(archiveProgress.total).padStart(2, '0') }}
         </div>
       </div>
     </section>
@@ -2487,6 +2654,97 @@ function onVisibility() {
      这里只是首帧还没量到时的兜底 —— 字标缩成一行后跟着调小。 */
   --jb-rail: 200px;
   --ease-out-expo: cubic-bezier(0.19, 1, 0.22, 1);
+}
+
+/* 切换回归：旧的"飞走"封面从雾里浮回原来的格子 */
+@keyframes ba-cover-return {
+  from {
+    opacity: 0;
+    filter: blur(10px);
+    transform: scale(1.06);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: scale(1);
+  }
+}
+
+/* ── 详情打开时：这一页收进左半区（"适应过后的 ECHOES"）─────────────────
+   宽度 = 视口 − 右侧诗笺（64vw，封顶 1040px，和 BlogDetailView 的
+   .bd-room 保持一致）。卡片按左栏重新给尺寸；路由 watcher 会补一次
+   measure()/readCards() 重排。
+   ⚠ 过渡（transition）只写在"进入分栏"的状态上：去程平滑收拢（整页往左移、
+   变窄成导航栏），返程没有过渡、宽度瞬间还原 —— 封面返程落点就是按
+   还原后的整屏布局量的，不能还在动画里。 */
+.blogs-lookback-page .ba-archive {
+  right: auto;
+  width: 100vw;
+}
+
+@media (min-width: 1025px) {
+  main.blogs-lookback-page.is-under-split {
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    /* 左 36vw / 右 64vw（和 BlogDetailView 的 .bd-room 对齐，无上限） */
+    width: 33.3333vw;
+    min-height: 0;
+    overflow: hidden;
+    transition: width 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  main.blogs-lookback-page.is-under-split .jb-stage {
+    --jb-card-w: 17vw;
+    --jb-side: 2vw;
+  }
+
+  /* ARCHIVE 总览是 position: fixed 的独立层（不收外层宽度）：分栏时把它收进左栏。
+     左栏只留中间那一列封面（序号列与右信息栏都收掉），两栏等宽边距，
+     保证 cover 在左半区里水平居中。 */
+  main.blogs-lookback-page.is-under-split .ba-archive {
+    left: 0;
+    right: auto;
+    width: 33.3333vw;
+    transition: width 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  main.blogs-lookback-page.is-under-split .ba-slug {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  main.blogs-lookback-page.is-under-split .ba-idx,
+  main.blogs-lookback-page.is-under-split .ba-info {
+    display: none;
+  }
+
+  main.blogs-lookback-page.is-under-split .ba-stage {
+    padding: max(88px, calc(var(--ba-nav-bottom, 84px) + 14px)) 22px 26px;
+  }
+
+  /* "封面飞走了"：来源格只把图藏掉、槽位留着 —— 左栏读起来就是这篇的
+     封面已经离开总览、飞进了右侧诗笺。`.is-away` 是按 slug 绑定的持久状态
+     （滚动重建节点也不复活），`.is-flying` 是切换瞬间的旧类，两者并列兜着。
+     返程/切换时由状态与路由 watcher 统一恢复。 */
+  main.blogs-lookback-page.is-under-split .ba-frame.is-flying img,
+  main.blogs-lookback-page.is-under-split .ba-frame.is-away img,
+  main.blogs-lookback-page.is-under-split .jb-card.is-flying .jb-media img,
+  main.blogs-lookback-page.is-under-split .jb-card.is-away .jb-media img {
+    opacity: 0;
+  }
+
+  /* 切换回归：上一段"飞走"的封面回到原来的格子 —— 从雾里浮回来 */
+  main.blogs-lookback-page.is-under-split .ba-frame.is-returning img,
+  main.blogs-lookback-page.is-under-split .jb-card.is-returning .jb-media img {
+    animation: ba-cover-return 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  /* 字标跟着左栏收一档，不然 8.4rem 的 ECHOES 会被左栏裁掉 */
+  main.blogs-lookback-page.is-under-split .jb-wm-title {
+    font-size: clamp(2.2rem, 6vw, 4.2rem);
+  }
 }
 
 /* 极淡的颗粒：整块纯黑会显得很平（旧站是 noise.png 逐帧抖动，这里静态一层就够） */
@@ -3543,20 +3801,6 @@ function onVisibility() {
   outline: 1px solid var(--jb-fg);
   outline-offset: 3px;
 }
-.ba-frame__hint {
-  position: absolute;
-  right: 14px;
-  bottom: 12px;
-  font-family: 'Space Mono', ui-monospace, monospace;
-  font-size: 9px;
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.75);
-  opacity: 0;
-  transition: opacity 0.25s ease;
-}
-.ba-frame.is-active:hover .ba-frame__hint,
-.ba-frame.is-active:focus-visible .ba-frame__hint { opacity: 1; }
 
 /* 点开一篇时沿用 LOOKBACK 的幕布：除被点的那张照片外全部渐隐，
    照片本身不动，交给详情页的封面 FLIP 从它的真实矩形接手。
@@ -3584,6 +3828,18 @@ function onVisibility() {
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.24s ease;
+}
+
+/* 切换回归中的旧封面不吃幕布：它正从雾里浮回原位（和新封面飞出同一拍）。
+   非当前篇按预览档 0.38 淡着回来，当前篇保持 1。 */
+:global(html.bd-taking-cover .ba-frame.is-returning) {
+  opacity: 0.38;
+  transition: none;
+}
+:global(html.bd-taking-cover .ba-frame.is-active.is-returning),
+:global(html.bd-taking-cover .jb-card.is-returning) {
+  opacity: 1;
+  transition: none;
 }
 
 /* 返程落点：图先藏起来 —— 照片还在飞行层上，原位置不能提前出现一张"已经回来"的图。

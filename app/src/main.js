@@ -19,6 +19,9 @@ import '@fontsource/poppins/latin-600.css';
 import '@fontsource/poppins/latin-700.css';
 import '@fontsource/jetbrains-mono/latin-400.css';
 import '@fontsource/jetbrains-mono/latin-500.css';
+// ECHOES 花体的连笔手写体（Dancing Script：字高饱满、可读性更强的花体，400/700）
+import '@fontsource/dancing-script/latin-400.css';
+import '@fontsource/dancing-script/latin-700.css';
 import './styles/main.css';
 import './styles/view-transition.css';
 import './styles/window-wall.css';

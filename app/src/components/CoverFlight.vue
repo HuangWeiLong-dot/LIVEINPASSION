@@ -23,7 +23,10 @@ onBeforeUnmount(() => registerCoverFlight(null, null));
            列表卡片、详情封面、灯箱、thumbUrl 的 fetch 都是 CORS 请求。
            飞行层如果走 no-cors，同一个 URL 会被浏览器当成另一份缓存键，
            点击一次就会多下/多解一遍 —— 那就违背了"每张图首次只加载一次"。 -->
-      <img ref="img" alt="" decoding="async" crossorigin="anonymous" draggable="false">
+      <img ref="img" alt="" decoding="sync" crossorigin="anonymous" draggable="false">
+      <!-- 3D 梦境镜面（与详情页上方同一套 Three.js 渲染，见 useMirror3D.js）：
+           入场第二幕在屏幕正中由它接管，第三幕飞到右侧诗笺后与详情画布同帧交接 -->
+      <canvas class="cover-flight__mirror" aria-hidden="true"></canvas>
     </div>
   </Teleport>
 </template>
@@ -41,6 +44,8 @@ onBeforeUnmount(() => registerCoverFlight(null, null));
   background: transparent;
   contain: layout paint;
   will-change: transform, opacity;
+  /* 入场的"化梦境"阶段由时间线把它补到 50%（椭圆），平时 0 = 直角矩形 */
+  border-radius: var(--fly-radius, 0px);
 }
 
 .cover-flight img {
@@ -52,5 +57,33 @@ onBeforeUnmount(() => registerCoverFlight(null, null));
   object-fit: cover;
   user-select: none;
   -webkit-user-drag: none;
+}
+
+/* ── 雾化溶解（ECHOES 详情入场专用）────────────────────────────────────
+   椭圆 mask 的实心区半径 = --fly-clear；外缘再留 26% 的羽化带。
+   155% 时整块都是实心（完全清晰）；详情页的补间会在飞行途中把它压到
+   六成上下（四边化成一团雾），落地前再涨回来与真封面严丝合缝。 */
+.cover-flight.is-dissolve {
+  -webkit-mask-image: radial-gradient(
+    ellipse 78% 72% at 50% 50%,
+    #000 calc(var(--fly-clear, 155%) - 26%),
+    transparent var(--fly-clear, 155%)
+  );
+  mask-image: radial-gradient(
+    ellipse 78% 72% at 50% 50%,
+    #000 calc(var(--fly-clear, 155%) - 26%),
+    transparent var(--fly-clear, 155%)
+  );
+}
+
+/* 化梦境：飞行层里的 3D 镜面画布（透明底，默认隐藏，由入场时间线淡入） */
+.cover-flight__mirror {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  opacity: 0;
+  pointer-events: none;
 }
 </style>
