@@ -627,6 +627,31 @@ const floral = ref(true);
 const fontSwitching = ref(false);
 let fontSwapTimer = 0;
 let fontSwapEndTimer = 0;
+
+// 窄屏左侧那两枚键（背景开关 / 看完整封面）：默认隐藏，手指点按或指针贴近
+// 左缘时才浮出，几秒没有操作自动收起 —— 不再常驻压在照片上。
+const keysVisible = ref(false);
+let keysHideTimer = 0;
+function revealKeys() {
+  if (!isNarrow.value) return;
+  keysVisible.value = true;
+  clearTimeout(keysHideTimer);
+  keysHideTimer = window.setTimeout(() => { keysVisible.value = false; }, 4000);
+}
+function hideKeys() {
+  clearTimeout(keysHideTimer);
+  keysVisible.value = false;
+}
+function onKeysProbe(e) {
+  if (!isNarrow.value) return;
+  const nearEdge = e.clientX <= 64 || e.target?.closest?.('.bd-keys');
+  if (nearEdge) revealKeys();
+  else hideKeys();
+}
+function onKeysHoverProbe(e) {
+  if (!isNarrow.value || reducedMotion) return;
+  if (e.pointerType !== 'touch' && e.clientX <= 40) revealKeys();
+}
 function toggleFloral() {
   if (reducedMotion) {
     floral.value = !floral.value;
@@ -962,6 +987,7 @@ function enableTilt() {
 }
 
 function onTiltMove(e) {
+  onKeysHoverProbe(e);
   if (!tiltReady || reducedMotion || e.pointerType === 'touch') return;
   const media = coverMediaEl();
   if (!media) return;
@@ -1892,6 +1918,7 @@ onDeactivated(() => {
   clearTimeout(fontSwapTimer);
   clearTimeout(fontSwapEndTimer);
   fontSwitching.value = false;
+  hideKeys();
   disposeFlightMirror();
   // 退场那条时间线**故意把封面留在落点**（理由见 close 的注释），收尾挪到这里：
   // keep-alive 已经把这棵 DOM 移出文档，怎么复位都看不见。
@@ -1919,6 +1946,7 @@ onBeforeUnmount(() => {
   stopMirrorLoop();
   disposeMirror3D();
   disposeFlightMirror();
+  hideKeys();
   clearTimeout(fontSwapTimer);
   clearTimeout(fontSwapEndTimer);
   document.removeEventListener('keydown', onKeydown);
@@ -2016,6 +2044,7 @@ if (typeof window !== 'undefined') {
       }"
       @touchstart.passive="onTouchStart"
       @touchend.passive="onTouchEnd"
+      @pointerdown="onKeysProbe"
       @pointermove="onTiltMove"
       @pointerleave="onTiltLeave"
     >
@@ -2280,7 +2309,7 @@ if (typeof window !== 'undefined') {
            两枚装在同一个容器里，**整列竖着居中** —— 各自 fixed 定位的话，
            以后再加一颗就得重算一遍 translateY（这里踩过）。位置/尺寸/材质
            沿用原来那颗抽屉把手：正文左侧那 46px 内边距就是给这一列让位的。 -->
-      <div class="bd-keys">
+      <div class="bd-keys" :class="{ 'is-revealed': keysVisible }">
         <button
           class="bd-handle"
           type="button"
@@ -3774,7 +3803,17 @@ if (typeof window !== 'undefined') {
     left: 0;
     top: 50%;
     z-index: 9;
-    transform: translateY(-50%);
+    /* 默认隐藏：手指没碰到这片区域前不露出来 */
+    opacity: 0;
+    pointer-events: none;
+    transform: translate(-10px, -50%);
+    transition: opacity 0.3s ease, transform 0.3s ease;
+  }
+
+  .bd-keys.is-revealed {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translate(0, -50%);
   }
 
   /* 两颗键共用这一套外观（只有高度不同）；48px 高也是触摸下点得中的下限 */
