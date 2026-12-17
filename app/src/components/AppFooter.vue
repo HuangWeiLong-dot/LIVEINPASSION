@@ -20,6 +20,7 @@ import { useTheme } from '../composables/useTheme.js';
 const props = defineProps({
   compact: { type: Boolean, default: false },
 });
+const emit = defineEmits(['wordmark-click']);
 
 const SLOGANS = ['Be Brave.', 'Be Genuine.', 'Be Humble.'];
 
@@ -157,9 +158,14 @@ onBeforeUnmount(() => {
   <!-- 紧凑版：BLOGS 轨道 / 文章详情的固定布局里用 -->
   <footer v-else class="site-footer is-compact">
     <div class="site-footer__inner">
-      <div class="site-footer__wordmark site-footer__wordmark--inline" aria-hidden="true">
+      <button
+        type="button"
+        class="site-footer__wordmark site-footer__wordmark--inline"
+        aria-label="切换字体"
+        @click="emit('wordmark-click')"
+      >
         LIVEINPASSION
-      </div>
+      </button>
       <div class="site-footer__slogans">
         <p v-for="slogan in SLOGANS" :key="slogan" class="site-footer__slogan">{{ slogan }}</p>
       </div>
@@ -293,12 +299,25 @@ onBeforeUnmount(() => {
   position: relative;
   display: block;
   inset: auto;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
   font-size: clamp(1.6rem, 4vw, 2.4rem);
   line-height: 1;
   letter-spacing: 0.08em;
   font-weight: 500;
   text-align: center;
   color: var(--text-primary);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: opacity 0.2s ease;
+}
+
+.site-footer__wordmark--inline:hover { opacity: 0.7; }
+.site-footer__wordmark--inline:focus-visible {
+  outline: 1px solid currentColor;
+  outline-offset: 4px;
 }
 
 .site-footer__slogans {

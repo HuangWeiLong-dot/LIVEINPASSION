@@ -1,84 +1,28 @@
 <script setup>
-// 博客详情：**左正文 / 右封面**。点列表里的一张卡 → 封面从那一格飞到右侧并完整铺开，
-// 左侧的正文随后逐渐显现；退出时封面缩回列表里那一格。
-// ⚠ 窄屏（≤1024px）走的不是这一套：没有两列、也没有飞行 —— 封面铺成**整屏背景**，
-//   正文压在上面（固定压暗 + 浅色字），左边缘那颗键只切背景开/关。见样式里"窄屏"那一段。
+// 博客详情：桌面「二等分」—— 左半（50vw）是常驻的 ECHOES 列表（BlogsView），
+// 右半（50vw）是这一页的正文面板。点列表封面 → 列表收进左半区、正文在右半区淡入；
+// 退出 → 正文档淡出、列表展开回整屏。
+// ⚠ 窄屏（≤1024px）保留整屏封面背景 + 正文压在上面的阅读布局。
 //
 // 版面与参照关系：
-//   · 位置交接（封面从哪一格来）沿用列表那边交过来的矩形（composables/useCoverHandoff）。
-//   · 时序语言照 tlb.betteroff.studio 实测的那三个常量（那套是运行时逆向出来的，
-//     别凭手感改）：snappy 1s 主位移 / expo 1.15s 入场揭示 / power1 0.35s 交叉淡。
-//   · ⚠ 它那种"左列三格、两侧半裁的卡片当翻篇控件"**已经按需求撤掉了** ——
-//     详情页不再有可见的翻篇控件，只保留键盘 ←/→ 与触摸横滑。
-//
-// ── 主路径：CoverFlight（body 上的唯一飞行层）────────────────────────────
-// 正常从列表点进来时，封面在点击那一刻就交给 App 层的飞行层（useCoverFlight）；
-// 这一页只负责量右列盒子的终点、在飞行途中淡入面板/打字，落地同一帧把图
-// 从飞行层交还给自己的封面。**主路径不读 sessionStorage 的旧矩形**。
-//
-// 下面的 GSAP FLIP 仍然保留，作为窄屏 / 墙角 / 封面视图 / reduced-motion /
-// 直接打开这些没有飞行层的路径的兜底 —— 它们各自有对应的早期分支。
+//   · 正文面板入场/退场用 GSAP 控制面板透明度；逐行浮现由 startTyping() 负责。
+//   · 详情页没有可见的翻篇控件，只保留键盘 ←/→ 与触摸横滑。
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { gsap } from 'gsap';
-import { CustomEase } from 'gsap/CustomEase';
-import { createMirror3D } from '../composables/useMirror3D.js';
 import { blogPosts, blogBySlug } from '../data/blogPosts.js';
 import { loadImage } from '../composables/useImageLoader.js';
 import { useLightbox } from '../composables/useLightbox.js';
-import { readCoverHandoff, markReturningFromDetail, setCoverCurtain } from '../composables/useCoverHandoff.js';
+import { setCoverCurtain } from '../composables/useCoverHandoff.js';
 import { skipNextPageTransition } from '../composables/usePageTransition.js';
-import {
-  animateCoverFlightTo,
-  beginCoverFlight,
-  getCoverFlightEl,
-  getCoverFlightMeta,
-  getCoverFlightMode,
-  getCoverFlightRect,
-  getCoverFlightSlug,
-  hideCoverFlight,
-  isCoverFlightActive,
-  liftCoverFlightTo,
-  setCoverFlightMode,
-  takeCoverFlightOver,
-} from '../composables/useCoverFlight.js';
 import AppFooter from '../components/AppFooter.vue';
 import BlogBook from '../components/BlogBook.vue';
 
-gsap.registerPlugin(CustomEase);
-
-// snappy：参考站自定义的 CustomEase，path 直接抄过来（x=0.11 时已走完约 48%，很陡）
-const EASE_MAIN = CustomEase.create(
-  'bdSnappy',
-  'M0,0 C0.094,0.026 0.124,0.127 0.157,0.29 0.197,0.486 0.254,0.8 0.348,0.884 0.42,0.949 0.374,1 1,1'
-);
-const T_MAIN = 0.9;    // 封面"飞过去/缩回去"的行程
 const T_FADE = 0.35;   // 交叉淡（换篇）
-// 左侧面板整体淡入 / 淡出。用户要求"渐隐渐入看得见"，这两档比原来放宽了：
-// 入场 0.4 → 0.55（和底色那一趟同拍，见 toPageBg）、退场 0.7 → 0.8（仍短于 T_MAIN
-// 那一趟飞行，面板先淡干净、封面才落地）。
-const T_PANEL = 0.55;
-const T_PANEL_OUT = 0.8;
-// ── 退场那一条**和入场不是同一档**（这是有意的，别"统一"掉）──────────────
-// 入场用 snappy 是对的：起步就快，之后几乎不动的收尾正好和"左侧正文在淡入、
-// 在打字"撞在一起，有东西陪着那半秒。退场没有这层陪衬 —— 面板到 0.8s 已经淡干净，
-// 同一档缓动剩下的收尾就是**纯静止**。实测逐帧：封面约 0.6s 就停在卡片那一格，
-// 一直停到 0.97s 列表回来，中间 400ms 是一张一动不动的照片配全黑背景
-//（帧 6/7/8 三张几乎逐像素相同），读起来就是"卡住了"。
-// 所以回来这一路换成两头都有起停的 power2.inOut：整段都在走，
-// 落到卡片那一格的那一刻正好走完，既不提前落地干等，也不会在终点前抢一拍。
-const EASE_RETURN = 'power2.inOut';
-const T_MAIN_OUT = 0.8; // 与 T_PANEL_OUT 同长（见 close 里的注释）
-// 封面那段主位移用**参考站那条 snappy**：起步就快、后面收得干净。
-// （之前写的是 power2.inOut —— 起步很慢，读起来就是"顿一下才动"，是"生硬"的主要来源之一。
-//   用户要的就是参考站那种"一口气滑过去"的手感。）
-const EASE_TRAVEL = EASE_MAIN;
-// ⚠ 这几拍全部**叠在飞行途中**发生，中间不留空：
-//   封面上路 0 → 面板 0.16s 开始淡入 → 0.34s 开始打字 → 幕 0.4s 撤
-//   各拍之间留空、或等封面停稳再出场，都会读成"一顿、然后又一顿"。
-const PANEL_AT = 0.16;
-const TYPE_AT = 0.34;
-const CURTAIN_AT = 0.4;
+// 桌面二等分入场：右半正文面板淡入 / 开始逐行浮现的节拍
+const SPLIT_PANEL = 0.5;
+const SPLIT_TYPE_AT = 0.2;
+const SPLIT_CURTAIN_AT = 0.08;
 
 const route = useRoute();
 const router = useRouter();
@@ -96,322 +40,6 @@ const coverWrapRef = ref(null);
 const coverMediaEl = () => coverWrapRef.value?.querySelector('.bd-media') || null;
 const coverInnerEl = () => coverWrapRef.value?.querySelector('.bd-media__inner') || null;
 
-// 封面落定：挂上"梦境边缘"（is-aura）—— 大图四边羽化，外加一圈缓慢游动的
-// 黑雾/墨粒。原先的抖色故障揭示已移除（要的是"飞出时溶解、落位后留虚雾"，不是故障感）。
-function auraCover() {
-  coverInnerEl()?.classList.add('is-aura');
-  tryActivateMirror3D();
-}
-
-// ── 雾镜交互（桌面分栏题图）──────────────────────────────────────────────
-// 两套驱动并存：
-//   · 3D（Three.js，见 composables/useMirror3D.js）：贴图就绪且封面落定后接管，
-//     真实水波折射 + 椭圆 fbm 云雾层 + 指针视差（无粒子颗粒）；
-//   · 2D 兜底（SVG 滤镜 + CSS 烟云）：WebGL 不可用 / reduced-motion 时保留。
-// 指针位置、拖动能量、悬停状态在这里维护，每帧喂给两者。
-const mirrorCanvasRef = ref(null);
-const mirrorState = {
-  energy: 0, lastX: 0, lastY: 0, lastT: 0, hasLast: false,
-  px: 0, py: 0, tpx: 0, tpy: 0, hover: 0, thover: 0,
-  overlap: 0, toverlap: 0, overlapTick: 0, cssOverlap: -1,
-};
-
-// 正文与椭圆（雾镜）当前的重叠程度 0..1：滚动时文字从镜面下穿过 → > 0。
-// 粗略按与椭圆矩形相交的标题/正文块面积估算；每几帧算一次，避免逐帧量 DOM。
-function computeTextOverlap() {
-  const media = coverMediaEl();
-  if (!media) return 0;
-  const mr = media.getBoundingClientRect();
-  if (!mr.width || !mr.height) return 0;
-  const targets = [];
-  const meta = infoRef.value?.querySelector?.('.blog-meta');
-  if (meta) targets.push(meta);
-  if (titleRef.value) targets.push(titleRef.value);
-  const body = bodyRef.value;
-  if (body) {
-    for (const el of body.children) {
-      if (targets.length >= 28) break;
-      targets.push(el);
-    }
-  }
-  let area = 0;
-  for (const el of targets) {
-    const r = el.getBoundingClientRect();
-    if (r.bottom <= mr.top || r.top >= mr.bottom || r.right <= mr.left || r.left >= mr.right) continue;
-    const w = Math.min(r.right, mr.right) - Math.max(r.left, mr.left);
-    const h = Math.min(r.bottom, mr.bottom) - Math.max(r.top, mr.top);
-    if (w > 0 && h > 0) area += w * h;
-  }
-  return Math.max(0, Math.min(1, area / (mr.width * mr.height * 0.5)));
-}
-let mirrorRaf = 0;
-let mirrorPrevT = 0;
-let mirror3d = null;
-let mirror3dObserver = null;
-let mirror3dTextureReady = false;
-let mirror3dActive = false;
-let mirror3dUrl = '';
-// 飞行层上的 3D 镜面（三幕入场"化梦境 → 飞入详情"用同一套 Three.js 渲染）
-let flightMirror3d = null;
-let flightMirrorHost = null;
-let flightMirrorCanvas = null;
-let flightMirrorSize = null;
-
-function resizeMirror3D() {
-  if (!mirror3d) return;
-  const media = coverMediaEl();
-  if (!media) return;
-  const r = media.getBoundingClientRect();
-  if (r.width < 2 || r.height < 2) return;
-  mirror3d.setSize(r.width, r.height);
-}
-
-function deactivateMirror3D() {
-  mirror3dActive = false;
-  const media = coverMediaEl();
-  media?.classList.remove('is-mirror3d');
-  media?.closest('.bd-cover')?.classList.remove('is-mirror3d');
-}
-
-function tryActivateMirror3D() {
-  if (!mirror3d || !mirror3dTextureReady || mirror3dActive) return;
-  const media = coverMediaEl();
-  const inner = coverInnerEl();
-  if (!media || !inner?.classList.contains('is-aura')) return; // 等落定再交班
-  mirror3dActive = true;
-  media.classList.add('is-mirror3d');
-  media.closest('.bd-cover')?.classList.add('is-mirror3d');
-  resizeMirror3D();
-}
-
-function loadMirror3DTexture() {
-  if (!mirror3d) return;
-  const src = post.value?.image?.src;
-  if (!src) return;
-  if (src !== mirror3dUrl) {
-    mirror3dUrl = src;
-    mirror3dTextureReady = false;
-    deactivateMirror3D(); // 换篇：新贴图到位前先让 DOM 封面顶着（同一张图）
-  }
-  mirror3d.setTexture(src, () => {
-    mirror3dTextureReady = true;
-    tryActivateMirror3D();
-  });
-}
-
-function ensureMirror3D() {
-  if (reducedMotion || mirror3d) return;
-  if (!splitDesktop()) return;
-  const canvas = mirrorCanvasRef.value;
-  if (!canvas) return;
-  mirror3d = createMirror3D(canvas);
-  if (!mirror3d) return; // 无 WebGL：保留 CSS/SVG 兜底
-  // 详情右栏保持椭圆模式：画布是竖直的，梦境就是边缘羽化的竖直大椭圆
-  mirror3dObserver?.disconnect();
-  mirror3dObserver = typeof ResizeObserver === 'function'
-    ? new ResizeObserver(() => resizeMirror3D())
-    : null;
-  const media = coverMediaEl();
-  if (media) mirror3dObserver?.observe(media);
-  resizeMirror3D();
-  loadMirror3DTexture();
-}
-
-function onMirrorEnter(e) {
-  const el = coverMediaEl();
-  if (!el) return;
-  el.classList.add('is-dream-hover'); // 悬浮：光圈进入梦境
-  // 进入的瞬间就把光圈放到指针处（不等第一次 move）
-  if (e && typeof e.clientX === 'number') {
-    const r = el.getBoundingClientRect();
-    if (r.width && r.height) {
-      const nx = Math.max(-0.5, Math.min(0.5, (e.clientX - r.left) / r.width - 0.5));
-      const ny = Math.max(-0.5, Math.min(0.5, (e.clientY - r.top) / r.height - 0.5));
-      mirrorState.tpx = nx;
-      mirrorState.tpy = ny;
-      el.style.setProperty('--mx', `${((nx + 0.5) * 100).toFixed(1)}%`);
-      el.style.setProperty('--my', `${((ny + 0.5) * 100).toFixed(1)}%`);
-    }
-  }
-  if (reducedMotion) return;
-  mirrorState.thover = 1;
-  el.style.setProperty('--hover', '1');
-}
-
-function onMirrorMove(e) {
-  if (reducedMotion) return;
-  const el = coverMediaEl();
-  if (!el) return;
-  const r = el.getBoundingClientRect();
-  if (!r.width || !r.height) return;
-  const nx = Math.max(-0.5, Math.min(0.5, (e.clientX - r.left) / r.width - 0.5));
-  const ny = Math.max(-0.5, Math.min(0.5, (e.clientY - r.top) / r.height - 0.5));
-  mirrorState.tpx = nx;
-  mirrorState.tpy = ny;
-  mirrorState.thover = 1;
-  el.style.setProperty('--hover', '1');
-  el.style.setProperty('--mx', `${((nx + 0.5) * 100).toFixed(1)}%`);
-  el.style.setProperty('--my', `${((ny + 0.5) * 100).toFixed(1)}%`);
-  el.style.setProperty('--drag-x', `${(-nx * 16).toFixed(1)}px`);
-  el.style.setProperty('--drag-y', `${(-ny * 12).toFixed(1)}px`);
-  const now = performance.now();
-  if (mirrorState.hasLast) {
-    const dt = Math.max(8, now - mirrorState.lastT);
-    const dist = Math.hypot(e.clientX - mirrorState.lastX, e.clientY - mirrorState.lastY);
-    const speed = dist / dt; // px/ms
-    mirrorState.energy = Math.min(1.4, mirrorState.energy + speed * 0.09 + 0.015);
-  }
-  mirrorState.lastX = e.clientX;
-  mirrorState.lastY = e.clientY;
-  mirrorState.lastT = now;
-  mirrorState.hasLast = true;
-}
-
-function onMirrorLeave() {
-  mirrorState.hasLast = false;
-  mirrorState.tpx = 0;
-  mirrorState.tpy = 0;
-  mirrorState.thover = 0;
-  const el = coverMediaEl();
-  if (!el) return;
-  el.classList.remove('is-dream-hover'); // 离开：梦境 → 完整 cover
-  el.style.setProperty('--hover', '0');
-  el.style.setProperty('--drag-x', '0px');
-  el.style.setProperty('--drag-y', '0px');
-}
-
-function mirrorFrame(t) {
-  mirrorRaf = requestAnimationFrame(mirrorFrame);
-  const dt = mirrorPrevT ? Math.min(64, t - mirrorPrevT) : 16;
-  mirrorPrevT = t;
-  mirrorState.energy *= Math.exp(-dt / 420); // 能量衰减（松开后约 1~2s 回稳）
-  mirrorState.px += (mirrorState.tpx - mirrorState.px) * 0.1;
-  mirrorState.py += (mirrorState.tpy - mirrorState.py) * 0.1;
-  mirrorState.hover += (mirrorState.thover - mirrorState.hover) * 0.08;
-
-  // 与正文重叠检测（每 6 帧量一次）→ 驱动"入梦"特效
-  mirrorState.overlapTick += 1;
-  if (mirrorState.overlapTick % 6 === 0) {
-    mirrorState.toverlap = computeTextOverlap();
-  }
-  mirrorState.overlap += (mirrorState.toverlap - mirrorState.overlap) * 0.12;
-  const ov = mirrorState.overlap;
-  const frameEnergy = mirrorState.energy + ov * 0.35;
-
-  // 3D 雾镜（接管后主视觉）
-  if (mirror3d) {
-    mirror3d.setPointer(mirrorState.px, mirrorState.py);
-    mirror3d.setHover(mirrorState.hover);
-    mirror3d.setEnergy(frameEnergy); // 文字穿过时水波也活一点
-    mirror3d.setOverlap(ov);
-    mirror3d.frame(t);
-  }
-
-  // 飞行层上的同一个镜面：喂完全相同的 uniforms 同一个时间帧 ——
-  // 中央的梦境、飞入中的形态、落地后详情里的镜面，逐像素同一套效果。
-  if (flightMirror3d) {
-    syncFlightMirrorSize();
-    flightMirror3d.setPointer(mirrorState.px, mirrorState.py);
-    flightMirror3d.setHover(mirrorState.hover);
-    flightMirror3d.setEnergy(frameEnergy);
-    flightMirror3d.setOverlap(ov);
-    flightMirror3d.frame(t);
-  }
-
-  // 透镜层透明度（CSS backdrop 模糊提亮），只在变化明显时写，避免每帧 style 重算
-  if (Math.abs(ov - mirrorState.cssOverlap) > 0.01) {
-    mirrorState.cssOverlap = ov;
-    coverMediaEl()?.style.setProperty('--overlap', ov.toFixed(3));
-  }
-
-  // 悬浮光圈的"飘忽扭曲"：湍流频率与置换幅度多频叠加、随时游走，圆周被周围不断拉扯
-  const lensNoise = document.getElementById('bd-lens-noise');
-  const lensDisp = document.getElementById('bd-lens-disp');
-  if (lensNoise && lensDisp) {
-    const bt = t * 0.001;
-    const fx2 = 0.012 + 0.006 * Math.sin(bt / 2.3) + 0.004 * Math.sin(bt / 0.9 + 1.7);
-    const fy2 = 0.018 + 0.008 * Math.cos(bt / 3.1) + 0.004 * Math.sin(bt / 1.3 + 0.4);
-    lensNoise.setAttribute('baseFrequency', `${fx2.toFixed(4)} ${fy2.toFixed(4)}`);
-    const lensScale = 26 + 12 * Math.sin(bt / 1.7) + 6 * Math.cos(bt / 0.7 + 0.9);
-    lensDisp.setAttribute('scale', Math.max(4, lensScale).toFixed(1));
-  }
-
-  // 2D 兜底（SVG 滤镜参数）
-  const noiseEl = document.getElementById('bd-mirror-noise');
-  const dispEl = document.getElementById('bd-mirror-disp');
-  if (!noiseEl || !dispEl) return;
-  const slow = Math.sin((t / 11000) * Math.PI * 2);
-  const fast = Math.sin((t / 5200) * Math.PI * 2);
-  const e = mirrorState.energy;
-  const fx = 0.007 + 0.002 * slow + e * 0.006;
-  const fy = 0.013 + 0.004 * slow + e * 0.008;
-  const scale = 34 + 16 * fast + e * 44; // 自动 18~50，划过时最多再加 62
-  noiseEl.setAttribute('baseFrequency', `${fx.toFixed(4)} ${fy.toFixed(4)}`);
-  dispEl.setAttribute('scale', String(Math.max(0, Math.round(scale))));
-}
-
-function startMirrorLoop() {
-  if (reducedMotion) return;
-  ensureMirror3D();
-  if (!mirrorRaf) {
-    mirrorPrevT = 0;
-    mirrorRaf = requestAnimationFrame(mirrorFrame);
-  }
-  // keep-alive 回来 / 首次挂载：媒体盒尺寸可能变了，补一次重排
-  requestAnimationFrame(resizeMirror3D);
-}
-
-function stopMirrorLoop() {
-  if (mirrorRaf) cancelAnimationFrame(mirrorRaf);
-  mirrorRaf = 0;
-  mirrorPrevT = 0;
-}
-
-function disposeMirror3D() {
-  mirror3dObserver?.disconnect();
-  mirror3dObserver = null;
-  mirror3d?.dispose();
-  mirror3d = null;
-  mirror3dActive = false;
-  mirror3dTextureReady = false;
-  mirror3dUrl = '';
-}
-
-// ── 飞行层 3D 镜面（三幕入场的"化梦境 / 飞入"）──────────────────────────
-function syncFlightMirrorSize(force = false) {
-  if (!flightMirror3d || !flightMirrorHost) return;
-  const r = flightMirrorHost.getBoundingClientRect();
-  if (r.width < 2 || r.height < 2) return;
-  if (!force && flightMirrorSize
-    && Math.abs(flightMirrorSize.w - r.width) < 0.5
-    && Math.abs(flightMirrorSize.h - r.height) < 0.5) return;
-  flightMirrorSize = { w: r.width, h: r.height };
-  flightMirror3d.setSize(r.width, r.height);
-}
-
-function startFlightMirror(flyEl) {
-  const canvas = flyEl?.querySelector?.('.cover-flight__mirror');
-  if (!canvas) return null;
-  disposeFlightMirror();
-  const inst = createMirror3D(canvas);
-  if (!inst) return null; // 无 WebGL：退回 CSS 梦境近似
-  flightMirror3d = inst;
-  flightMirrorHost = flyEl;
-  flightMirrorCanvas = canvas;
-  const src = post.value?.image?.src || getCoverFlightMeta()?.src || '';
-  if (src) inst.setTexture(src);
-  syncFlightMirrorSize(true);
-  return canvas;
-}
-
-function disposeFlightMirror() {
-  flightMirror3d?.dispose();
-  flightMirror3d = null;
-  flightMirrorHost = null;
-  flightMirrorSize = null;
-  if (flightMirrorCanvas) flightMirrorCanvas.style.opacity = '0';
-  flightMirrorCanvas = null;
-}
 
 // 封面盒子的比例 = 图自身的比例（盒子的高度是 aspect-ratio 撑的）。
 // 解码前先给个 4/5 兜底，免得盒子塌成 0。
@@ -423,6 +51,11 @@ function safeTags(raw) {
 }
 
 const ratio = ref('4 / 5');
+// 花体模式：默认开；点正文页脚的 LIVEINPASSION 在花体 / 原字体之间切换
+const floral = ref(true);
+function toggleFloral() {
+  floral.value = !floral.value;
+}
 
 const post = computed(() => blogBySlug[route.params.slug] || null);
 
@@ -460,9 +93,6 @@ const marginNote = computed(() => {
   return day ? `ECHO ${cur} / ${total} — ${day}` : `ECHO ${cur} / ${total}`;
 });
 
-let handoff = null;
-// 列表交给飞行层的底色（dark 下列表比站点默认更深一档）。没走飞行层时退回 handoff。
-let flightStageBg = null;
 let timeline = null;
 let leaving = false;
 let touchStartPt = null;
@@ -470,7 +100,6 @@ let touchStartPt = null;
 // 不设防的话 scheduleEnter 会跑两遍、入场动画就播两遍（图片加载失败时两遍的时序
 // 还会错开，表现成"正文先出来、alt 飞过去、再触发一次动画"）。
 let enterArmed = false;
-let enterFallback = 0; // 题图解码兜底（见 scheduleEnter）：退场时要掐掉
 const switching = ref(false);
 const outgoing = ref(null);   // { post, scrollTop } —— 换篇期间旧正文的替身（两段才能真的交叉淡）
 
@@ -620,14 +249,6 @@ function toggleBg() {
   bgOn.value = !bgOn.value;
 }
 
-// 花体模式：默认开 —— 正文 / 日期 / 标题 / 标签 / 页脚全部手写花体；
-// 点一下梦境椭圆（.bd-media）切换回原来的字体（Poppins / mono / Oswald）。
-// 切换时整列文字先化进雾里（切字体发生在隐去的中段）再凝回，避免生硬跳字。
-const floral = ref(true);
-const fontSwitching = ref(false);
-let fontSwapTimer = 0;
-let fontSwapEndTimer = 0;
-
 // 窄屏左侧那两枚键（背景开关 / 看完整封面）：默认隐藏，手指点按或指针贴近
 // 左缘时才浮出，几秒没有操作自动收起 —— 不再常驻压在照片上。
 const keysVisible = ref(false);
@@ -651,21 +272,6 @@ function onKeysProbe(e) {
 function onKeysHoverProbe(e) {
   if (!isNarrow.value || reducedMotion) return;
   if (e.pointerType !== 'touch' && e.clientX <= 40) revealKeys();
-}
-function toggleFloral() {
-  if (reducedMotion) {
-    floral.value = !floral.value;
-    return;
-  }
-  if (fontSwitching.value) return; // 动画中途再点先忽略，别叠加
-  fontSwitching.value = true;
-  // 顺带搅一下镜面：水波能量瞬间抬一档
-  mirrorState.energy = Math.min(1.4, mirrorState.energy + 0.9);
-  clearTimeout(fontSwapTimer);
-  clearTimeout(fontSwapEndTimer);
-  // 隐去（约 0.2s 处）时换字体，再等动画走完摘掉过渡类
-  fontSwapTimer = window.setTimeout(() => { floral.value = !floral.value; }, 200);
-  fontSwapEndTimer = window.setTimeout(() => { fontSwitching.value = false; }, 700);
 }
 
 // 窄屏那颗"看完整封面"：开**站内灯箱**（App.vue 里那个全局 Lightbox，z-index 1000
@@ -713,17 +319,6 @@ function syncRatio(img) {
   apply();
 }
 
-// 用交接数据里那张图的**真实尺寸**先把媒体盒比例定下来。
-// 为什么需要：媒体盒是 `aspect-ratio` 撑的，默认 4/5；如果详情这张图解码慢到
-// 1.5s 兜底先开了场，封面就会落在 4/5 的盒子上，等图一到盒子再变一次 ——
-// 实测 632px → 379px 的一次瞬跳（"闪一下"），慢网下按 Esc 时起点也跟着偏。
-// 列表里那张图与这里**同一张**，交接时已经解码的话尺寸就是准的。
-function applyHandoffRatio() {
-  const w = Number(handoff?.naturalWidth);
-  const h = Number(handoff?.naturalHeight);
-  if (w > 0 && h > 0) ratio.value = `${w} / ${h}`;
-}
-
 function loadFeatured() {
   const img = coverMediaEl()?.querySelector('img');
   if (!img) return;
@@ -740,110 +335,6 @@ function loadFeatured() {
     });
   }, { once: true });
   loadImage(img);
-}
-
-// ── 终点尺寸 ────────────────────────────────────────────────────────────
-// 媒体盒是 `width: 100%; aspect-ratio: <图的比例>; max-height: 100%`，所以解码完
-// 之后直接量这个盒子就是终点 —— 不用旧版那套"按 naturalWidth 反算可用区域"的数学，
-// 而且更准：盒子的比例本来就是图的比例。
-function rectFromEl(el) {
-  const r = el?.getBoundingClientRect?.();
-  return r && r.width && r.height
-    ? { left: r.left, top: r.top, width: r.width, height: r.height }
-    : null;
-}
-
-function coverBox() {
-  const el = coverMediaEl();
-  if (!el) return null;
-  const r = el.getBoundingClientRect();
-  if (!r.width || !r.height) return null;
-  return { left: r.left, top: r.top, width: r.width, height: r.height };
-}
-
-// 等题图解码的那几帧里，先把封面摆到**起点**（列表里那一格）并**直接显示**：
-//   · 按 CSS 的最终位置摆着会先在终点闪一帧；
-//   · 摆成透明的话用户看到的是"卡片先没了、再淡出来"—— 那正是这次要消掉的渐隐。
-// 摆在起点、亮着，读起来才是"卡片一直在那儿，只是后来飞走了"。
-function stageCover() {
-  const inner = coverInnerEl();
-  if (!inner) return;
-  const from = handoff?.rect || coverBox();
-  if (!from) return;
-  inner.classList.add('is-measuring');
-  gsap.set(inner, {
-    position: 'fixed', left: 0, top: 0, right: 'auto', bottom: 'auto', margin: 0,
-    transformOrigin: '0 0', width: from.width, height: from.height,
-    x: from.left, y: from.top, opacity: 1,
-  });
-  const img = inner.querySelector('img');
-  if (img) gsap.set(img, { width: from.width, height: from.height, maxWidth: 'none', maxHeight: 'none' });
-}
-
-// ── 底层底色：交接这段时间别让整屏亮/暗一档 ──────────────────────────────
-// 列表页的底色比站点默认更深（BlogsView 里的 --jb-bg：暗色 #0b0b0c / 亮色 #fafafa），
-// 而这一页的底色是站点的 --bg（暗色 #1A1A1A / 亮色 #FAFAFA）。覆盖层本身透明，
-// 所以换页那一帧整屏会**亮一档（进）/ 暗一档（回）** —— 暗色主题下很明显。
-// 做法：覆盖层自己顶着"列表那一页的底色"起步（第一帧就得是它），再平滑走到本页底色；
-// 退出时反向走回去，走完正好和列表同色，切回去那一帧就看不出底色变过。
-// 亮色主题下这两档本来就相同，等于什么都没做。
-//
-// ⚠ 颜色**现场读**：起点来自 BlogsView 交接过来的 .jb-stage 计算值，
-//   终点取 .bd-panel 的计算值（它就是 var(--bg)）—— 都不把色值抄进 JS。
-function pageBg() {
-  const panel = panelRef.value;
-  if (!panel) return null;
-  const cs = getComputedStyle(panel);
-  const c = cs.backgroundColor;
-  if (c && c !== 'rgba(0, 0, 0, 0)') return c;
-  // 窄屏这一支：面板是**透明**的（封面照片铺在它下面），底色不在面板上、
-  // 而在 --bg 这个令牌上（.blog-detail 自己吃它）。不兜这一下的话
-  // toPageBg 会永远拿不到终点色 —— 覆盖层就一直停在列表那一页的底色上。
-  const token = cs.getPropertyValue('--bg').trim();
-  return token || null;
-}
-
-let stageBgTween = null;
-
-/** 第一帧就把覆盖层按到"列表那一页的底色"上（没有交接数据 = 直接开链接，保持透明）。 */
-function pinStageBg() {
-  stageBgTween?.kill();
-  stageBgTween = null;
-  if (!detailRef.value) return;
-  // 桌面分栏（左列表 / 右诗笺）：覆盖层整层透明，右边那页有自己的底色；
-  // 再刷整屏底色会把左边还挂着的 ECHOES 列表盖黑。
-  if (splitDesktop()) {
-    gsap.set(detailRef.value, { clearProps: 'backgroundColor' });
-    return;
-  }
-  const from = flightStageBg || handoff?.stageBg;
-  if (from) gsap.set(detailRef.value, { backgroundColor: from });
-  else gsap.set(detailRef.value, { clearProps: 'backgroundColor' });
-}
-
-/** 走到本页自己的底色（入场）。`at` 与面板淡入同拍。 */
-function toPageBg(duration, at = 0) {
-  const to = pageBg();
-  if (!(flightStageBg || handoff?.stageBg) || !detailRef.value || !to) return;
-  if (splitDesktop()) return;
-  stageBgTween?.kill();
-  stageBgTween = gsap.to(detailRef.value, {
-    backgroundColor: to,
-    duration: reducedMotion ? 0 : duration,
-    delay: reducedMotion ? 0 : at,
-    ease: 'power1',
-  });
-}
-
-/** 走回列表那一页的底色（退场）：走完这一趟，覆盖层和列表同色。 */
-function toStageBg(duration) {
-  if (splitDesktop()) return;
-  const from = flightStageBg || handoff?.stageBg;
-  if (!from || !detailRef.value) return;
-  stageBgTween?.kill();
-  stageBgTween = gsap.to(detailRef.value, {
-    backgroundColor: from, duration: reducedMotion ? 0 : duration, ease: 'power1',
-  });
 }
 
 // ── 打字机 ──────────────────────────────────────────────────────────────
@@ -957,58 +448,6 @@ function wrapLineNodes(root) {
     flush();
   });
   return lines;
-}
-
-// ── 右侧封面：跟着鼠标倾斜（3D 卡片）────────────────────────────────────
-// 用 GSAP 的 quickTo 直接写 rotationX / rotationY：它自己管补间与合成，比手写
-// rAF 插值省事，而且和 FLIP 那段用的是同一套 transform 机制，不会互相打架。
-//
-// ⚠ 只在"封面已经就位"的时段开着：入场/退场那两段，封面的内层是 position: fixed
-//   （视口坐标系，靠这个才不被 .bd-media 的 overflow 裁掉）。而**父元素一旦有
-//   transform，就会成为 fixed 后代的包含块** —— 倾斜的角度会让飞行中的封面
-//   重新被裁、位置也偏。所以起飞前先 disableTilt()，落定后再 enableTilt()。
-const TILT_MAX_Y = 9; // 左右倾角（deg）
-const TILT_MAX_X = 6; // 上下倾角（deg）
-let tiltEl = null;
-let tiltX = null;
-let tiltY = null;
-let tiltReady = false;
-
-function disableTilt() {
-  tiltReady = false;
-  if (tiltEl) gsap.set(tiltEl, { clearProps: 'transform' });
-  tiltEl = null;
-  tiltX = null;
-  tiltY = null;
-}
-
-function enableTilt() {
-  tiltReady = true;
-}
-
-function onTiltMove(e) {
-  onKeysHoverProbe(e);
-  if (!tiltReady || reducedMotion || e.pointerType === 'touch') return;
-  const media = coverMediaEl();
-  if (!media) return;
-  if (media !== tiltEl) {
-    tiltEl = media;
-    gsap.set(media, { transformPerspective: 1000, transformOrigin: '50% 50%' });
-    tiltX = gsap.quickTo(media, 'rotationX', { duration: 0.5, ease: 'power2.out' });
-    tiltY = gsap.quickTo(media, 'rotationY', { duration: 0.5, ease: 'power2.out' });
-  }
-  const r = media.getBoundingClientRect();
-  if (!r.width || !r.height) return;
-  // 相对卡片中心归一化；超出卡片范围也继续加角度，但夹到 1.5 倍封顶
-  const nx = Math.max(-1.5, Math.min(1.5, ((e.clientX - r.left) / r.width - 0.5) * 2));
-  const ny = Math.max(-1.5, Math.min(1.5, ((e.clientY - r.top) / r.height - 0.5) * 2));
-  tiltY(nx * TILT_MAX_Y);
-  tiltX(-ny * TILT_MAX_X);
-}
-
-function onTiltLeave() {
-  tiltX?.(0);
-  tiltY?.(0);
 }
 
 // 光标：贴着"刚敲出来的那个字"的右上角。用 fixed + 视口坐标，字滚出面板就藏起来。
@@ -1131,276 +570,27 @@ function startTyping() {
 }
 
 // ── 进入 ────────────────────────────────────────────────────────────────
-// 封面：起点 = 列表里那一格的屏幕矩形，终点 = 右列那个媒体盒；translate + scale、
-// origin 左上。左侧正文则是**逐渐显现**：整块淡入 + 标题逐词 + 正文逐段。
-function playEnter() {
-  const inner = coverInnerEl();
+// 桌面二等分：没有封面飞行。列表收进左半区的同时，右半正文面板淡入、
+// 逐行浮现；窄屏 / 墙角 / 封面视图只做静态落位。
+function playSplitEnter() {
   const panel = panelRef.value;
-  if (!inner || !panel) return;
-  // 非飞行进场（墙角 / 封面视图 / 直接打开等）：终点站位恢复可见
-  // （飞行入场途中曾被藏起，防止提前露出）
-  const mediaEl = coverMediaEl();
-  if (mediaEl) gsap.set(mediaEl, { opacity: 1 });
-
-  // 墙角模式：**不做 FLIP**。那两块各自带着 rotateY，父级有 transform 之后
-  // position: fixed 的飞行内层会改以它当包含块（这份文件开头就记过这个坑），
-  // 封面会飞得又偏又扁。这里直接把结果摆上去，进场交给面板自己的淡入。
-  if (isCorner.value || isCoverView.value) {
-    timeline?.kill();
-    disableTilt();
-    // 把 FLIP 那套行内样式彻底还回去（万一有残留），封面就老老实实待在封面格里
-    inner.classList.remove('is-measuring', 'is-flipping');
-    gsap.set(inner, {
-      clearProps: 'position,left,top,right,bottom,margin,width,height,transform', opacity: 1,
-    });
-    const covImg = inner.querySelector('img');
-    if (covImg) gsap.set(covImg, { clearProps: 'width,height,maxWidth,maxHeight' });
-    gsap.set(inner, { opacity: 1 });
-    gsap.set(panel, { opacity: 1 });
-    setCoverCurtain(false);
-    document.querySelector('.jb-card.is-flying')?.classList.remove('is-flying');
-    requestAnimationFrame(auraCover);
-    startTyping();
-    return;
-  }
-
-  // 窄屏：封面在左侧抽屉里（屏幕外），没有"飞到右列"这回事。
-  // 按用户定的顺序 —— 先把正文给全，封面在抽屉里待命，由手势去拉。
-  if (isNarrow.value) {
-    timeline?.kill();
-    disableTilt();
-    toPageBg(T_PANEL, 0); // 窄屏没有飞行，底色跟着面板一起立刻走完（见 pageBg 那段注释）
-    gsap.set(inner, { opacity: 1 });
-    gsap.set(panel, { opacity: 1 });
-    setCoverCurtain(false);
-    document.querySelector('.jb-card.is-flying')?.classList.remove('is-flying');
-    startTyping();
-    return;
-  }
-
+  const info = infoRef.value;
+  if (!panel) return;
   timeline?.kill();
-  disableTilt(); // 起飞前先把倾斜摘掉（见 disableTilt 的注释：transform 会把 fixed 内层拉回来）
-  // 底色和面板淡入同拍（面板一到位，左右两半就都是本页底色了）
-  toPageBg(T_PANEL, PANEL_AT);
-  const box = coverBox();
-  const from = handoff?.rect || box;
-  if (!from) {
-    // 量不到任何尺寸（理论上到不了）：不做 FLIP，但**不能就这么 return** ——
-    // 封面的 CSS 初值是 opacity: 0，直接返回会让它一直看不见。
-    gsap.set(inner, { opacity: 1 });
+  if (reducedMotion) {
     gsap.set(panel, { opacity: 1 });
+    if (info) gsap.set(info, { opacity: 1 });
+    setCoverCurtain(false);
     startTyping();
     return;
   }
-  const dest = box || from; // 量不到终点就原地不动，别让补间拿到 null
-  const img = inner.querySelector('img');
-
-  inner.classList.remove('is-measuring');
-  inner.classList.add('is-flipping');
-  // ⚠ 整段**不做淡入淡出**（opacity 一直是 1）：要的就是"这张图一直在，
-  // 只是从这一格长到那一格"。见文件头对过渡的描述。
-  gsap.set(inner, {
-    position: 'fixed', left: 0, top: 0, right: 'auto', bottom: 'auto', margin: 0,
-    transformOrigin: '0 0', width: from.width, height: from.height,
-    x: from.left, y: from.top, opacity: 1,
-  });
-  if (img) gsap.set(img, { width: from.width, height: from.height, maxWidth: 'none', maxHeight: 'none' });
-
-  timeline = gsap.timeline({ defaults: { ease: EASE_MAIN } });
-
-  // 封面：尺寸 + 位置一起补间。收尾必须清行内样式并摘掉 .is-flipping，
-  // 否则容器会永远停在"起点那张卡片的尺寸"上（框比例不对 = "渲染比例和原图不一致"）。
-  timeline.to(inner, {
-    width: dest.width, height: dest.height, x: dest.left, y: dest.top,
-    duration: reducedMotion ? 0 : T_MAIN,
-    ease: EASE_TRAVEL, // 这一段要缓入缓出（见 EASE_TRAVEL 的注释）
-    onComplete: () => {
-      inner.classList.remove('is-flipping');
-      gsap.set(inner, { clearProps: 'position,left,top,right,bottom,margin,width,height,transform' });
-      if (img) gsap.set(img, { clearProps: 'width,height,maxWidth,maxHeight' });
-      inner.dataset.settled = '1'; // 自动化断言用：封面已就位
-      enableTilt(); // 落定之后才允许跟着鼠标倾斜
-      auraCover(); // 落位后保留梦境边缘（飞出时由飞行层的雾化 mask 负责溶解）
-    },
-  }, 0);
-  if (img) {
-    timeline.to(img, {
-      width: dest.width, height: dest.height, duration: reducedMotion ? 0 : T_MAIN, ease: EASE_TRAVEL,
-    }, 0);
-  }
-
-  // 左侧面板：**和封面的飞行叠着走**（不停下来等）；文字不在这里出场 ——
-  // 面板亮到差不多的时候才开始打字（见 TYPE_AT），这样"字是敲出来的"这件事
-  // 不会被面板的淡入盖住（两套叠着演就是之前那种"闪两次"）。
-  const at = (s) => (reducedMotion ? 0 : s);
-  timeline.to(panel, { opacity: 1, duration: reducedMotion ? 0 : T_PANEL, ease: 'power1' }, at(PANEL_AT));
-  timeline.add(() => startTyping(), at(TYPE_AT));
-  // 幕在封面落定前就撤：header / 悬浮件淡回来这一点也算进同一口气里，
-  // 否则封面停稳之后画面还会"再变一次"，又是一拍。
-  timeline.add(() => {
-    setCoverCurtain(false);
-    document.querySelector('.jb-card.is-flying')?.classList.remove('is-flying');
-  }, at(CURTAIN_AT));
-}
-
-// ── 飞行层入场 ──────────────────────────────────────────────────────────
-// 封面已经在 body 上（列表点的瞬间交出去的）。这里只做三件事：
-//   ① 量出右列媒体盒的矩形，把飞行层飞过去；
-//   ② 同一拍里淡入左侧面板、开始打字、撤幕布（全部叠在飞行途中）；
-//   ③ 落地同一帧隐藏飞行层、显示详情自己的封面。
-// 右列封面从头到尾是 opacity: 0 的占位，不存在"两个元素换手"的那一帧。
-/** 飞行层落地交接：等详情自己的 <img> 解码就绪，同一帧收回飞行层交给详情封面 */
-function handOverFlightEnter(inner) {
-  const img = inner.querySelector('img');
-  const finish = () => {
-    if (leaving) return; // 解码等的那几帧里用户已经按 Esc 了
-    // 同一帧：显示终点站位（.bd-media + 内层封面）→ 收起飞行层 → 点亮 3D 镜面
-    const mediaEl = coverMediaEl();
-    if (mediaEl) gsap.set(mediaEl, { opacity: 1 });
-    inner.classList.remove('is-flipping', 'is-measuring');
-    gsap.set(inner, {
-      clearProps: 'position,left,top,right,bottom,margin,width,height,transform',
-      opacity: 1,
-    });
-    if (img) gsap.set(img, { clearProps: 'width,height,maxWidth,maxHeight' });
-    inner.dataset.settled = '1';
-    enableTilt();
-    auraCover(); // 点亮详情里的同一套 3D 镜面（准备就绪，悬浮时出场）
-    // 飞行层的"梦境"淡出、露出右栏里的完整 cover：连贯的梦境散去，而不是硬切
-    const flyLayer = getCoverFlightEl();
-    if (flyLayer && !reducedMotion) {
-      gsap.to(flyLayer, {
-        opacity: 0,
-        duration: 0.38,
-        ease: 'power1.out',
-        onComplete: () => {
-          hideCoverFlight();
-          disposeFlightMirror();
-        },
-      });
-    } else {
-      hideCoverFlight();
-      disposeFlightMirror();
-    }
-  };
-  if (img?.decode) img.decode().catch(() => {}).then(finish);
-  else finish();
-}
-
-function playFlightEnter(box) {
-  const inner = coverInnerEl();
-  const panel = panelRef.value;
-  if (!inner || !panel) {
-    hideCoverFlight();
-    revealStaticEnter();
-    return;
-  }
-  timeline?.kill();
-  disableTilt();
-  toPageBg(T_PANEL, PANEL_AT);
-  const at = (s) => (reducedMotion ? 0 : s);
-
   timeline = gsap.timeline();
-  const flyEl = getCoverFlightEl();
-  // 三幕入场（仅桌面带溶解的 ECHOES 入场）：
-  //   ① 从原位丝滑浮到浏览器正中央
-  //   ② 在中央逐渐化成"梦境"雾镜（椭圆 + 羽化 + 水波置换 + 半透明）
-  //   ③ 从中央飞入右侧诗笺的雾镜位置，落地后才展示文章
-  const staged = Boolean(flyEl && flyEl.classList.contains('is-dissolve') && !reducedMotion);
-
-  if (staged) {
-    takeCoverFlightOver(); // 内部起势补间交给我们接管
-    const mirrorCanvas = startFlightMirror(flyEl); // 飞行层上的同一个 3D 镜面
-    const flightImg = flyEl.querySelector('img');
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const ch = Math.min(vh * 0.56, (vw * 0.72) / 1.6);
-    const cw = ch * 1.6;
-    const cx = (vw - cw) / 2;
-    const cy = (vh - ch) / 2;
-
-    const A = 1.05; // 浮到中央（缓慢、丝滑）
-    const B = 0.72; // 中央化成梦境
-    const H = 0.34; // 停一拍
-    const C = 0.95; // 飞入详情
-    const tB = A;
-    const tHold = tB + B;
-    const tC = tHold + H;
-    const tEnd = tC + C;
-
-    // ① 浮到正中：边缘同时开始明显溶解（羽化一路压到 82%）
-    timeline.to(flyEl, {
-      x: cx, y: cy, width: cw, height: ch,
-      duration: A, ease: 'power3.inOut',
-    }, 0);
-    timeline.to(flyEl, {
-      '--fly-clear': '82%', filter: 'blur(1.8px)', opacity: 0.95,
-      duration: A, ease: 'power2.inOut',
-    }, 0);
-
-    // ② 化为梦境：交给和详情同一套 Three.js 镜面着色器
-    //    （图片淡出、3D 画布淡入；同时撤掉 CSS 羽化/模糊/圆角，由 shader 的
-    //     椭圆噪声羽化 + 水波折射接管）—— 中央的梦境 = 详情里的梦境。
-    if (mirrorCanvas) {
-      timeline.to(flyEl, {
-        '--fly-clear': '155%', filter: 'blur(0px)', opacity: 1,
-        duration: 0.55, ease: 'power2.inOut',
-      }, tB);
-      // 图片较快地淡出、3D 梦境稍慢地浮现（叠成连贯的溶解，而不是硬切）
-      timeline.to(mirrorCanvas, { opacity: 1, duration: 0.6, ease: 'power2.inOut' }, tB + 0.04);
-      if (flightImg) {
-        timeline.to(flightImg, { opacity: 0, duration: 0.36, ease: 'power1.in' }, tB);
-      }
-    } else {
-      // 无 WebGL 兜底：CSS/SVG 近似（原本的滤镜路线）
-      timeline.to(flyEl, {
-        '--fly-clear': '62%', '--fly-radius': '50%',
-        filter: 'blur(4px)', opacity: 0.9,
-        duration: B, ease: 'power2.inOut',
-      }, tB);
-      timeline.call(() => flyEl.classList.add('is-dream'), null, tB);
-    }
-
-    // 停一拍（呼吸）：3D 镜面的水波自己在动
-    timeline.to({}, { duration: H }, tHold);
-
-    // ③ 从正中央飞入右侧诗笺的雾镜盒：3D 画布随盒子尺寸逐帧重排，
-    //    里面的镜面一路跟着飞过去（中间过渡，不是直接出现）
-    timeline.to(flyEl, {
-      x: box.left, y: box.top, width: box.width, height: box.height,
-      duration: C, ease: 'power3.inOut',
-    }, tC);
-    if (!mirrorCanvas) {
-      timeline.to(flyEl, {
-        '--fly-clear': '155%', filter: 'blur(0px)', opacity: 0.72,
-        duration: C, ease: 'power2.inOut',
-      }, tC);
-    }
-
-    // 幕布在第三幕掀开（左栏总览回归）；正文面板在快落地时淡入，落地后逐行浮现
-    timeline.add(() => { setCoverCurtain(false); }, tC + 0.12);
-    timeline.to(panel, { opacity: 1, duration: T_PANEL, ease: 'power1' }, Math.max(tC, tEnd - 0.36));
-    timeline.call(() => { startTyping(); }, null, tEnd + 0.02);
-    timeline.call(() => { handOverFlightEnter(inner); }, null, tEnd);
-    return;
-  }
-
-  // 非三幕路径（reduced-motion / 无飞行层）：沿用单段飞行 + 文字并行
-  timeline.to(panel, { opacity: 1, duration: at(T_PANEL), ease: 'power1' }, at(PANEL_AT));
-  timeline.add(() => startTyping(), at(TYPE_AT));
-  timeline.add(() => { setCoverCurtain(false); }, at(CURTAIN_AT));
-
-  animateCoverFlightTo(box, {
-    duration: reducedMotion ? 0 : T_MAIN,
-    ease: EASE_TRAVEL,
-    // 雾镜是半透明的（img opacity .72）：飞行层落地前也降到同一档，交接不闪
-    opacity: 0.72,
-    onComplete: () => handOverFlightEnter(inner),
-  });
+  timeline.to(panel, { opacity: 1, duration: SPLIT_PANEL, ease: 'power2.out' }, 0);
+  timeline.add(() => { setCoverCurtain(false); }, SPLIT_CURTAIN_AT);
+  timeline.call(() => { startTyping(); }, null, SPLIT_TYPE_AT);
 }
 
-/** 量不到终点 / 飞行层不可用时的兜底：封面直接落位，面板与打字照常 */
-function revealStaticEnter() {
+function playEnter() {
   const inner = coverInnerEl();
   const panel = panelRef.value;
   const mediaEl = coverMediaEl();
@@ -1418,7 +608,6 @@ function revealStaticEnter() {
   setCoverCurtain(false);
   document.querySelectorAll('.jb-card.is-flying, .ba-frame.is-flying, .is-flight-source')
     .forEach((el) => el.classList.remove('is-flying', 'is-flight-source'));
-  auraCover();
   startTyping();
 }
 
@@ -1432,7 +621,6 @@ async function go(dir) {
   switching.value = true;
 
   const live = infoRef.value;
-  const inner = coverInnerEl();
   if (live && !reducedMotion) {
     outgoing.value = { post: post.value, scrollTop: scrollRef.value?.scrollTop || 0 };
     await nextTick();
@@ -1440,7 +628,6 @@ async function go(dir) {
     gsap.set(live, { opacity: 0 }); // 新正文先藏着：旧的那段（.bd-out）淡完，新的再敲出来
     stopTyping();
   }
-  if (inner && !reducedMotion) gsap.to(inner, { opacity: 0, duration: T_FADE * 0.5, ease: 'power1' });
 
   // ⚠ 必须 await：不 await 的话下面这个 nextTick 等到的还是**旧**的标题词节点 ——
   // 动画演在旧节点上，随后 Vue 换掉它们，新词就静止不动。
@@ -1452,11 +639,6 @@ async function go(dir) {
   scrollRef.value?.scrollTo({ top: 0, behavior: 'instant' });
   loadFeatured();
 
-  if (inner) {
-    gsap.set(inner, { clearProps: 'position,left,top,right,bottom,margin,width,height,transform' });
-    if (reducedMotion) gsap.set(inner, { opacity: 1 });
-    else gsap.fromTo(inner, { opacity: 0 }, { opacity: 1, duration: T_FADE, ease: 'power1', delay: T_FADE * 0.5 });
-  }
   // 新正文等旧的淡得差不多了再开始敲（startTyping 自己会把容器亮起来）
   window.setTimeout(() => startTyping(), reducedMotion ? 0 : T_FADE * 1000);
 
@@ -1471,217 +653,65 @@ async function go(dir) {
 function close() {
   if (leaving) return;
   leaving = true;
-  clearTimeout(enterFallback); // 别让"等解码"那条兜底在退场半路再补一遍入场（见 start）
-  // 退场这一趟也把 site chrome 淡掉（header / 主题键 / 作者区 / 播放器键）。
-  //
-  // 为什么需要：列表那边回来时会把整页**从 0 淡入**（BlogsView 的 RETURN_FADE，
-  // 名单里就有 header）。而退场飞行途中 header 一直亮着 —— 于是换页那一帧它
-  // 从 1 **啪一下归零**、再花 1 秒淡回来，实测是这一段里最明显的一下"闪"。
-  // 起飞时先把它淡到 0（时长同 TAKEOVER，见 App.vue 那条权重说明），
-  // 换页那一刻它本来就是 0，淡入就接得上了。
-  // 导航现在是常驻的悬浮玻璃条，不再有"详情页实心底"那一档切换；
-  // blog-detail-open 只负责这页里左下角 Ava 塔的显隐。
-  // 清除交给 BlogsView.activate()（它本来就会摘这个类）。
-  //
-  // ⚠ "减少动态效果"下**不挂**：那时没有飞行，挂上去只会让 header 先淡没、
-  //   换页后再淡回来 —— 白白多闪一下。回列表那条淡入本来也是跳过的。
+  stopTyping();
+  clearTimeout(typeSafety);
+  clearTimeout(infoSafety);
   // ── 后退的目标不是 ECHOES 列表时，走"左上角 Back"那条普通路 ──────────────
-  // 从首页 CURATED（或别处）点进详情，浏览器后退的目标是 `/`，不是列表。
-  // 这一趟没有"封面缩回列表某一格"可言；更重要的是幕布（bd-taking-cover）
-  // 只有 BlogsView.activate() 会摘 —— 回 HOME 时没人摘，header / 左下角 Ava
-  // 会整片消失（用户报的就是这个）。这里直接照 AppHeader.goBack 的行为：
-  // 不挂幕布、不起飞行层、不跳过通用转场，普通 router.back()。
   const backPath = String(window.history.state?.back || '');
-  // ⚠ 别拿正则匹 path：GitHub Pages 上列表的 fullPath 是 `/echoes/`（带尾斜杠），
-  //   `/^\/echoes(?:[?#]|$)/` 会把它判成"不是回列表"，于是 Esc / 点空白整趟退化成
-  //   普通 Back —— 只剩通用黑场转场，封面不飞回（用户报的就是这个）。
-  //   交给 router 解析、按 name 判（BlogsView 的返回 watcher 也是这么做的）。
   let backName = '';
   if (backPath) {
     try { backName = String(router.resolve(backPath).name || ''); } catch { backName = ''; }
   }
   const goingToList = !backPath || backName === 'echoes';
   if (!goingToList) {
-    stopTyping();
-    clearTimeout(typeSafety);
-    clearTimeout(infoSafety);
     setCoverCurtain(false);
-    if (isCoverFlightActive()) hideCoverFlight();
-    // 和左上角 Back 完全一致（没有应用内历史时回首页）
+    timeline?.kill();
     if (window.history.state && window.history.state.back) router.back();
     else router.push('/');
     return;
   }
 
-  if (!reducedMotion) setCoverCurtain(true);
-  // 窄屏：封面是整屏背景，没有"缩回列表那一格"这回事。
-  // 只把正文淡掉再走，别的不动。
-  if (isNarrow.value) {
-    stopTyping();
-    // 窄屏这一支没有飞行，0.25s 读起来就是硬切；和宽屏那一趟（0.8s）不比，
-    // 但至少拉到"看得见是淡出去的"这一档。
-    const NARROW_OUT = 0.45;
-    toStageBg(NARROW_OUT);
-    gsap.to(panelRef.value, {
-      opacity: 0,
-      duration: reducedMotion ? 0 : NARROW_OUT,
-      ease: 'power1',
-      onComplete: () => {
-        skipNextPageTransition();
-        markReturningFromDetail();
-        if (window.history.state && window.history.state.back) router.back();
-        else router.push('/echoes');
-      },
-    });
-    return;
-  }
-  // ── 飞行层退场 ────────────────────────────────────────────────────────
-  // 非窄屏、非 reduced-motion：把封面交给 body 上的飞行层，面板淡出的同时
-  // 就开始退场，很快换回列表；列表在飞行层底下恢复布局，再量出**当前这一篇**
-  // 的落点（切篇 / 改窗口 / 轨道复位都不会偏）。
-  if (!reducedMotion) {
-    const innerEl = coverInnerEl();
-    const panelEl = panelRef.value;
-    const coverImg = innerEl?.querySelector('img');
-    const src = post.value?.image?.src || coverImg?.currentSrc || '';
-    const liveRect = isCoverFlightActive() ? getCoverFlightRect() : null;
-    const startRect = liveRect || rectFromEl(coverImg || innerEl);
-    let started = isCoverFlightActive();
-    if (!started && startRect && src) {
-      started = beginCoverFlight({
-        src,
-        slug: route.params.slug,
-        mode: 'exit',
-        rect: startRect,
-        stageBg: flightStageBg,
-      });
-    }
-    if (started) {
-      // 可能是入场飞到一半被 Esc 打断：把同一趟飞行的方向改成 exit，
-      // 否则导航守则会把它当成被打断的入场直接收掉。
-      setCoverFlightMode('exit', route.params.slug);
-      if (innerEl) gsap.set(innerEl, { opacity: 0 });
-      timeline?.kill();
-      // 三幕进场被打断（梦境/中央阶段按 Esc）：把飞行层的梦境样式收回清晰矩形，
-      // 退场飞行从当前矩形接着飞回列表。
-      const exitEl = getCoverFlightEl();
-      if (exitEl) {
-        exitEl.classList.remove('is-dream');
-        exitEl.style.setProperty('--fly-radius', '0%');
-        exitEl.style.setProperty('--fly-clear', '155%');
-        exitEl.style.filter = 'none';
-        const exitImg = exitEl.querySelector('img');
-        if (exitImg) exitImg.style.opacity = '1';
-        gsap.set(exitEl, { opacity: 1 });
-      }
-      disposeFlightMirror();
-      stopTyping();
-      disableTilt();
-      toStageBg(0.24);
-      gsap.to(panelEl, { opacity: 0, duration: 0.24, ease: 'power1' });
-      // 起势：面板淡出的 0.24s 里先轻微缩一点 —— 飞行层一直在动，不再"等列表"。
-      const now = getCoverFlightRect() || startRect;
-      if (now) {
-        const s = 0.985;
-        const w = now.width * s;
-        const h = now.height * s;
-        liftCoverFlightTo({
-          left: now.left + (now.width - w) / 2,
-          top: now.top + (now.height - h) / 2,
-          width: w,
-          height: h,
-        }, { duration: 0.24, ease: 'power1.inOut' });
-      }
-      // 等面板淡完再换页（否则左半边会被硬切）。换页后列表立刻开始量落点。
-      window.setTimeout(() => {
-        skipNextPageTransition();
-        markReturningFromDetail();
-        if (window.history.state && window.history.state.back) router.back();
-        else router.push('/echoes');
-      }, 200);
-      return;
-    }
-  }
-
-  const inner = coverInnerEl();
+  timeline?.kill();
   const panel = panelRef.value;
-  const back = handoff?.rect;
-
+  const dur = reducedMotion ? 0 : (isNarrow.value ? 0.45 : 0.3);
   const finish = () => {
-    // 退出这条路由也不走通用转场：封面缩回去、正文淡掉，露出来的直接是列表。
-    // 列表那边：周围元素**渐入**（不是啪一下出现）。这个类只是给列表一个信号，
-    // 具体规则和"什么时候摘掉"都在 BlogsView 里。
-    // ⚠ 只淡元素、不淡整页底 —— 上一版淡的是 .jb-stage（连底色），背后是纯黑，
-    //   看起来就是"屏幕黑一下"，比不做还难看。
+    // 记下返回前 ARCHIVE 各可见元素的屏幕矩形，返回整屏时逐个 FLIP，
+    // 避免分栏 → 整屏切换时标题 / 角标 / 邻居闪一下才复位。
+    const rectOf = (el) => {
+      const r = el?.getBoundingClientRect();
+      return r && r.width && r.height
+        ? { left: r.left, top: r.top, width: r.width, height: r.height }
+        : null;
+    };
+    const frames = {};
+    document.querySelectorAll('.ba-frame').forEach((el) => {
+      const slug = el.dataset.slug;
+      const rect = rectOf(el);
+      if (slug && rect) frames[slug] = rect;
+    });
+    window.dispatchEvent(new CustomEvent('echoes-before-return', {
+      detail: {
+        rect: rectOf(document.querySelector('.ba-frame.is-active img')),
+        caption: rectOf(document.querySelector('.ba-caption')),
+        cats: rectOf(document.querySelector('.ba-cats')),
+        frames,
+      },
+    }));
+    setCoverCurtain(false);
     skipNextPageTransition();
-    markReturningFromDetail();
     if (window.history.state && window.history.state.back) router.back();
     else router.push('/echoes');
   };
-
-  if (!inner || !panel || reducedMotion || !back) {
-    toStageBg(0);
+  if (!panel || dur === 0) {
     finish();
     return;
   }
-
-  timeline?.kill();
-  disableTilt(); // 缩回去这段内层也是 fixed，同样不能让父级带 transform
-  toStageBg(T_PANEL_OUT); // 底色跟着一起退回列表那一档（与面板淡出同拍）
-  // 缩回去这一段也走"飞行中 cover"那套（见 .is-flipping img 的样式注释）
-  inner.classList.add('is-flipping');
-  inner.classList.remove('is-measuring');
-  // ⚠ **必须先把内层摆成 position: fixed**，起点是**封面此刻在屏幕上的矩形**，
-  // 不能沿用"媒体盒里的 absolute inset: 0 + 相对位移"：内层一旦往左下飞就出了媒体盒，
-  // 而 .bd-media 是 overflow: hidden —— 表现就是飞到屏幕中间被**裁掉一半**。
-  // 进场那段本来就是 fixed（视口坐标系），两段用同一套坐标，位置天然对得上。
-  //
-  // ⚠ 起点量的是**内层自己**，不是 .bd-media 那个盒子。入场还没飞完就按 Esc 时
-  //   （实测最常见的路径），内层是 fixed 停在半路，而 .bd-media 在右列终点上 ——
-  //   拿盒子当起点，照片会先瞬移到右列、再飞回卡片（实测横跳 426px）。
-  //   入场已经落定时，内层的矩形本来就等于媒体盒的矩形，两种情形一条式子通吃。
-  const cur = inner.getBoundingClientRect();
-  if (cur.width && cur.height) {
-    gsap.set(inner, {
-      position: 'fixed', left: 0, top: 0, right: 'auto', bottom: 'auto', margin: 0,
-      transformOrigin: '0 0', width: cur.width, height: cur.height,
-      x: cur.left, y: cur.top, opacity: 1,
-    });
-  }
-  // 内层里那张图的行内尺寸要清掉：入场那条时间线给 img 也写过 width/height，
-  // 半路被打断时它还停在"半路那个尺寸"上，而返回这条时间线只补间内层 ——
-  // 不清的话图会以旧尺寸溢出正在缩小的盒子。清掉就回到 CSS 的 100%，
-  // 跟着盒子一起缩（.is-flipping 已经把它切成 object-fit: cover）。
-  const flyImg = inner.querySelector('img');
-  if (flyImg) gsap.set(flyImg, { clearProps: 'width,height,maxWidth,maxHeight' });
-  timeline = gsap.timeline({
-    onComplete: () => {
-      // ⚠ 这里**不能**清行内样式、也不能摘 .is-flipping：
-      //   清掉的话内层立刻回到 CSS 的 inset: 0（= 右列那个终点盒子），而路由要到
-      //   下一拍才切走 —— 中间那几帧照片会从卡片**瞬移**回右上角（实测约 5 帧，
-      //   明暗两种主题都看得见）；摘掉 .is-flipping 还会把 object-fit 从 cover
-      //   换回 contain，图在落点那一格里当场缩小一圈。
-      //   所以就让封面**停在落点**，等 keep-alive 把这一页收走（那时看不见了），
-      //   清理放到 onDeactivated 里做。
-      finish();
-    },
-    defaults: { ease: EASE_MAIN },
+  gsap.to(panel, {
+    opacity: 0,
+    duration: dur,
+    ease: 'power1',
+    onComplete: finish,
   });
-  // 面板淡出拉长到和封面飞行同拍（T_PANEL_OUT = 0.8s，而不是 0.35s）：淡得太快的话，
-  // 剩下的半程里左半边是空的，屏幕会有一段时间"什么都没有"。
-  // 两者同长（T_MAIN_OUT = T_PANEL_OUT = 0.8s）：面板淡干净与封面落地同时发生，
-  // 谁也不会在后面留下半透明的一块、或让落点那一格空等。
-  timeline.to(panel, { opacity: 0, duration: T_PANEL_OUT, ease: 'power1' }, 0);
-  timeline.to(inner, {
-    x: back.left,
-    y: back.top,
-    width: back.width,
-    height: back.height,
-    duration: T_MAIN_OUT,
-    ease: EASE_RETURN,
-  }, 0);
-  // ⚠ 这里**不淡出封面**：整段就是"这张图一直在，从右边逐渐退回初始那一格"。
-  // 淡出会让它在中途消失 —— 用户明确不要这个。
 }
 
 // ── 键盘 / 触摸 ─────────────────────────────────────────────────────────
@@ -1733,127 +763,23 @@ function scheduleEnter() {
   if (enterArmed) return; // 首挂载会来两次（见 enterArmed 的注释）
   enterArmed = true;
 
-  // ── 飞行层接管：封面已经在 body 上飞着了 ───────────────────────────────
-  // 详情页自己的封面保持透明、只在最终版面上占位；量到右列矩形后把飞行层
-  // 接过去，落地的同一帧再把图还给这里。两条链路之间没有元素交接。
-  const flightEntry = isCoverFlightActive()
-    && getCoverFlightMode() === 'enter'
-    && getCoverFlightSlug() === route.params.slug;
-
-  if (flightEntry) {
-    const meta = getCoverFlightMeta();
-    handoff = null;
-    flightStageBg = meta?.stageBg || null;
-    const w = Number(meta?.naturalWidth);
-    const h = Number(meta?.naturalHeight);
-    if (w > 0 && h > 0) ratio.value = `${w} / ${h}`;
-
-    pinStageBg(); // 覆盖层第一帧顶着列表那一页的底色
-    gsap.set(panelRef.value, { opacity: 0 });
-    gsap.set(infoRef.value, { opacity: 0 });
-    const inner = coverInnerEl();
-    if (inner) {
-      inner.classList.remove('is-flipping', 'is-measuring');
-      gsap.set(inner, {
-        clearProps: 'position,left,top,right,bottom,margin,width,height,transform',
-        opacity: 0,
-      });
-      const img = inner.querySelector('img');
-      if (img) gsap.set(img, { clearProps: 'width,height,maxWidth,maxHeight' });
-    }
-    // 飞行途中终点站位不能提前露出来：.bd-media 自己的玻璃底 / 遮罩 / 滤镜
-    // （即使内层 img 已透明）也要一起藏到落地交接那一帧。
-    const pendingMedia = coverMediaEl();
-    if (pendingMedia) gsap.set(pendingMedia, { opacity: 0 });
-    clearTimeout(infoSafety);
-    infoSafety = window.setTimeout(() => {
-      if (!typing.value) gsap.set(infoRef.value, { opacity: 1 });
-    }, 3000);
-
-    requestAnimationFrame(() => requestAnimationFrame(async () => {
-      if (leaving) return;
-      await nextTick();
-      const box = coverBox();
-      if (!box) {
-        // 量不到右列（窗口被关掉 / 布局异常）：别把图永远留在飞行层上
-        hideCoverFlight();
-        revealStaticEnter();
-        return;
-      }
-      playFlightEnter(box);
-    }));
-    return;
-  }
-
-  // 走到这里说明详情页不会接管飞行层（直接打开 / slug 对不上 / 被中断）。
-  // 如果 App 层还有一块飞行层在场上，必须立刻收掉，不能让它盖在文章上等到兜底超时。
-  if (isCoverFlightActive()) hideCoverFlight();
-
-  // ── 没有飞行层（直接打开 / 窄屏 / 墙角 / 封面视图 / reduced-motion）─────
-  // 直接打开时**不再读** sessionStorage 里的旧矩形：那份数据是上一次访问留下的，
-  // 会让封面从一个过期位置起飞。这里让 handoff = null，下面的 FLIP 退化成
-  // "从终点到终点"的静态落位，只保留面板淡入与打字。
-  const directOpen = !isNarrow.value && !isCorner.value && !isCoverView.value;
-  handoff = directOpen ? null : readCoverHandoff(route.params.slug);
-  // 非飞行路径（墙角 / 封面视图 / 窄屏）也把列表底色带过来，退场时别让整屏跳一档
-  flightStageBg = handoff?.stageBg || null;
-  applyHandoffRatio();
-  pinStageBg(); // 覆盖层的第一帧底色 = 列表那一页的底色（理由见 pageBg 那段）
-  // 窄屏不摆"起点那一格"：封面在左侧抽屉里，不参与入场（见 playEnter 的窄屏分支）。
-  // 墙角模式同理不摆 —— 它不做 FLIP，而"起点那一格"会把内层钉成 position: fixed，
-  // 在带 rotateY 的父级里连包含块都变了，封面会整块跑到面板外面（那一面全黑）。
-  if (!isNarrow.value && !isCorner.value) stageCover();
-  // 正文先藏起来：出场顺序是"卡先过去、字再落"。放在这里而不是 playEnter 里，
-  // 是为了兜住"题图没加载出来、playEnter 提前 return"那种情况 —— 否则会变成
-  // 正文先出现、封面再飞过去（实测出现过）。
+  // 正文先藏起来（CSS 初值也是 0）：桌面分栏与窄屏都由 GSAP 接管淡入
   gsap.set(panelRef.value, { opacity: 0 });
-  gsap.set(infoRef.value, { opacity: 0 }); // 文字要等打字开始才亮（CSS 里也写了初值）
-  // 兜底：入场要是被打断（立刻返回 / 换篇），别让正文永远停在透明
+  gsap.set(infoRef.value, { opacity: 0 });
+  // 兜底：入场被打断（立刻返回 / 换篇）时，别让正文永远停在透明
   clearTimeout(infoSafety);
   infoSafety = window.setTimeout(() => {
     if (!typing.value) gsap.set(infoRef.value, { opacity: 1 });
   }, 3000);
-  let played = false;
-  const start = () => {
-    if (played) return;
-    played = true;
-    // ⚠ 这一页可能在"题图还没解码"的等待里就被 Esc/返回键放弃掉了（下面挂着 load 监听
-    //   和一条 1.5s 兜底定时器）。那时再补一遍入场，会把正在往回飞的封面重新摆回起点、
-    //   把退场时间线掐掉 —— 用户按了返回，照片却掉头飞回右列。
+
+  requestAnimationFrame(() => requestAnimationFrame(() => {
     if (leaving) return;
-    if (!directOpen) handoff = readCoverHandoff(route.params.slug);
-    applyHandoffRatio();
+    if (splitDesktop()) {
+      playSplitEnter();
+      return;
+    }
+    // 窄屏 / 墙角 / 封面视图：封面不参与分栏运输，直接落位并开始打字
     playEnter();
-  };
-  // 窄屏不走"等题图解码再 FLIP"那一套：封面在抽屉里、根本不参与入场，
-  // 再等它解码就是把正文白白拖住（CDN 慢的时候要等一两秒才见到字）。
-  // 这里等两帧让覆盖层完成布局就够了。
-  if (isNarrow.value) {
-    requestAnimationFrame(() => requestAnimationFrame(start));
-    return;
-  }
-  requestAnimationFrame(() => requestAnimationFrame(async () => {
-    const img = coverMediaEl()?.querySelector('img');
-    if (img && img.naturalWidth) {
-      // 比例要先落进 CSS（盒子的高度是 aspect-ratio 撑的），再量终点
-      syncRatio(img);
-      await nextTick();
-      start();
-      return;
-    }
-    stageCover(); // 还没解码：先摆到终点位置（透明），解码完再 FLIP
-    if (img) {
-      img.addEventListener('load', async () => {
-        syncRatio(img);
-        await nextTick();
-        start();
-      }, { once: true });
-      img.addEventListener('error', start, { once: true });
-      clearTimeout(enterFallback);
-      enterFallback = setTimeout(start, 1500); // 兜底：CDN 很慢时别让动画永远不开始
-      return;
-    }
-    start();
   }));
 }
 
@@ -1885,7 +811,6 @@ onMounted(() => {
   syncShort(shortMql || { matches: false });
   solidifyHeader(true);
   loadFeatured();
-  startMirrorLoop();
   scheduleEnter();
 });
 
@@ -1895,33 +820,19 @@ onActivated(() => {
   lockPageScroll(true);
   solidifyHeader(true);
   bgOn.value = true;  // 每次进来都是"看到照片"那一档；要安静读书自己点那颗键
-  floral.value = true; // 每次进来默认花体；点梦境椭圆切回原字体，不跨篇记忆
   gsap.set(panelRef.value, { clearProps: 'opacity' });
-  startMirrorLoop();
   scheduleEnter();
 });
 
 onDeactivated(() => {
-  // 这一页被"非 close()"的方式带走（浏览器后退、点导航）时，入场的飞行层
-  // 可能还没落地：不能把它留在下一张页面上。退场飞行（mode = exit）自己
-  // 拥有飞行层，别在这里收。
-  if (isCoverFlightActive() && getCoverFlightMode() === 'enter') hideCoverFlight();
-  stopMirrorLoop();
   lockPageScroll(false);
   solidifyHeader(false);
   bgOn.value = true;  // 同上：留给下一次进来的是默认那一档，不是上次点过的状态
-  disableTilt();
   stopTyping();
   clearTimeout(typeSafety);
   clearTimeout(infoSafety);
-  clearTimeout(enterFallback);
-  clearTimeout(fontSwapTimer);
-  clearTimeout(fontSwapEndTimer);
-  fontSwitching.value = false;
   hideKeys();
-  disposeFlightMirror();
-  // 退场那条时间线**故意把封面留在落点**（理由见 close 的注释），收尾挪到这里：
-  // keep-alive 已经把这棵 DOM 移出文档，怎么复位都看不见。
+  // 复位封面内层（可能残留上一趟的过渡行内样式）
   const inner = coverInnerEl();
   if (inner) {
     inner.classList.remove('is-flipping', 'is-measuring');
@@ -1929,13 +840,8 @@ onDeactivated(() => {
     const img = inner.querySelector('img');
     if (img) gsap.set(img, { clearProps: 'width,height,maxWidth,maxHeight' });
   }
-  // 飞行入场途中 .bd-media 曾被藏起（opacity 0）防提前露出：复位，下次进入才正常
   const deactMedia = coverMediaEl();
   if (deactMedia) gsap.set(deactMedia, { clearProps: 'opacity' });
-  // 覆盖层的行内底色也还回去：下一次可能是"直接开链接"进来的，那时该用站点默认底色
-  stageBgTween?.kill();
-  stageBgTween = null;
-  if (detailRef.value) gsap.set(detailRef.value, { clearProps: 'backgroundColor' });
   // ⚠ 必须复位：这个 guard 只负责"首挂载时 onMounted 与 onActivated 各来一次"，
   // 留着不放的话**第二次进详情就再也不会播入场动画**（面板的 CSS 初值是 opacity: 0，
   // 于是整页只剩一个看不见的封面）。实测踩过。
@@ -1943,39 +849,26 @@ onDeactivated(() => {
 });
 
 onBeforeUnmount(() => {
-  stopMirrorLoop();
-  disposeMirror3D();
-  disposeFlightMirror();
   hideKeys();
-  clearTimeout(fontSwapTimer);
-  clearTimeout(fontSwapEndTimer);
   document.removeEventListener('keydown', onKeydown);
   narrowMql?.removeEventListener('change', syncNarrow);
   shortMql?.removeEventListener('change', syncShort);
   lockPageScroll(false);
   solidifyHeader(false);
   timeline?.kill();
-  stageBgTween?.kill();
   stopTyping();
   clearTimeout(typeSafety);
   clearTimeout(infoSafety);
-  clearTimeout(enterFallback);
 });
 
 watch(() => route.params.slug, async (slug) => {
-  handoff = readCoverHandoff(route.params.slug) || handoff;
-  // 详情里用 ←/→ 换篇时，让还活着的 ECHOES 把 ARCHIVE 的焦点也跟着移过去。
-  // 这样按 Esc 返回时，封面落的是**当前这一篇**的正中相框，而不是上一篇的预览。
+  // 详情里用 ←/→ 换篇 / 分栏左栏直接点另一篇时，同步 ARCHIVE 的焦点与被抽走项。
   window.dispatchEvent(new CustomEvent('echoes-detail-slug', {
     detail: { slug: route.params.slug },
   }));
-  // 分栏左栏直接点另一篇：有一趟 enter 飞行正把这个新 slug 带过来。
-  // 详情是 keep-alive 的单实例，切 slug 不会重新挂载 —— 手动把入场序重跑一遍
-  // （scheduleEnter 的 flightEntry 分支会接管飞行层、落地交还封面）。
-  const flyEnter = isCoverFlightActive()
-    && getCoverFlightMode() === 'enter'
-    && getCoverFlightSlug() === slug;
-  if (flyEnter) {
+  // 分栏左栏直接点另一篇：详情是 keep-alive 的单实例，切 slug 不会重新挂载 ——
+  // 手动把二等分的入场序（列表收拢 + 右半正文淡入）重跑一遍。
+  if (splitDesktop() && !switching.value) {
     stopTyping();
     timeline?.kill();
     enterArmed = false;
@@ -1995,7 +888,6 @@ watch(
   async () => {
     await nextTick();
     loadFeatured();
-    loadMirror3DTexture();
   },
   { immediate: true }
 );
@@ -2030,7 +922,7 @@ if (typeof window !== 'undefined') {
       v-if="post"
       ref="detailRef"
       class="blog-detail"
-      :class="{ 'is-bg-off': !bgOn, 'is-corner': isCorner, 'is-coverview': isCoverView, 'is-floral': floral, 'is-font-switching': fontSwitching }"
+      :class="{ 'is-bg-off': !bgOn, 'is-corner': isCorner, 'is-coverview': isCoverView, 'is-floral': floral }"
       :style="{
         '--corner': `${cornerAngle}deg`,
         '--room-zoom': `${roomZoom}`,
@@ -2045,8 +937,7 @@ if (typeof window !== 'undefined') {
       @touchstart.passive="onTouchStart"
       @touchend.passive="onTouchEnd"
       @pointerdown="onKeysProbe"
-      @pointermove="onTiltMove"
-      @pointerleave="onTiltLeave"
+      @pointermove="onKeysHoverProbe"
     >
       <!-- 墙角视图的控件：夹角 + 摊平。只在墙角模式下出现，压在最下面一行。 -->
       <div v-if="anyView" class="bd-corner-ctl">
@@ -2150,23 +1041,6 @@ if (typeof window !== 'undefined') {
         <button class="bd-corner-flat" type="button" @click="goView(null)">FLAT</button>
       </div>
 
-      <!-- 题图"雾镜"的滤镜定义：湍流 + 置换把椭圆边缘揉成不规则的水波纹。
-           参数（baseFrequency / scale）由脚本逐帧驱动：自动呼吸 + 鼠标拖动的增强。 -->
-      <svg class="bd-mirror-defs" aria-hidden="true" focusable="false">
-        <defs>
-          <filter id="bd-mirror-flow" x="-22%" y="-22%" width="144%" height="144%" color-interpolation-filters="sRGB">
-            <feTurbulence id="bd-mirror-noise" type="fractalNoise" baseFrequency="0.007 0.013" numOctaves="2" seed="7" result="noise" />
-            <feDisplacementMap id="bd-mirror-disp" in="SourceGraphic" in2="noise" scale="36" xChannelSelector="R" yChannelSelector="G" />
-            <feGaussianBlur stdDeviation="1.8" />
-          </filter>
-          <!-- 悬浮梦境光圈用的"飘忽扭曲"滤镜：把圆形边界与画面一起揉得随时被周围拉扯 -->
-          <filter id="bd-lens-wobble" x="-14%" y="-14%" width="128%" height="128%" color-interpolation-filters="sRGB">
-            <feTurbulence id="bd-lens-noise" type="fractalNoise" baseFrequency="0.012 0.018" numOctaves="2" seed="3" result="lensNoise" />
-            <feDisplacementMap id="bd-lens-disp" in="SourceGraphic" in2="lensNoise" scale="26" xChannelSelector="R" yChannelSelector="G" />
-          </filter>
-        </defs>
-      </svg>
-
       <!-- 墙组：房间（.blog-detail）铺满视口、不动；**缩放与俯仰作用在这一层**，
            所以调小的是"里面的两堵墙"，房间那个空间本身一直是满的。
            平铺模式下它就是一层普通容器（网格布局挂在它身上，和原来一模一样）。 -->
@@ -2211,7 +1085,7 @@ if (typeof window !== 'undefined') {
             <BlogBook v-else ref="bookRef" :pages="pages">
               <!-- 分页书的最后一页挂经典网站页脚；非分页模式继续用下面那条 compact 页脚 -->
               <template #last-page>
-                <AppFooter compact />
+                <AppFooter compact @wordmark-click="toggleFloral" />
               </template>
             </BlogBook>
             <!-- 标签放在正文最下方：书页模式下紧接书页，平铺模式下接在正文之后。
@@ -2231,7 +1105,7 @@ if (typeof window !== 'undefined') {
             </div>
           </div>
           <!-- 文章滚到底才看得到的页脚；书页模式下没有滚动，且底部要给翻页控件让位 -->
-          <AppFooter v-if="!bookMode" compact />
+          <AppFooter v-if="!bookMode" compact @wordmark-click="toggleFloral" />
         </div>
 
         <!-- 打字机光标：fixed 定位，位置由 moveCaret() 每帧写；打完自己收起来 -->
@@ -2269,10 +1143,6 @@ if (typeof window !== 'undefined') {
           <figure
             class="bd-media"
             :style="{ '--ratio': ratio }"
-            @click="toggleFloral"
-            @pointerenter="onMirrorEnter"
-            @pointermove="onMirrorMove"
-            @pointerleave="onMirrorLeave"
           >
             <!-- 这里**不放 skeleton-loader**：封面就是列表里那张已经解码好的图
                  （同一个 URL、缓存命中，实测第一帧就 ready），骨架屏纯属多余；
@@ -2292,13 +1162,6 @@ if (typeof window !== 'undefined') {
                 decoding="async"
               >
             </div>
-
-            <!-- 透镜层：正文滚到椭圆下面时，让透过来的字有一层隔雾的模糊提亮 -->
-            <div class="bd-mirror-lens" aria-hidden="true"></div>
-
-            <!-- 3D 雾镜（Three.js）：接管后盖在 DOM 封面上（同一张贴图），
-                 CSS/SVG 的那套水波退居兜底 -->
-            <canvas ref="mirrorCanvasRef" class="bd-mirror-canvas" aria-hidden="true"></canvas>
 
           </figure>
         </div>
@@ -3239,68 +2102,6 @@ if (typeof window !== 'undefined') {
   transform-origin: 0 0;
 }
 
-/* ── 落定后的"梦境边缘"（传说卡那种雾/墨粒感）──────────────────────────
-   落位后（.is-aura）：大图自身用椭圆 mask 羽化四边；再叠一圈**只在边缘可见**
-   的暗晕 + 噪点颗粒，极慢地游动、呼吸。飞出时由飞行层的雾化 mask 负责溶解，
-   两者接在同一口气里。只在桌面常规详情里挂（窄屏整屏背景不加）。 */
-@media (min-width: 1025px) {
-  .bd-media__inner.is-aura img {
-    -webkit-mask-image: radial-gradient(ellipse 97% 97% at 50% 50%, #000 70%, rgba(0, 0, 0, 0.82) 85%, transparent 100%);
-    mask-image: radial-gradient(ellipse 97% 97% at 50% 50%, #000 70%, rgba(0, 0, 0, 0.82) 85%, transparent 100%);
-  }
-
-  .bd-media__inner.is-aura::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    /* 边缘暗晕 + 噪点颗粒；中段透明，只有边上一圈露出来 */
-    background-image:
-      radial-gradient(ellipse 96% 96% at 50% 50%, transparent 58%, rgba(0, 0, 0, 0.34) 82%, rgba(0, 0, 0, 0.6) 98%, transparent 100%),
-      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.85'/%3E%3C/svg%3E");
-    background-size: auto, 160px 160px;
-    -webkit-mask-image: radial-gradient(ellipse 94% 94% at 50% 50%, transparent 56%, #000 84%);
-    mask-image: radial-gradient(ellipse 94% 94% at 50% 50%, transparent 56%, #000 84%);
-    opacity: 0.5;
-    animation:
-      bd-aura-drift 22s linear infinite,
-      bd-aura-breathe 8s ease-in-out infinite;
-  }
-}
-
-/* 噪点沿对角线慢慢游动（雾气的"活"感都在这条上） */
-@keyframes bd-aura-drift {
-  to { background-position: 0 0, 160px 160px; }
-}
-
-/* 极慢的呼吸：边缘光晕在 0.5 ↔ 0.3 之间起伏 */
-@keyframes bd-aura-breathe {
-  50% { opacity: 0.3; }
-}
-
-/* 雾镜的呼吸起伏 */
-@keyframes bd-mirror-breathe {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.022); }
-}
-
-.bd-mirror-defs {
-  position: absolute;
-  width: 0;
-  height: 0;
-  pointer-events: none;
-}
-
-/* 3D 雾镜画布默认收起（窄屏 / 不支持时不显示）；分栏媒体查询里才 display:block */
-.bd-mirror-canvas {
-  display: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .bd-media__inner.is-aura::after { animation: none; }
-  .bd-media__inner.is-aura { animation: none !important; }
-}
-
 /* ══ 窄屏：正文压在**封面背景**上 ════════════════════════════════════════
    和宽屏那套"左正文 / 右封面 + 封面从列表飞过来"是两条独立的路：
    窄屏先给完整正文，封面铺成**固定不滚的整屏背景**，上面压一层固定强度的暗幕、
@@ -3309,12 +2110,12 @@ if (typeof window !== 'undefined') {
    ⚠ 这套是**替换**掉原来的"左侧抽屉 + 边缘把手（点/拖拉出来）"那一套的：
      凡是还写着 --cover-open / --cover-w / is-cover-open / is-cover-dragging 的地方
      都已经跟着删干净了，别只把某一条改回去 —— 那套的驱动量已经不存在了。 */
-/* ── 桌面分栏：左 ECHOES 列表 / 右详情诗笺 ──────────────────────────────
+/* ── 桌面二等分：左 ECHOES 列表（50vw）/ 右详情正文（50vw）──────────────
    列表在路由切换后仍挂载在下面（App.vue 的 echoFamily），覆盖层整层透明、
-   且**不吃左栏的指针事件** —— 左半边露出来的总览是可以直接交互的（滚轮、
-   点另一篇直接切过来）。墙角 / 封面视图 / 窄屏都走它们自己的老布局。 */
+   且**不吃左栏的指针事件** —— 左半边露出来的 ARCHIVE 可以直接交互（滚轮、
+   点另一篇直接切过来）。墙角 / 封面视图 / 窄屏走它们自己的布局。 */
 @media (min-width: 1025px) {
-  /* 这一页的"纸"只属于右半边的诗笺：外层整页透明、脱离文档流，
+  /* 这一页的"纸"只属于右半区：外层整页透明、脱离文档流，
      左侧露出下面还挂着的 ECHOES 列表（见 App.vue 的 echoFamily）。 */
   .blog-detail-page.is-split {
     position: fixed;
@@ -3329,12 +2130,11 @@ if (typeof window !== 'undefined') {
     pointer-events: none;
   }
 
-  /* 详情占右侧 2/3（左 1/3 是导航），内部再分两栏：
-     中间正文（1/3）+ 右侧梦境/封面（1/3），三等分。 */
+  /* 详情占右半区 50vw：正文面板铺满，不再有最右侧的梦境/封面列 */
   .blog-detail:not(.is-corner):not(.is-coverview) .bd-room {
     display: flex;
     flex-direction: row;
-    width: 66.6667vw;
+    width: 50vw;
     margin-left: auto;
     padding-inline: 0;
     background: var(--jb-bg, var(--bg));
@@ -3343,201 +2143,31 @@ if (typeof window !== 'undefined') {
     pointer-events: auto;
   }
 
-  /* 右栏：梦境/封面列（1/3 宽）。默认展示完整 cover（平面），鼠标悬浮其上
-     才化入梦境；不再压在正文上。 */
   .blog-detail:not(.is-corner):not(.is-coverview) .bd-right {
-    order: 2;
-    flex: 0 0 33.3333vw;
-    width: 33.3333vw;
-    height: 100%;
-    position: relative;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0; /* 封面整幅铺满整个右栏 */
-    background: transparent;
-    border: 0;
-    box-shadow: none;
-    overflow: hidden;
-    z-index: 3;
-    pointer-events: auto;
+    display: none;
   }
 
-  .blog-detail:not(.is-corner):not(.is-coverview) .bd-cover {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    display: block;
-    overflow: hidden;
-    background: transparent;
-    border: 0;
-    box-shadow: none;
-    pointer-events: none;
-  }
-
-  /* 题图浮层不吃事件（文字可穿透），但顶部空白仍是"点空白关闭"的热区 */
-  .blog-detail:not(.is-corner):not(.is-coverview) .bd-closezone {
-    pointer-events: auto;
-  }
-
-  /* 中间正文列：独立的滚动列，不再与梦境重叠 */
   .blog-detail:not(.is-corner):not(.is-coverview) .bd-panel-inner {
-    padding: var(--bd-top) 28px 96px;
+    padding: var(--bd-top) 40px 96px;
   }
 
-  /* 右栏的封面：整幅平铺铺满右栏（不管比例，直接 cover 占满），
-     默认是干净的平面封面；鼠标悬浮时只有光标附近一圈显示梦境。 */
-  .blog-detail:not(.is-corner):not(.is-coverview) .bd-media {
-    position: absolute;
-    inset: 0;
-    z-index: 1;
-    width: 100%;
-    height: 100%;
-    aspect-ratio: auto;
-    max-width: none;
-    max-height: none;
-    overflow: hidden;
-    border: 0;
-    box-shadow: none;
-    background: transparent;
-    pointer-events: auto;
-  }
-
-  .blog-detail:not(.is-corner):not(.is-coverview) .bd-media::after {
-    display: none; /* 其它画面隐藏：只留光标那圈椭圆梦境 */
-  }
-
-  /* 默认右栏不显示任何画面（只留底色）；只有鼠标所在的那圈里才显现 */
-  .blog-detail:not(.is-corner):not(.is-coverview) .bd-media__inner img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    opacity: 0;
-    transition: opacity 0.3s ease;
-  }
-
-  /* 悬浮梦境（无 WebGL 兜底）：圆形 mask 常驻，hover 只切 opacity + 水波滤镜 */
-  .blog-detail:not(.is-corner):not(.is-coverview) .bd-media.is-dream-hover:not(.is-mirror3d) .bd-media__inner img {
-    opacity: 1;
-    filter: url(#bd-mirror-flow) brightness(0.92);
-  }
-
-  .blog-detail:not(.is-corner):not(.is-coverview) .bd-media:not(.is-mirror3d) .bd-media__inner img {
-    -webkit-mask-image: radial-gradient(
-      circle clamp(105px, 18vh, 190px) at var(--mx, 50%) var(--my, 50%),
-      #000 44%,
-      rgba(0, 0, 0, 0.6) 74%,
-      transparent 100%
-    );
-    mask-image: radial-gradient(
-      circle clamp(105px, 18vh, 190px) at var(--mx, 50%) var(--my, 50%),
-      #000 44%,
-      rgba(0, 0, 0, 0.6) 74%,
-      transparent 100%
-    );
-  }
-
-  .blog-detail:not(.is-corner):not(.is-coverview) .bd-media.is-dream-hover:not(.is-mirror3d) .bd-media__inner.is-aura {
-    animation: bd-mirror-breathe 7.5s ease-in-out infinite;
-  }
-
-  /* 旧的 aura 羽化 mask / 噪点圈在分栏里让位给雾镜效果 */
-  .blog-detail:not(.is-corner):not(.is-coverview) .bd-media__inner.is-aura img {
-    -webkit-mask-image: none;
-    mask-image: none;
-  }
-
-  .blog-detail:not(.is-corner):not(.is-coverview) .bd-media__inner.is-aura::after {
-    display: none;
-  }
-
-  /* ── 3D 雾镜（Three.js canvas，见 composables/useMirror3D.js）──────────
-     接管后关掉 CSS/SVG 那套 2D 效果：水波、羽化边、椭圆形状、指针高光
-     全在 shader 里；DOM 封面退居幕后（同一张贴图在 canvas 里）。 */
-  .bd-mirror-lens {
-    display: none;
-    position: absolute;
-    inset: 0;
-    z-index: 1;
-    pointer-events: none;
-    border-radius: 50%;
-    opacity: var(--overlap, 0);
-    -webkit-backdrop-filter: blur(1.6px) brightness(1.3) saturate(1.2) contrast(1.04);
-    backdrop-filter: blur(1.6px) brightness(1.3) saturate(1.2) contrast(1.04);
-    -webkit-mask-image: radial-gradient(ellipse 94% 92% at 50% 50%, #000 55%, transparent 100%);
-    mask-image: radial-gradient(ellipse 94% 92% at 50% 50%, #000 55%, transparent 100%);
-  }
-
-  .bd-mirror-canvas {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    display: block;
-    opacity: 0;
-    pointer-events: none;
-    z-index: 2;
-  }
-
-  .blog-detail:not(.is-corner):not(.is-coverview) .bd-media.is-mirror3d {
-    /* 悬浮光圈的飘忽扭曲：对整块应用 SVG 置换滤镜，圆周边界与画面一起被周围拉扯 */
-    filter: url(#bd-lens-wobble);
-    -webkit-mask-image: none;
-    mask-image: none;
-    border-radius: 0;
-    background: transparent;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-
-  /* 3D 梦境画布：画面本身是竖直大椭圆（shader 羽化边），这里再叠一层
-     跟随鼠标的圆形 mask —— mask **常驻**（不随 hover 类增删），所以移出时
-     只是 opacity 淡出，绝不会有一帧露出完整/未遮罩的画像。
-     边缘经父级 wobble 置换后变成被周围拉扯的飘忽圆周。 */
-  .blog-detail:not(.is-corner):not(.is-coverview) .bd-media.is-mirror3d .bd-mirror-canvas {
-    opacity: 0;
-    filter: blur(1.4px); /* 边缘与画面更柔更雾 */
-    transition: opacity 0.3s ease;
-    -webkit-mask-image: radial-gradient(
-      circle clamp(105px, 18vh, 190px) at var(--mx, 50%) var(--my, 50%),
-      #000 44%,
-      rgba(0, 0, 0, 0.6) 74%,
-      transparent 100%
-    );
-    mask-image: radial-gradient(
-      circle clamp(105px, 18vh, 190px) at var(--mx, 50%) var(--my, 50%),
-      #000 44%,
-      rgba(0, 0, 0, 0.6) 74%,
-      transparent 100%
-    );
-  }
-
-  .blog-detail:not(.is-corner):not(.is-coverview) .bd-media.is-mirror3d.is-dream-hover .bd-mirror-canvas {
-    opacity: 1;
-  }
-
-  .blog-detail:not(.is-corner):not(.is-coverview) .bd-media.is-mirror3d::after {
-    display: none; /* 指针高光在 shader 里 */
-  }
-
-  /* 中间正文列：吃剩余宽度，独立滚动 */
   .blog-detail:not(.is-corner):not(.is-coverview) .bd-panel {
     flex: 1 1 auto;
     min-width: 0;
+    width: 100%;
     height: 100%;
     min-height: 0;
     background: var(--jb-bg, var(--bg));
     border-right: 0;
   }
 
-  /* 换篇交叉淡的旧正文替身：底色同样统一 */
+  /* 换篇交叉淡的旧正文替身：底色与内边距和正文面板对齐 */
   .blog-detail:not(.is-corner):not(.is-coverview) .bd-out {
+    padding: 0 40px;
     background: var(--jb-bg, var(--bg));
   }
 
-  /* 纸面噪点（::before）会让右半边的底比左侧亮一点、暗角（::after）会在中线
-     那侧压出暗边 —— 分栏时两层都关掉，左右就是同一块纯底色（--jb-bg）。 */
+  /* 纸面噪点 / 暗角关掉，左右就是同一块纯底色（--jb-bg） */
   .blog-detail:not(.is-corner):not(.is-coverview) .bd-panel::before,
   .blog-detail:not(.is-corner):not(.is-coverview) .bd-panel::after {
     display: none;
@@ -3555,22 +2185,8 @@ if (typeof window !== 'undefined') {
   }
 }
 
-/* ── 切换字体的过渡：整列文字先化进雾里（换字体发生在隐去的中段）再凝回 ── */
-.blog-detail.is-font-switching .bd-panel-inner,
-.blog-detail.is-font-switching .bd-margin {
-  animation: bd-font-morph 0.7s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@keyframes bd-font-morph {
-  0% { opacity: 1; filter: blur(0); transform: translate3d(0, 0, 0); }
-  30% { opacity: 0.06; filter: blur(10px); transform: translate3d(0, 6px, 0); }
-  50% { opacity: 0.06; filter: blur(10px); transform: translate3d(0, 6px, 0); }
-  100% { opacity: 1; filter: blur(0); transform: translate3d(0, 0, 0); }
-}
-
-/* ── 花体模式（默认开，点梦境椭圆切回原字体）───────────────────────────
-   正文 / 日期(meta) / 标签 / 详情页脚全部用 Dancing Script；摘掉 is-floral 后
-   一切回到原来的 Poppins / JetBrains Mono / Oswald（正文基础样式在 main.css）。 */
+/* ── 花体模式（默认开）───────────────────────────────────────────────
+   正文 / 日期(meta) / 标签 / 详情页脚全部用 Dancing Script。 */
 .blog-detail.is-floral :deep(.blog-detail-content) {
   font-family: 'Dancing Script', var(--font-body);
   font-size: 1.4rem;

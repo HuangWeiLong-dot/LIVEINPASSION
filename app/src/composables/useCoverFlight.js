@@ -49,31 +49,10 @@ export function getCoverFlightMode() {
   return coverFlightState.mode;
 }
 
-/** 飞行层的实际 DOM 节点（详情页的溶解补间直接演在它身上） */
-export function getCoverFlightEl() {
-  return hostEl;
-}
-
-/**
- * 接管：杀掉内部的起势/飞向补间，把元素交还给调用方自己排时间线
- * （ECHOES 入场的"浮到中央 → 化梦境 → 飞入详情"三幕动画）。
- */
-export function takeCoverFlightOver() {
-  timeline?.kill();
-  timeline = null;
-  // ⚠ 清掉 beginCoverFlight 里那条 2.5s 兜底隐藏：三幕入场（浮到中央 → 化梦境 →
-  // 飞入详情）总时长超过 2.5s，不撤这条定时器的话飞机会在第三幕中途被硬收掉，
-  // 看起来就是"封面突然直接出现在详情位置"。生命周期由接管方（落点交接 / 关闭）负责。
-  clearTimeout(safetyTimer);
-  safetyTimer = 0;
-  return hostEl;
-}
-
 /**
  * 改这一次飞行的方向 / 归属（不重启动画）。
- * 入场飞到一半按 Esc 时，close() 会直接接管仍在飞的同一张图 —— 必须把 mode
- * 从 enter 改成 exit，否则导航守则会把它当成"被打断的入场"当场收掉，
- * 返回那一趟就没了。
+ * 入场飞到一半被打断时，调用方会接管仍在飞的同一张图 —— 必须把 mode
+ * 从 enter 改成 exit，否则导航守则会把它当成"被打断的入场"当场收掉。
  */
 export function setCoverFlightMode(mode, slug = '') {
   if (!coverFlightState.active) return;
@@ -123,7 +102,6 @@ function applyRect(r) {
  * @param {string|null} [opts.stageBg]  列表页底色（详情第一帧顶着它，避免整屏亮/暗一档）
  * @param {Element|null} [opts.sourceEl] 被点的那一格（返回时用它现量落点）
  * @param {string} [opts.sourceSlug]    那一格对应的 slug
- * @param {boolean} [opts.dissolve]     入场时带"边缘雾化溶解"（ECHOES 详情专用）
  * @returns {boolean} 接管是否成功
  */
 export function beginCoverFlight({
@@ -136,7 +114,6 @@ export function beginCoverFlight({
   stageBg = null,
   sourceEl = null,
   sourceSlug = '',
-  dissolve = false,
 } = {}) {
   if (!hostEl || !imgEl || !startRect || !startRect.width || !startRect.height) return false;
 
@@ -159,20 +136,11 @@ export function beginCoverFlight({
   imgEl.style.transform = 'none';
   imgEl.style.transformOrigin = '50% 50%';
   imgEl.style.opacity = '';
-  const flightMirrorCanvas = hostEl.querySelector?.('.cover-flight__mirror');
-  if (flightMirrorCanvas) flightMirrorCanvas.style.opacity = '0';
 
   hostEl.style.display = 'block';
   hostEl.style.visibility = 'visible';
   hostEl.style.opacity = '1';
-  // 雾化溶解：只有发起方显式要求时挂类 —— 灯箱 / 摄影那几路飞行保持原样。
-  // --fly-clear 是羽化半径（mask 的实心区边缘），起点给 155% = 完全清晰。
-  hostEl.classList.toggle('is-dissolve', Boolean(dissolve));
-  hostEl.classList.remove('is-dream');
-  hostEl.style.setProperty('--fly-clear', '155%');
-  hostEl.style.setProperty('--fly-radius', '0%');
-  // 显式给 blur(0px) 起点：从 'none' 补间到 blur 字符串会跳而不是渐变。
-  hostEl.style.filter = dissolve ? 'blur(0px)' : 'none';
+  hostEl.style.filter = 'none';
   applyRect(startRect);
 
   // 兜底：任何一步没接上（路由失败、页面被强切）也不让图永远浮在页面上
@@ -244,16 +212,11 @@ export function installCoverFlight(router) {
     if (!coverFlightState.active) return true;
     const mode = coverFlightState.mode;
     const slug = coverFlightState.slug;
-    // 入场只允许跨到同一篇的详情；退场只允许跨回列表
-    if (mode === 'enter'
-      && to.name === 'echo-detail'
-      && String(to.params?.slug || '') === slug) return true;
     // PHOTOGRAPHY：slug 形如 `<person>::<photoIndex>`，入场允许跨到同一个人的相册
     if (mode === 'enter'
       && to.name === 'photography-person'
       && String(slug || '').startsWith(`${to.params?.person}::`)) return true;
-    // 用 route name 而不是 path：GitHub Pages 上是 /echoes/（带尾斜杠）。
-    if (mode === 'exit' && (to.name === 'echoes' || to.name === 'photography')) return true;
+    if (mode === 'exit' && to.name === 'photography') return true;
     hideCoverFlight();
     return true;
   });
@@ -290,9 +253,6 @@ export function hideCoverFlight() {
   if (hostEl) {
     hostEl.style.display = 'none';
     hostEl.style.opacity = '0';
-    hostEl.classList.remove('is-dissolve', 'is-dream');
-    hostEl.style.removeProperty('--fly-clear');
-    hostEl.style.removeProperty('--fly-radius');
     hostEl.style.filter = '';
     gsap.set(hostEl, { clearProps: 'transform' });
     hostEl.style.transform = 'none';
@@ -301,7 +261,5 @@ export function hideCoverFlight() {
     imgEl.style.transform = 'none';
     imgEl.style.opacity = '';
   }
-  const flightMirrorCanvas = hostEl?.querySelector?.('.cover-flight__mirror');
-  if (flightMirrorCanvas) flightMirrorCanvas.style.opacity = '0';
   meta = {};
 }

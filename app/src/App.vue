@@ -110,30 +110,23 @@ watch(chromeHidden, (v) => {
   document.documentElement.classList.toggle('is-chrome-hidden', v);
 });
 
-// 飞行层只属于 ECHOES ⇄ 详情这一对路由。中途从别处离开（点导航、浏览器前进/后退）
+// 飞行层只属于 PHOTOGRAPHY 这一对路由。中途从别处离开（点导航、浏览器前进/后退）
 // 时立刻收掉，别让它浮在下一个页面上。
-//
-// ⚠ 不能只判断 `startsWith('/echoes')`：浏览器后退回列表时路径也是 /echoes，
-//   旧实现会把这个还没落地的飞行层留在屏幕上（一直挂到 6s 兜底），看起来就是
-//   "飞行层死掉了"。这里按**这一次飞行的模式 + slug**判断：
-//   · enter：只允许它跨到「同一篇」的详情路由；
-//   · exit ：只允许它跨回 /echoes（列表那边会接着量落点）。
-//   其它任何路由变化都是打断，直接收掉。
+// 按**这一次飞行的模式 + slug**判断：
+//   · enter：只允许它跨到同一个人的相册路由；
+//   · exit ：只允许它跨回 /photography。
+// 其它任何路由变化都是打断，直接收掉。
 watch(
   () => route.fullPath,
   () => {
     if (!isCoverFlightActive()) return;
     const mode = getCoverFlightMode();
     const slug = getCoverFlightSlug();
-    if (mode === 'enter'
-      && route.name === 'echo-detail'
-      && String(route.params.slug || '') === slug) return;
     // PHOTOGRAPHY：slug 形如 `<person>::<photoIndex>`，只允许跨到同一个人的详情
     if (mode === 'enter'
       && route.name === 'photography-person'
       && String(slug).startsWith(`${route.params.person}::`)) return;
-    // 按 name 判断：Pages 的 /echoes/ 带尾斜杠，比 path 字符串会漏掉退场飞行。
-    if (mode === 'exit' && (route.name === 'echoes' || route.name === 'photography')) return;
+    if (mode === 'exit' && route.name === 'photography') return;
     hideCoverFlight();
   }
 );
@@ -156,12 +149,13 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
        自己 Teleport 到 body、z-index 压过转场板子，主题色跟着 --text-primary 走。 -->
   <RouteProgress />
 
-  <!-- ECHOES ⇄ 详情之间那张会飞的封面。整站唯一一份，两个视图只负责给矩形。 -->
+  <!-- 摄影 / 灯箱会飞的封面。整站唯一一份。 -->
   <CoverFlight />
 
   <!-- ECHOES 家族：列表常驻且**保持可见**（不 v-show 藏起来 —— 详情打开后
-       它就垫在左半边，是"动画之后仍然留在那儿的那一页"）。右侧浮起详情诗笺
-       （见 BlogDetailView 的桌面分栏样式）；窄屏详情整屏不透明，露不出来也无妨。 -->
+       它就垫在左半边，是"动画之后仍然留在那儿的那一页"）。右侧是详情正文面板
+       （二等分：左 50vw 列表 / 右 50vw 正文，见 BlogDetailView）；
+       窄屏详情整屏不透明，露不出来也无妨。 -->
   <template v-if="echoFamily">
     <keep-alive>
       <BlogsView :class="{ 'is-under-split': route.name === 'echo-detail' }" />
