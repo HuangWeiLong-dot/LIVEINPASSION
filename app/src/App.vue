@@ -166,11 +166,11 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
   </template>
 
   <!-- 其它路由照旧走 router-view。⚠ 这一层 keep-alive 必须**一直挂着**：
-       家族路由期间它只是不渲染当前组件（v-if 在 keep-alive 内层），
-       HOME 等的缓存实例因此不会随 v-else 的卸载被一起丢掉。 -->
+       ECHOES 期间用 null 占位，让其它页面按组件类型缓存。
+       这里用 v-if 会给所有页面生成同一个分支 key，导致缓存冲突。 -->
   <router-view v-slot="{ Component }">
     <keep-alive>
-      <component :is="Component" v-if="!echoFamily" />
+      <component :is="echoFamily ? null : Component" />
     </keep-alive>
   </router-view>
 
