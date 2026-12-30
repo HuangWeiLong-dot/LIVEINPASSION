@@ -381,13 +381,50 @@ async function removePhoto(photo) {
   }
 }
 
+// 分组展示：先按「已显示 / 已收起」分大组，组内再按「彩色 / 黑白」分区。
+// 只改变后台的排列与查看方式，不写回 photos 的 sort_order；组内拖拽仍保存真实顺序。
+const photoGroups = computed(() => {
+  const buckets = {
+    shownColor: [], shownMono: [], hiddenColor: [], hiddenMono: [],
+  };
+  photos.value.forEach((p, idx) => {
+    const key = p.visible === 0
+      ? (p.mono === 1 ? 'hiddenMono' : 'hiddenColor')
+      : (p.mono === 1 ? 'shownMono' : 'shownColor');
+    buckets[key].push({ photo: p, idx });
+  });
+  const sections = [
+    {
+      key: 'shown',
+      cn: '已显示',
+      en: 'SHOWN',
+      count: buckets.shownColor.length + buckets.shownMono.length,
+      parts: [
+        { key: 'shownColor', cn: '彩色', en: 'COLOR', items: buckets.shownColor },
+        { key: 'shownMono', cn: '黑白', en: 'B & W', items: buckets.shownMono },
+      ].filter((part) => part.items.length),
+    },
+    {
+      key: 'hidden',
+      cn: '已收起',
+      en: 'HIDDEN',
+      count: buckets.hiddenColor.length + buckets.hiddenMono.length,
+      parts: [
+        { key: 'hiddenColor', cn: '彩色', en: 'COLOR', items: buckets.hiddenColor },
+        { key: 'hiddenMono', cn: '黑白', en: 'B & W', items: buckets.hiddenMono },
+      ].filter((part) => part.items.length),
+    },
+  ];
+  return sections.filter((section) => section.count > 0);
+});
+
 // 拖拽排序：见 utils/pressDrag.js —— 鼠标按下即拖，触摸长按 300ms 起拖。
 // 落地前只高亮目标、不重排列表：拖动中重排 DOM 会让 Pointer Events 的隐式捕获失效，
 // 手指还没松指针就不再上报了。
 const dragIndex = ref(null);
 const dragOverIndex = ref(null);
 
-function onCellPointerDown(idx, e) {
+function onCellPointerDown(idx, groupKey, e) {
   if (dragIndex.value !== null) return;
   // 删除钮等控件不启动拖拽：下面 mouse 的 preventDefault() 会把随后的 click 一起吞掉
   if (e.target.closest?.('button, a, input, label')) return;
@@ -399,7 +436,12 @@ function onCellPointerDown(idx, e) {
     },
     onMove: (x, y) => {
       const cell = document.elementFromPoint(x, y)?.closest?.('.photo-cell');
-      const i = cell ? Number(cell.dataset.idx) : NaN;
+      // 只允许在同一分区内拖放，跨分区的排序由显影 / 黑白开关决定
+      if (!cell || cell.dataset.group !== groupKey) {
+        dragOverIndex.value = null;
+        return;
+      }
+      const i = Number(cell.dataset.idx);
       if (!Number.isNaN(i)) dragOverIndex.value = i;
     },
     onDrop: () => {
@@ -548,42 +590,60 @@ onMounted(loadAlbums);
           <span class="empty-cn">Click "Upload Photos" to add (batch supported)</span>
         </div>
 
-        <div v-else class="photo-grid" @contextmenu.prevent>
-          <div v-for="(p, idx) in photos" :key="p.id"
-               class="photo-cell"
-               :class="{ 'is-dragging': dragIndex === idx, 'is-drop-target': dragIndex !== null && dragOverIndex === idx && dragIndex !== idx, 'is-unexposed': p.visible === 0, 'is-mono': p.mono === 1, 'has-location': Boolean(p.locationCity) }"
-               :data-idx="idx"
-               @pointerdown="onCellPointerDown(idx, $event)">
-            <img :src="p.compressedUrl || p.originalUrl" :alt="p.fileName" draggable="false"
-                 loading="lazy" decoding="async" fetchpriority="low" />
-            <button
-              class="photo-eye"
-              type="button"
-              :aria-pressed="String(p.visible !== 0)"
-              :title="p.visible === 0 ? '显影：在站点展示' : '收起：不在站点展示'"
-              :aria-label="p.visible === 0 ? 'Show on site' : 'Hide from site'"
-              @click="toggleVisible(p)"
-            ><AdminIcon :name="p.visible === 0 ? 'eye-off' : 'eye'" :size="13" /></button>
-            <button
-              class="photo-mono"
-              type="button"
-              :aria-pressed="String(p.mono === 1)"
-              :title="p.mono === 1 ? '彩色：恢复原图色彩' : '黑白：前台以黑白显示'"
-              :aria-label="p.mono === 1 ? 'Show original color' : 'Apply black and white filter'"
-              @click="toggleMono(p)"
-            ><AdminIcon name="contrast" :size="13" /></button>
-            <span class="photo-name">{{ displayName(p.fileName) }}</span>
-            <span class="photo-index">
-              {{ padIndex(idx) }}<template v-if="uploadDay(p.createdAt)"> · {{ uploadDay(p.createdAt) }}</template>
-            </span>
-            <button class="photo-rename-btn" title="Name this photo" aria-label="Name this photo" @click="startRename(p)"><AdminIcon name="pencil" :size="12" /></button>
-            <button class="photo-location-btn" title="Set capture location" aria-label="Set capture location" @click="startLocation(p)"><AdminIcon name="map-pin" :size="12" /></button>
-            <button class="photo-remove" title="Remove from album" aria-label="Remove from album" @click="removePhoto(p)"><AdminIcon name="x" :size="12" /></button>
-          </div>
+        <div v-else class="photo-groups">
+          <section v-for="group in photoGroups" :key="group.key" class="photo-group" :data-group="group.key">
+            <div class="photo-group__head">
+              <span class="photo-group__title">{{ group.cn }} <em>{{ group.en }}</em></span>
+              <span class="photo-group__count">{{ padIndex(group.count - 1) }}</span>
+            </div>
+            <div v-for="part in group.parts" :key="part.key" class="photo-subgroup" :data-subgroup="part.key">
+              <div class="photo-subgroup__head">
+                <span>{{ part.cn }} · {{ part.en }}</span>
+                <span>{{ padIndex(part.items.length - 1) }}</span>
+              </div>
+              <div class="photo-grid" @contextmenu.prevent>
+                <div v-for="item in part.items" :key="item.photo.id"
+                     class="photo-cell"
+                     :class="{ 'is-dragging': dragIndex === item.idx, 'is-drop-target': dragIndex !== null && dragOverIndex === item.idx && dragIndex !== item.idx, 'is-unexposed': item.photo.visible === 0, 'is-mono': item.photo.mono === 1, 'has-location': Boolean(item.photo.locationCity) }"
+                     :data-idx="item.idx"
+                     :data-group="part.key"
+                     @pointerdown="onCellPointerDown(item.idx, part.key, $event)">
+                  <img :src="item.photo.compressedUrl || item.photo.originalUrl" :alt="item.photo.fileName" draggable="false"
+                       loading="lazy" decoding="async" fetchpriority="low" />
+                  <!-- 显影 / 黑白两个状态钮统一排在同一行、始终可见，不再靠 hover 在四角乱冒 -->
+                  <div class="photo-status">
+                    <button
+                      class="photo-eye"
+                      type="button"
+                      :aria-pressed="String(item.photo.visible !== 0)"
+                      :title="item.photo.visible === 0 ? '显影：在站点展示' : '收起：不在站点展示'"
+                      :aria-label="item.photo.visible === 0 ? 'Show on site' : 'Hide from site'"
+                      @click="toggleVisible(item.photo)"
+                    ><AdminIcon :name="item.photo.visible === 0 ? 'eye-off' : 'eye'" :size="13" /></button>
+                    <button
+                      class="photo-mono"
+                      type="button"
+                      :aria-pressed="String(item.photo.mono === 1)"
+                      :title="item.photo.mono === 1 ? '彩色：恢复原图色彩' : '黑白：前台以黑白显示'"
+                      :aria-label="item.photo.mono === 1 ? 'Show original color' : 'Apply black and white filter'"
+                      @click="toggleMono(item.photo)"
+                    ><AdminIcon name="contrast" :size="13" /></button>
+                  </div>
+                  <span class="photo-name">{{ displayName(item.photo.fileName) }}</span>
+                  <span class="photo-index">
+                    {{ padIndex(item.idx) }}<template v-if="uploadDay(item.photo.createdAt)"> · {{ uploadDay(item.photo.createdAt) }}</template>
+                  </span>
+                  <button class="photo-rename-btn" title="Name this photo" aria-label="Name this photo" @click="startRename(item.photo)"><AdminIcon name="pencil" :size="12" /></button>
+                  <button class="photo-location-btn" title="Set capture location" aria-label="Set capture location" @click="startLocation(item.photo)"><AdminIcon name="map-pin" :size="12" /></button>
+                  <button class="photo-remove" title="Remove from album" aria-label="Remove from album" @click="removePhoto(item.photo)"><AdminIcon name="x" :size="12" /></button>
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
 
         <div v-if="photos.length" class="drag-hint">
-          Drag to reorder (long-press on touch) — eye = show / hide on site · contrast = color / black &amp; white · pencil opens the naming dialog (extension fixed) · number &amp; date = photo order / upload day
+          Grouped by SHOWN / HIDDEN then COLOR / B &amp; W · drag to reorder within a group (long-press on touch) · eye = show / hide · contrast = color / black &amp; white · pencil opens the naming dialog (extension fixed) · number &amp; date = photo order / upload day
         </div>
       </section>
     </div>
@@ -894,10 +954,10 @@ onMounted(loadAlbums);
   color: var(--text-secondary);
 }
 
-/* 照片名（可改名）：桌面悬停才显示，免得整墙都是文字 */
+/* 照片名（可改名）：桌面悬停才显示，排在状态栏下方，免得整墙都是文字 */
 .photo-name {
   position: absolute;
-  top: 0;
+  top: 24px;
   left: 0;
   z-index: 3;
   max-width: calc(100% - 30px);
@@ -1132,12 +1192,69 @@ onMounted(loadAlbums);
 .photo-remove:focus-visible { opacity: 1; }
 .photo-remove:hover { background: var(--danger); color: var(--bg); }
 
-/* 显影开关：格子左下角、索引上方；收起（visible=0）时常显、反色，图片压暗 */
-.photo-eye {
+/* ── 分组展示：已显示 / 已收起 → 彩色 / 黑白 ──────────────────────────── */
+.photo-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+.photo-group {
+  border-top: 1px solid var(--text-primary);
+  padding-top: 12px;
+}
+.photo-group__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.photo-group__title {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: var(--text-primary);
+}
+.photo-group__title em {
+  font-style: normal;
+  font-weight: 400;
+  margin-left: 6px;
+  color: var(--text-secondary);
+  opacity: 0.7;
+}
+.photo-group__count {
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.1em;
+  color: var(--text-secondary);
+}
+.photo-subgroup + .photo-subgroup { margin-top: 18px; }
+.photo-subgroup__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.54rem;
+  letter-spacing: 0.12em;
+  color: var(--text-secondary);
+}
+
+/* 统一状态栏：显影 + 黑白两个钮固定排在格子左上角、始终可见，
+   不再靠 hover 在四角散落；特殊状态（收起 / 黑白）用反色常亮标识。 */
+.photo-status {
   position: absolute;
+  top: 0;
   left: 0;
-  bottom: 17px;
-  z-index: 3;
+  z-index: 4;
+  display: flex;
+  flex-direction: row;
+}
+.photo-eye,
+.photo-mono {
+  position: static;
   width: 24px;
   height: 24px;
   border: none;
@@ -1147,15 +1264,13 @@ onMounted(loadAlbums);
   display: flex;
   align-items: center;
   justify-content: center;
-  opacity: 0;
-  transition: background-color 0.2s ease, color 0.2s ease, opacity 0.2s ease;
+  opacity: 1;
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
-.photo-cell:hover .photo-eye { opacity: 1; }
-.photo-eye:focus-visible { opacity: 1; }
-.photo-eye:hover { background: var(--text-primary); color: var(--bg); }
+.photo-eye:hover,
+.photo-mono:hover { background: var(--text-primary); color: var(--bg); }
 .photo-cell.is-unexposed { border-style: dashed; }
 .photo-cell.is-unexposed .photo-eye {
-  opacity: 1;
   background: var(--text-primary);
   color: var(--bg);
 }
@@ -1163,30 +1278,7 @@ onMounted(loadAlbums);
   opacity: 0.28;
   filter: grayscale(1);
 }
-
-/* 黑白开关：与显影钮同在左上区，但错开一行；开启时常显、反色，缩略图即时预览黑白 */
-.photo-mono {
-  position: absolute;
-  left: 0;
-  bottom: 41px;
-  z-index: 3;
-  width: 24px;
-  height: 24px;
-  border: none;
-  background: var(--bg);
-  color: var(--text-secondary);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 0;
-  transition: background-color 0.2s ease, color 0.2s ease, opacity 0.2s ease;
-}
-.photo-cell:hover .photo-mono { opacity: 1; }
-.photo-mono:focus-visible { opacity: 1; }
-.photo-mono:hover { background: var(--text-primary); color: var(--bg); }
 .photo-cell.is-mono .photo-mono {
-  opacity: 1;
   background: var(--text-primary);
   color: var(--bg);
 }
@@ -1221,24 +1313,22 @@ onMounted(loadAlbums);
     background: rgba(0, 0, 0, 0.45);
     color: #fff;
   }
-  .photo-eye {
-    opacity: 1;
-    width: 44px;
-    height: 44px;
+  /* 触屏状态栏竖排在左下，44px 可点，且与右上删除/右下改名互不重叠 */
+  .photo-status {
+    top: auto;
     bottom: 0;
-    background: rgba(0, 0, 0, 0.45);
-    color: #fff;
-    border-radius: 0 44px 0 0;
+    flex-direction: column-reverse;
   }
+  .photo-eye,
   .photo-mono {
     opacity: 1;
     width: 44px;
     height: 44px;
-    bottom: 44px;
     background: rgba(0, 0, 0, 0.45);
     color: #fff;
   }
-  .photo-name { opacity: 1; max-width: calc(100% - 50px); }
+  .photo-eye { border-radius: 0 44px 0 0; }
+  .photo-name { top: 0; opacity: 1; max-width: calc(100% - 50px); }
   .photo-cell:hover img { transform: none; }
 }
 
