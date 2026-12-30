@@ -396,22 +396,20 @@ const photoGroups = computed(() => {
   const sections = [
     {
       key: 'shown',
-      cn: '已显示',
-      en: 'SHOWN',
+      label: 'SHOWN',
       count: buckets.shownColor.length + buckets.shownMono.length,
       parts: [
-        { key: 'shownColor', cn: '彩色', en: 'COLOR', items: buckets.shownColor },
-        { key: 'shownMono', cn: '黑白', en: 'B & W', items: buckets.shownMono },
+        { key: 'shownColor', label: 'COLOR', items: buckets.shownColor },
+        { key: 'shownMono', label: 'B & W', items: buckets.shownMono },
       ].filter((part) => part.items.length),
     },
     {
       key: 'hidden',
-      cn: '已收起',
-      en: 'HIDDEN',
+      label: 'HIDDEN',
       count: buckets.hiddenColor.length + buckets.hiddenMono.length,
       parts: [
-        { key: 'hiddenColor', cn: '彩色', en: 'COLOR', items: buckets.hiddenColor },
-        { key: 'hiddenMono', cn: '黑白', en: 'B & W', items: buckets.hiddenMono },
+        { key: 'hiddenColor', label: 'COLOR', items: buckets.hiddenColor },
+        { key: 'hiddenMono', label: 'B & W', items: buckets.hiddenMono },
       ].filter((part) => part.items.length),
     },
   ];
@@ -593,12 +591,12 @@ onMounted(loadAlbums);
         <div v-else class="photo-groups">
           <section v-for="group in photoGroups" :key="group.key" class="photo-group" :data-group="group.key">
             <div class="photo-group__head">
-              <span class="photo-group__title">{{ group.cn }} <em>{{ group.en }}</em></span>
+              <span class="photo-group__title">{{ group.label }}</span>
               <span class="photo-group__count">{{ padIndex(group.count - 1) }}</span>
             </div>
             <div v-for="part in group.parts" :key="part.key" class="photo-subgroup" :data-subgroup="part.key">
               <div class="photo-subgroup__head">
-                <span>{{ part.cn }} · {{ part.en }}</span>
+                <span>{{ part.label }}</span>
                 <span>{{ padIndex(part.items.length - 1) }}</span>
               </div>
               <div class="photo-grid" @contextmenu.prevent>
@@ -616,7 +614,7 @@ onMounted(loadAlbums);
                       class="photo-eye"
                       type="button"
                       :aria-pressed="String(item.photo.visible !== 0)"
-                      :title="item.photo.visible === 0 ? '显影：在站点展示' : '收起：不在站点展示'"
+                      :title="item.photo.visible === 0 ? 'Develop: show on site' : 'Hide from site'"
                       :aria-label="item.photo.visible === 0 ? 'Show on site' : 'Hide from site'"
                       @click="toggleVisible(item.photo)"
                     ><AdminIcon :name="item.photo.visible === 0 ? 'eye-off' : 'eye'" :size="13" /></button>
@@ -624,7 +622,7 @@ onMounted(loadAlbums);
                       class="photo-mono"
                       type="button"
                       :aria-pressed="String(item.photo.mono === 1)"
-                      :title="item.photo.mono === 1 ? '彩色：恢复原图色彩' : '黑白：前台以黑白显示'"
+                      :title="item.photo.mono === 1 ? 'Restore original color' : 'Apply black & white filter'"
                       :aria-label="item.photo.mono === 1 ? 'Show original color' : 'Apply black and white filter'"
                       @click="toggleMono(item.photo)"
                     ><AdminIcon name="contrast" :size="13" /></button>
@@ -1215,13 +1213,6 @@ onMounted(loadAlbums);
   font-weight: 600;
   letter-spacing: 0.14em;
   color: var(--text-primary);
-}
-.photo-group__title em {
-  font-style: normal;
-  font-weight: 400;
-  margin-left: 6px;
-  color: var(--text-secondary);
-  opacity: 0.7;
 }
 .photo-group__count {
   font-family: var(--font-mono);
