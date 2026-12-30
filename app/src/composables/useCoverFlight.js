@@ -102,6 +102,7 @@ function applyRect(r) {
  * @param {string|null} [opts.stageBg]  列表页底色（详情第一帧顶着它，避免整屏亮/暗一档）
  * @param {Element|null} [opts.sourceEl] 被点的那一格（返回时用它现量落点）
  * @param {string} [opts.sourceSlug]    那一格对应的 slug
+ * @param {boolean} [opts.mono]         CMS 黑白滤镜开关
  * @returns {boolean} 接管是否成功
  */
 export function beginCoverFlight({
@@ -114,6 +115,7 @@ export function beginCoverFlight({
   stageBg = null,
   sourceEl = null,
   sourceSlug = '',
+  mono = false,
 } = {}) {
   if (!hostEl || !imgEl || !startRect || !startRect.width || !startRect.height) return false;
 
@@ -133,6 +135,7 @@ export function beginCoverFlight({
   coverFlightState.slug = slug || '';
 
   if (imgEl.getAttribute('src') !== src) imgEl.src = src;
+  imgEl.style.filter = mono ? 'grayscale(1)' : 'none';
   imgEl.style.transform = 'none';
   imgEl.style.transformOrigin = '50% 50%';
   imgEl.style.opacity = '';
@@ -260,6 +263,7 @@ export function hideCoverFlight() {
   if (imgEl) {
     imgEl.style.transform = 'none';
     imgEl.style.opacity = '';
+    imgEl.style.filter = '';
   }
   meta = {};
 }

@@ -13,6 +13,7 @@ export function atlasPlaces(photos, level = 'city') {
     if (!point || !photo.locationCountry) continue;
     const state = photo.locationState || '';
     const city = photo.locationCity || '';
+    const district = photo.locationDistrict || '';
     const id = level === 'country'
       ? photo.locationCountry
       : level === 'state' ? `${photo.locationCountry}:${state}` : `${photo.locationCountry}:${state}:${city}`;
@@ -23,6 +24,7 @@ export function atlasPlaces(photos, level = 'city') {
         country: photo.locationCountryName || photo.locationCountry,
         state: photo.locationStateName || state,
         city,
+        district,
         lat: point.lat,
         lon: point.lon,
         photos: [],
@@ -35,7 +37,7 @@ export function atlasPlaces(photos, level = 'city') {
     const count = group.photos.length;
     group.lat = group.photos.reduce((sum, p) => sum + p.lat, 0) / count;
     group.lon = group.photos.reduce((sum, p) => sum + p.lon, 0) / count;
-    group.label = level === 'country' ? group.country : level === 'state' ? group.state || group.country : group.city || group.state || group.country;
+    group.label = level === 'country' ? group.country : level === 'state' ? group.state || group.country : group.city || group.district || group.state || group.country;
     return group;
   });
 }

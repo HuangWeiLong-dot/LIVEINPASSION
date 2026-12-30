@@ -6,7 +6,7 @@
 // 断言的是这一页"说它是什么就必须是什么"的那几条：
 //   1. 标题卡在、标题是纯大写、引文两行都在；
 //   2. 光效只有黑白：不再有彩色 .leak，镜头散射层（.proj__rays / .proj__optics）在；
-//   3. 这一页不挂全局页脚，左下角 Ava 塔和音乐播放器被隐藏；
+//   3. 这一页不挂全局页脚，音乐播放器被隐藏；
 //   4. 机身下沿的实体键 / 音量刻度尺在；按播放键后影片在同一个屏幕里播；Esc 回到标题卡；
 //   5. 手机宽度下不横向溢出；
 //   6. 全程零 console 报错。
@@ -150,7 +150,7 @@ const poster = await evaluate(`(() => {
       return m && !(m[1] === m[2] && m[2] === m[3]);
     }),
     footer: !!document.querySelector('.footer'),
-    towerOpacity: q('.author-tower') ? getComputedStyle(q('.author-tower')).opacity : 'none',
+    authorTower: !!q('.author-tower'),
     playerOpacity: q('.music-player') ? getComputedStyle(q('.music-player')).opacity : 'none',
     nowPlayingOpacity: q('.now-playing') ? getComputedStyle(q('.now-playing')).opacity : 'none',
     pageClass: document.documentElement.className,
@@ -202,7 +202,7 @@ assert(
 assert(poster.letterCount === 13, '片名拆成 13 个字母逐个入场', String(poster.letterCount));
 assert(poster.hasSweep, '进场那道光还在');
 assert(!poster.footer, '这一页不挂全局页脚');
-assert(poster.towerOpacity === '0', '左下角 Ava 塔已隐藏', poster.towerOpacity);
+assert(!poster.authorTower, '左下角工具塔已移除');
 assert(poster.playerOpacity === '0', '音乐播放器已隐藏', poster.playerOpacity);
 assert(poster.nowPlayingOpacity === '0' || poster.nowPlayingOpacity === 'none', '歌词/频谱层已隐藏', poster.nowPlayingOpacity);
 assert(poster.scrollW <= poster.innerW + 1, '桌面不横向溢出', `${poster.scrollW}/${poster.innerW}`);

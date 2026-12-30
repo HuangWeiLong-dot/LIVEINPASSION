@@ -68,9 +68,6 @@ function collectUrls() {
     (friend.photos || []).forEach((photo) => add(photo.src || photo.fullSrc));
   });
 
-  // 影片海报
-  add('https://cms.liveinpassion.me/img/films/the-projection-poster.jpg');
-
   return [...urls];
 }
 

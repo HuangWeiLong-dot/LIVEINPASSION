@@ -26,7 +26,7 @@ import { setBlockCursorHot, clearBlockCursorHot } from '../composables/useBlockC
 import { LOCAL_ASSETS } from '../data/assets.js';
 import { BRAND_QUESTIONS } from '../data/brandQuestions.js';
 import {
-  PERSONAS, CLUES, IDENTITY, ARCHIVE_POSTERS, ARCHIVE_BY_NODE, PAGE_FILES,
+  PERSONAS, shuffled, makeClues, IDENTITY, ARCHIVE_POSTERS, ARCHIVE_BY_NODE, PAGE_FILES,
 } from '../data/homeBoard.js';
 
 const router = useRouter();
@@ -64,20 +64,18 @@ const A = {
 // ── 常量 ────────────────────────────────────────────────────────────────────
 const FOV = 50;
 const CAM_Z = { desktop: 5, mobile: 8 };
-const ZOOM = { min: 0.32, max: 1.6, speed: 0.0015 };
-// 手机竖屏下略拉近，让中央卡片在 390px 宽屏上仍能看清
-const homeZoom = () => (isMobile() ? 0.97 : 1);
-// 卡片整体缩到一半；手机屏幕小，放大到 0.7 保证文字可读、热区可点
+const CLUES = makeClues();
+const FIXED_DISTANCE = isMobile() ? 0.5 : 0.58;
 const CARD_SCALE = isMobile() ? 0.7 : 0.5;
+
 const DRAG = {
   speed: 1, friction: 5, smoothing: 25, edgeMargin: 0.75,
   soundDistance: 0.35, soundMinSpeed: 0.5, soundInterval: 0.1,
 };
-// 两张装饰海报在左右边缘
-const POSTER_LAYOUT = [
-  { node: 'poster-dead-poets', x: 9, y: 52, rot: -5.5 },
-  { node: 'poster-ok-computer', x: 91, y: 48, rot: 4.5 },
-];
+const POSTER_LAYOUT = shuffled(['poster-dead-poets', 'poster-ok-computer']).map((node, i) => ({
+  node, x: i ? 89 + Math.random() * 5 : 6 + Math.random() * 5,
+  y: 46 + Math.random() * 8, rot: Math.random() * 14 - 7,
+}));
 
 // ── UI 状态 ─────────────────────────────────────────────────────────────────
 const rootEl = ref(null);
@@ -147,7 +145,7 @@ let menuStem = null;
 const menuBranches = []; // 锚钉 → 7 块父档案
 const menuSubAnchors = new Map(); // 父档案 → 自己的子锚点与子档案连线
 const openedParents = new Set(); // 已经展开过子档案的父档案
-const pageParents = []; // 菜单区域的 7 块父档案
+const pageParents = []; // 菜单区域的父档案
 const parentPinHits = new Map(); // 主档案钉子热区 → node
 const parentPinRings = new Map(); // 主档案钉子高亮圆环
 const cineTimelines = new Set(); // 可以长按加速的运镜 timeline
@@ -155,8 +153,6 @@ let longPressTimer = 0;
 let longPressActive = false;
 let menuHubPos = null;
 let menuZoneBox = null;
-let menuZoneCenter = { x: 0, y: 0 };
-let menuZoneZoom = 1;
 let menuHubOpen = false;
 let menuAnimating = false;
 let inMenuZone = false;
@@ -168,18 +164,13 @@ let dragDelta = { x: 0, y: 0 };
 let dragSoundTraveled = 0;
 let dragSoundCooldown = 0;
 let dragLimits = { min: { x: 0, y: 0 }, max: { x: 0, y: 0 } };
-let boardModeLimits = { min: { x: 0, y: 0 }, max: { x: 0, y: 0 } };
 let shake = { x: 0, y: 0 };
-let animZ = 0;
 let camZ = CAM_Z.desktop;
-let zoom = 1;
-let zoomTarget = 1;
 let viewSize = { w: 0, h: 0 };
 const ptr = { x: 0, y: 0 }; // NDC 最近一次
 let interactive = false;
 let introPlayed = false;
 let introRunning = false;
-let introDone = false;
 let pendingIntro = false;
 let isFocused = false;
 let focusItem = null;
@@ -194,7 +185,7 @@ let pointerDown = null;
 let dragActive = false;
 let suppressTap = false;
 const touchPoints = new Map();
-let pinchState = null;
+let touchLight = false;
 let hovered = null;
 let pointerDirty = false;
 
@@ -239,6 +230,20 @@ function makeCanvas(w, h) {
   c.height = h;
   return c;
 }
+// 只生成一次单色底片，放映时移动平铺偏移，避免逐帧写全屏像素。
+function makeGrainTile() {
+  const tile = makeCanvas(256, 256);
+  const ctx = tile.getContext('2d');
+  const frame = ctx.createImageData(256, 256);
+  for (let i = 0; i < frame.data.length; i += 4) {
+    const value = (Math.random() + Math.random()) * 127.5;
+    frame.data[i] = frame.data[i + 1] = frame.data[i + 2] = value;
+    frame.data[i + 3] = 255;
+  }
+  ctx.putImageData(frame, 0, 0);
+  return tile.toDataURL();
+}
+
 function drawCover(ctx, img, x, y, w, h) {
   const iw = img.naturalWidth || img.width;
   const ih = img.naturalHeight || img.height;
@@ -654,19 +659,20 @@ function makeCluePhotoCanvas(clue, img, color = false) {
 function makeQuestionCanvas(question) {
   const W = 380; const H = 110;
   const text = String(question || '').toUpperCase();
-  const probe = makeCanvas(8, 8).getContext('2d');
-  probe.font = '500 34px "Oswald", sans-serif';
-  const maxW = W - 28;
-  const full = probe.measureText(text).width;
-  const size = full > maxW ? Math.max(19, Math.floor((34 * maxW) / full)) : 34;
   const canvas = makeCanvas(W, H);
   const ctx = canvas.getContext('2d');
+  const maxW = W - 28;
+  ctx.font = '500 34px "Oswald", sans-serif';
+  const width = ctx.measureText(text).width;
+  if (width > maxW) {
+    const size = Math.max(19, Math.floor(34 * maxW / width));
+    ctx.font = `500 ${size}px "Oswald", sans-serif`;
+  }
   const ink = (a) => (isDark.value ? `rgba(244,242,236,${a})` : `rgba(24,21,17,${a})`);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = ink(0.85);
-  ctx.font = `500 ${size}px "Oswald", sans-serif`;
-  ctx.fillText(text, W / 2, H / 2);
+  ctx.fillText(text, W / 2, H / 2, maxW);
   return canvas;
 }
 
@@ -752,16 +758,16 @@ function drawAgedPhoto(ctx, img, W, H, color = false) {
   ctx.restore();
 }
 // 人格名称放在照片下方，不用底部色块
-function drawPersonaLabel(ctx, text, W, H) {
+function drawPersonaLabel(ctx, text, W, H, size = 38) {
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
-  ctx.font = '500 38px "Oswald", sans-serif';
+  ctx.font = `500 ${size}px "Oswald", sans-serif`;
   ctx.fillStyle = 'rgba(244,238,226,0.94)';
   ctx.shadowColor = 'rgba(0,0,0,0.55)';
   ctx.shadowBlur = 10;
   ctx.shadowOffsetY = 2;
-  ctx.fillText(String(text || '').toUpperCase(), W / 2, H - 62);
+  ctx.fillText(String(text || '').toUpperCase(), W / 2, H - 62, W * 0.92);
   ctx.restore();
 }
 function makePersonaCanvas(p, img) {
@@ -770,7 +776,7 @@ function makePersonaCanvas(p, img) {
   const ctx = c.getContext('2d');
   drawPaper(ctx, W, H);
   drawAgedPhoto(ctx, img, W, H);
-  drawPersonaLabel(ctx, p.name, W, H);
+  drawPersonaLabel(ctx, p.name, W, H, isMobile() ? 92 : 56);
   return c;
 }
 
@@ -866,7 +872,7 @@ function initScene() {
   scene.add(rig);
   camera = new T.PerspectiveCamera(FOV, 1, 0.1, 1000);
   camZ = isMobile() ? CAM_Z.mobile : CAM_Z.desktop;
-  camera.position.set(0, 0, camZ);
+  camera.position.set(0, 0, camZ * FIXED_DISTANCE);
   camera.lookAt(0, 0, 0);
   rig.add(camera);
   raycaster = new T.Raycaster();
@@ -897,7 +903,7 @@ function initLights() {
   spotTarget = new T.Object3D();
   spotTarget.position.set(0, 0, 0);
   scene.add(spotTarget);
-  spotLight = new T.SpotLight(0xffffff, 2.2, 30, isMobile() ? 0.42 : 0.2, 0.38, 1.2);
+  spotLight = new T.SpotLight(0xffffff, 9, 30, isMobile() ? 0.15 : 0.145, 0.72, 1.2);
   spotLight.position.set(0, 0.6, 6);
   spotLight.target = spotTarget;
   spotLight.castShadow = false;
@@ -933,9 +939,10 @@ function buildProceduralBoard() {
   const aspect = window.innerWidth / Math.max(1, window.innerHeight);
   const vh = 2 * Math.tan((FOV * Math.PI) / 360) * camZ;
   const vw = vh * aspect;
-  const boardW = vw * 1.34;
+  const portrait = aspect < 0.85;
+  const boardW = Math.min(vw * (portrait ? 1.14 : 1.24), vh * 2.45);
   // 手机竖屏：压缩纵向跨度，避免整块板被拉得过长、卡片稀疏散落
-  const boardH = vh * (isMobile() ? 1.15 : 1.28);
+  const boardH = vh * (portrait ? 1.04 : 1.28);
   const unit = boardW / 100;
   const px = (p) => (p / 100 - 0.5) * boardW;
   const py = (p) => (0.5 - p / 100) * boardH;
@@ -989,14 +996,23 @@ function buildProceduralBoard() {
     return { w, h, mesh, mat: mesh.material };
   };
 
-  // 中央人格：比四张副人格略大一点，突出层级
-  const idCard = makeCard('identity', 17 * CARD_SCALE, 900 / 640, IDENTITY.x, IDENTITY.y, IDENTITY.rot, 0.08);
+  // 按纸面宽度取景，限制横屏下的高度；避让计算与实际卡片共用尺寸。
+  const portraitWidth = Math.min(portrait ? 28 : 21, 30 * vh / boardW);
+  const personaWidth = Math.min(portrait ? 16 : 13, 16 * vh / boardW);
+  const center = IDENTITY;
+  const idCard = makeCard('identity', portraitWidth, 900 / 640, center.x, center.y, center.rot, 0.08);
   identityMesh = idCard.mesh;
   identityMesh.userData.identity = true;
 
-  // 四张人格
-  for (const p of PERSONAS) {
-    const c = makeCard(p.id, 14.2 * CARD_SCALE, 1024 / 768, p.x, p.y, p.rot, 0.06);
+  // 每个象限保留一组线索，洗牌身份并在区域内随机落点。
+  const layout = shuffled(PERSONAS).map((p, i) => ({
+    p, width: personaWidth * (0.88 + Math.random() * 0.22),
+    x: (i % 2 ? 70 : 16) + Math.random() * 14,
+    y: (i < 2 ? 17 : 67) + Math.random() * 15,
+    rot: Math.random() * 16 - 8,
+  }));
+  for (const { p, width, x, y, rot } of layout) {
+    const c = makeCard(p.id, width, 1024 / 768, x, y, rot, 0.06);
     const entry = {
       kind: 'persona', node: p.id, persona: p, mesh: c.mesh, mat: c.mat,
       basePos: c.mesh.position.clone(), baseRot: c.mesh.rotation.clone(),
@@ -1051,19 +1067,20 @@ function buildProceduralBoard() {
     }
     return { x: bx, y: by, rot: brot };
   };
-  occupied.push(rectAt(IDENTITY.x, IDENTITY.y, 17 * CARD_SCALE, 900 / 640, IDENTITY.rot));
-  for (const p of PERSONAS) occupied.push(rectAt(p.x, p.y, 14.2 * CARD_SCALE, 1024 / 768, p.rot));
+  occupied.push(rectAt(center.x, center.y, portraitWidth, 900 / 640, center.rot));
+  for (const p of layout) occupied.push(rectAt(p.x, p.y, p.width, 1024 / 768, p.rot));
   for (const pl of POSTER_LAYOUT) occupied.push(rectAt(pl.x, pl.y, 6.8 * CARD_SCALE, 1024 / 768, pl.rot));
 
   for (let i = 0; i < CLUES.length; i += 1) {
     const c = CLUES[i];
     const mode = i % 3; // 0 文字档案，1 实际图片，2 图片 + 档案
     const clueZ = 0.04 + i * 0.0005;
-    const rnd = mulberry32(hashStr(`${c.node}-layout`));
+    const rnd = Math.random;
+    const group = layout.find(({ p }) => p.id === c.group);
     const ratio = cluePaperHeight(c) / 512;
     let docPos = null;
     if (mode !== 1) {
-      docPos = findSpot(rnd, c.x, c.y, c.rot, clueW, ratio, 8, 7);
+      docPos = findSpot(rnd, group.x, group.y, c.rot, clueW, ratio, 23, 21);
       const map = canvasTex(makeClueDocCanvas(c), true, true);
       const card = makeCard(`${c.node}-doc`, clueW, ratio, docPos.x, docPos.y, docPos.rot, clueZ, map);
       occupied.push(rectAt(docPos.x, docPos.y, clueW, ratio, docPos.rot));
@@ -1094,7 +1111,7 @@ function buildProceduralBoard() {
         }
         if (!pos) pos = findSpot(rnd, docPos.x, docPos.y, docPos.rot, clueW, ratio, 5, 4);
       } else {
-        pos = findSpot(rnd, c.x, c.y, c.rot, clueW, ratio, 8, 7);
+        pos = findSpot(rnd, group.x, group.y, c.rot, clueW, ratio, 23, 21);
       }
       const map = canvasTex(makeCluePhotoCanvas(c, null), true, true);
       const card = makeCard(`${c.node}-img`, clueW, ratio, pos.x, pos.y, pos.rot, clueZ + 0.002, map);
@@ -1127,60 +1144,30 @@ function buildProceduralBoard() {
 
   // ── 画框上方的独立菜单区域：向上生长的树形档案板 ──
   const phone = isMobile();
-  // 手机竖屏：放大档案、改成 3 列 × 2 行，避免六列挤成看不清的小纸片
-  const PAGE_FILE_W = phone ? 22 : 5.6;
+  // 档案组按实际纸张高度分配空间，避免展开后压住相邻的组。
+  const PAGE_FILE_W = Math.min(17, 12 * boardH / boardW);
   const PAGE_FILE_RATIO = 512 / 320;
-  const CHILD_FILE_W = phone ? 14 : 4.4;
+  const CHILD_FILE_W = PAGE_FILE_W * 0.62;
   const CHILD_FILE_RATIO = 400 / 320;
   const zoneGap = boardH * 0.3;
   const zoneW = boardW;
-  const zoneH = boardH * 1.12;
+  const zoneH = boardH * 1.6;
   const zoneBottom = boardH / 2 + zoneGap;
   const zoneTop = zoneBottom + zoneH;
-  menuZoneCenter = { x: 0, y: (zoneBottom + zoneTop) / 2 };
   menuZoneBox = new T.Box3(
     new T.Vector3(-zoneW / 2, zoneBottom, 0),
     new T.Vector3(zoneW / 2, zoneTop, 0),
   );
-  // 进入菜单区域时刚好把整块区域收进画面
-  const vh1 = 2 * Math.tan((FOV * Math.PI) / 360) * camZ;
-  const vw1 = vh1 * (window.innerWidth / Math.max(1, window.innerHeight));
-  menuZoneZoom = clamp(Math.max(zoneW / vw1, zoneH / vh1) * 1.04, 1, ZOOM.max);
-
-  // 区域内的百分比边界（在画框上方，y 为负）
-  const menuMinX = 8;
-  const menuMaxX = 92;
-  const menuTopY = 50 - (zoneTop / boardH) * 100 + 4;
-  const menuBottomY = 50 - (zoneBottom / boardH) * 100 - 4;
-  const menuOccupied = [];
-
-  // 锚钉在菜单区域的底部中央，作为树干分叉点；整块区域向上长成树形
-  const hubWorldY = zoneBottom + zoneH * 0.12;
+  const hubWorldY = zoneBottom + boardH * 0.1;
   menuHubPos = new T.Vector3(0, hubWorldY, 0.12);
   const hubPctY = 50 - (hubWorldY / boardH) * 100;
-  menuOccupied.push(rectAt(50, hubPctY, 24, 0.3, 0));
-
-  // 第一层：主入口排在树干上方；桌面单行六列，手机 3 列 × 2 行
-  const pctOfY = (wy) => 50 - (wy / boardH) * 100;
-  const parentTopY = pctOfY(zoneBottom + zoneH * 0.46 - 0.5);
-  const parentBottomY = pctOfY(zoneBottom + zoneH * 0.26 + 0.5);
-  const phoneCols = [22, 50, 78];
-  PAGE_FILES.forEach((f, i) => {
-    const rnd = mulberry32(hashStr(`${f.node}-menu`));
-    let x;
-    let y;
-    if (phone) {
-      // 下一排贴近锚钉，上一排给子档案留出向上生长的空间
-      x = phoneCols[i % 3] + (rnd() * 2 - 1) * 0.6;
-      y = (i < 3 ? -57 : -104) + (rnd() * 2 - 1) * 0.8;
-    } else {
-      x = clamp(
-        50 + (i - (PAGE_FILES.length - 1) / 2) * 13.5 + (rnd() * 2 - 1) * 1.5,
-        12, 88,
-      );
-      y = parentTopY + (parentBottomY - parentTopY) * rnd();
-    }
-    const rot = (rnd() * 2 - 1) * (phone ? 1.2 : 2.5);
+  const fileHeight = PAGE_FILE_W * PAGE_FILE_RATIO * boardW / boardH;
+  const childHeight = CHILD_FILE_W * CHILD_FILE_RATIO * boardW / boardH;
+  shuffled(PAGE_FILES).forEach((f, i) => {
+    const rowSize = Math.min(3, PAGE_FILES.length - i + i % 3);
+    const x = 50 + (i % 3 - (rowSize - 1) / 2) * 32 + Math.random() * 8 - 4;
+    const y = hubPctY - 14 - Math.floor(i / 3) * 70 - Math.random() * 12;
+    const rot = Math.random() * 12 - 6;
     const map = canvasTex(makePageFileCanvas(f), true, true);
     const card = makeCard(f.node, PAGE_FILE_W, PAGE_FILE_RATIO, x, y, rot, 0.055, map);
     card.mesh.visible = false;
@@ -1199,58 +1186,26 @@ function buildProceduralBoard() {
     pageFileByNode.set(f.node, entry);
   });
 
-  // 每个主入口的上一级有自己的子锚点（树枝分叉点），并在同一列上方
-  const anchorTopY = pctOfY(zoneBottom + zoneH * 0.6);
-  const anchorBottomY = pctOfY(zoneBottom + zoneH * 0.5);
   pageParents.forEach((entry) => {
-    const rnd = mulberry32(hashStr(`${entry.node}-anchor`));
-    let ax;
-    let ay;
-    if (phone) {
-      // 手机：锚点在各自主档案正上方，为树冠留出整段竖向空间
-      ax = entry.parentX + (rnd() * 2 - 1) * 0.4;
-      ay = entry.parentY - 13;
-    } else {
-      ax = clamp(entry.parentX + (rnd() * 2 - 1) * 1.5, 12, 88);
-      ay = clamp(
-        anchorBottomY + (anchorTopY - anchorBottomY) * rnd(),
-        anchorTopY, anchorBottomY,
-      );
-    }
+    const ax = entry.parentX + Math.random() * 2 - 1;
+    const ay = entry.parentY - fileHeight / 2 - 3;
     entry.anchorPct = { x: ax, y: ay };
     entry.anchorPos = new T.Vector3((ax / 100 - 0.5) * boardW, (0.5 - ay / 100) * boardH, 0.12);
-    menuOccupied.push(rectAt(ax, ay, 4, 0.2, 0));
   });
 
-  // 第二层：子档案只在子锚点上方排开，收在同一列的树冠里，默认隐藏
-  const canopySlots = phone
-    ? {
-      1: [[0, 8]],
-      2: [[-6.5, 8], [6.5, 8]],
-      3: [[-6.5, 8], [6.5, 8], [0, 16.5]],
-      4: [[-6.5, 8], [6.5, 8], [-6.5, 16.5], [6.5, 16.5]],
-    }
-    : {
-      1: [[0, 8.5]],
-      2: [[-3.2, 8.5], [3.2, 8.5]],
-      3: [[-3.2, 8.5], [3.2, 8.5], [0, 19]],
-      4: [[-3.2, 8.5], [3.2, 8.5], [-3.2, 19], [3.2, 19]],
-    };
-  const childPadX = phone ? CHILD_FILE_W / 2 + 0.5 : 2;
   pageParents.forEach((parent) => {
     const { x: ax, y: ay } = parent.anchorPct;
-    const rnd = mulberry32(hashStr(`${parent.node}-children`));
-    const kids = parent.file.children || [];
-    const slots = canopySlots[kids.length] || canopySlots[1];
+    const kids = shuffled(parent.file.children || []);
     kids.forEach((ch, ci) => {
       const node = `${parent.node}-c${ci}`;
       const childFile = {
         node, title: ch.title, to: ch.to ?? null, img: ch.img || null, child: true,
       };
-      const [dx, dy] = slots[ci] || slots[slots.length - 1];
-      const x = clamp(ax + dx + (rnd() * 2 - 1) * 0.2, menuMinX + childPadX, menuMaxX - childPadX);
-      const y = clamp(ay - dy + (rnd() * 2 - 1) * 0.2, menuTopY + 3, ay - 2);
-      const rot = (rnd() * 2 - 1) * 1.5;
+      const single = ci % 2 === 0 && ci === kids.length - 1;
+      const dx = single ? 0 : (ci % 2 ? 1 : -1) * CHILD_FILE_W * 0.61;
+      const x = ax + dx + Math.random() - 0.5;
+      const y = ay - 3 - childHeight / 2 - Math.floor(ci / 2) * (childHeight + 3) - Math.random();
+      const rot = Math.random() * 8 - 4;
       const cmap = canvasTex(makeChildFileCanvas(childFile), true, true);
       const ccard = makeCard(node, CHILD_FILE_W, CHILD_FILE_RATIO, x, y, rot, 0.05, cmap);
       ccard.mesh.visible = false;
@@ -1264,36 +1219,8 @@ function buildProceduralBoard() {
       pageFiles.push(centry);
       pageFileByNode.set(node, centry);
       parent.children.push(centry);
-      menuOccupied.push(rectAt(x, y, CHILD_FILE_W, CHILD_FILE_RATIO, rot));
     });
   });
-
-  // 手机：菜单内容按实际卡片包围盒确定镜头与拖拽范围，
-  // 避免按整块区域适配后六块大档案只占屏幕下半截、上方大片空黑
-  if (phone) {
-    let minX = Infinity; let maxX = -Infinity;
-    let minY = Infinity; let maxY = -Infinity;
-    for (const e of pageFiles) {
-      minX = Math.min(minX, e.mesh.position.x - e.w / 2);
-      maxX = Math.max(maxX, e.mesh.position.x + e.w / 2);
-      minY = Math.min(minY, e.mesh.position.y - e.h / 2);
-      maxY = Math.max(maxY, e.mesh.position.y + e.h / 2);
-    }
-    // 底部含树根锚钉，顶部留出页头高度
-    minX = Math.min(minX, -0.3); maxX = Math.max(maxX, 0.3);
-    minY = Math.min(minY, menuHubPos.y - 0.3);
-    minX -= 0.3; maxX += 0.3;
-    minY -= 0.3; maxY += 1.0;
-    menuZoneBox.min.set(minX, minY, 0);
-    menuZoneBox.max.set(maxX, maxY, 0);
-    menuZoneCenter = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
-    const vh2 = 2 * Math.tan((FOV * Math.PI) / 360) * camZ;
-    const vw2 = vh2 * (window.innerWidth / Math.max(1, window.innerHeight));
-    menuZoneZoom = clamp(
-      Math.max((maxX - minX) / vw2, (maxY - minY) / vh2),
-      ZOOM.min, ZOOM.max,
-    );
-  }
 
   // 程序化图钉
   const pinGeo = new T.SphereGeometry(0.045 * CARD_SCALE, 14, 12);
@@ -1379,6 +1306,10 @@ function buildProceduralBoard() {
     if (!s || !e) return;
     const mid = s.clone().add(e).multiplyScalar(0.5);
     mid.y -= Math.abs(s.x - e.x) * (0.16 * CARD_SCALE) + 0.12 * CARD_SCALE;
+    // 竖幅下两根长线从肖像两侧绕开，避开眼睛。
+    if (portrait && a === 'identity' && e.y < s.y) {
+      mid.x += Math.sign(e.x - s.x) * idCard.w * 0.38;
+    }
     mid.z = Math.max(s.z, e.z) + 0.005;
     const curve = new T.QuadraticBezierCurve3(s, mid, e);
     const mat = new T.MeshStandardMaterial({
@@ -1394,10 +1325,11 @@ function buildProceduralBoard() {
     ropeMeshes.set(`${a}->${b}`, { mesh: rope, geo: rope.geometry, count });
   };
   ['romantics', 'idealist', 'advocate', 'observer'].forEach((g) => addString('identity', g));
-  addString('poster-poster-dead-poets', 'romantics');
-  addString('poster-poster-dead-poets', 'advocate');
-  addString('poster-poster-ok-computer', 'idealist');
-  addString('poster-poster-ok-computer', 'observer');
+  // 根据本次落点连接同侧人格，避免长线横穿中央肖像。
+  for (const poster of POSTER_LAYOUT) {
+    poster.groups = layout.filter(({ x }) => (x < 50) === (poster.x < 50)).map(({ p }) => p.id);
+    for (const group of poster.groups) addString(`poster-${poster.node}`, group);
+  }
   // 每篇 echo 有一根线：从人格钉头延伸到它的主档案（图片+档案时连档案那张）
   for (const e of papers) {
     if (e.kind === 'clue' && e.link) addString(e.clue.group, `clue-${e.node}`, 0.004 * CARD_SCALE);
@@ -1408,7 +1340,7 @@ function buildProceduralBoard() {
   if (idPinPos && menuHubPos) {
     const hubMat = new T.MeshStandardMaterial({
       color: themeOf().pin, metalness: 0.45, roughness: 0.32,
-      emissive: 0xffffff, emissiveIntensity: 0.4,
+      emissive: 0xffffff, emissiveIntensity: 0.025,
     });
     pinMats.push(hubMat);
     hubPin = new T.Mesh(pinGeo, hubMat);
@@ -1425,11 +1357,14 @@ function buildProceduralBoard() {
       const curve = new T.QuadraticBezierCurve3(from.clone(), mid, to.clone());
       const mat = new T.MeshStandardMaterial({
         color: themeOf().rope, roughness: 0.85, metalness: 0, transparent: true, opacity: 0.92,
-        emissive: 0xffffff, emissiveIntensity: 0.16,
+        emissive: 0xffffff, emissiveIntensity: 0.003,
       });
       ropeMats.push(mat);
       fgMats.push(mat);
       const rope = new T.Mesh(new T.TubeGeometry(curve, 32, radius, 5, false), mat);
+      // 档案压在线上，图钉仍落在纸面前方。
+      rope.renderOrder = -1;
+      mat.depthWrite = false;
       boardGroup.add(rope);
       fgMeshes.push(rope);
       const count = rope.geometry.index?.count || 0;
@@ -1439,7 +1374,7 @@ function buildProceduralBoard() {
     };
 
     menuStem = makeMenuRope(idPinPos, menuHubPos, 0.004);
-    // 锚钉 → 七块父档案
+    // 锚钉 → 父档案
     for (const e of pageParents) {
       const target = pinPositions.get(e.node);
       if (target) {
@@ -1511,7 +1446,7 @@ function buildProceduralBoard() {
     boardGroup.add(hubPinRing);
   }
 
-  // 板外问题：缩小时板边只留一点白，文字整齐排在上下左右
+  // 板外问题可从四个方向拖入光圈。
   // 尺寸同时受板高与板宽约束：窄屏（竖屏）时按板宽收窄，避免四张并排互相压字
   const qh = Math.min(boardH * 0.072, boardW * 0.06);
   const qw = qh * (380 / 110);
@@ -1525,8 +1460,10 @@ function buildProceduralBoard() {
     [0.545, 0.42, -Math.PI / 2], [0.545, 0.14, -Math.PI / 2],
     [0.545, -0.14, -Math.PI / 2], [0.545, -0.42, -Math.PI / 2],
   ];
+  // 每次建板只洗牌一次，保留品牌遮罩与转场共用的原始顺序。
+  const questions = shuffled(BRAND_QUESTIONS);
   questionSpots.forEach(([sx, sy, rot], i) => {
-    const q = BRAND_QUESTIONS[i % BRAND_QUESTIONS.length];
+    const q = questions[i % questions.length];
     const mesh = new T.Mesh(
       new T.PlaneGeometry(qw, qh),
       // 和纸面一样受光：入场结束关灯后，问题文字也跟着沉进黑暗
@@ -1697,30 +1634,15 @@ async function initEnvironment() {
 function brightLightValues() {
   const dark = isDark.value;
   return {
-    ambient: dark ? 0.45 : 0.55,
-    moon: dark ? 0.85 : 0.65,
-    spot: dark ? 2.2 : 1.4,
+    ambient: dark ? 0.23 : 0.55,
+    moon: dark ? 0.48 : 0.65,
+    spot: dark ? 6 : 1.4,
     env: dark ? 0.32 : 0.42,
   };
 }
 function dimLightValues() {
   const dark = isDark.value;
-  // 手机屏幕小、信息密度高：保留一点底光，避免整块板几乎不可见
-  if (isMobile()) {
-    return {
-      ambient: dark ? 0.2 : 0.06,
-      moon: dark ? 0.14 : 0.06,
-      spot: dark ? 3.4 : 3,
-      env: dark ? 0.14 : 0.03,
-    };
-  }
-  // 收尾只剩聚光灯：环境光压到接近全黑，画框内外一起沉进黑暗
-  return {
-    ambient: dark ? 0.004 : 0.008,
-    moon: dark ? 0.004 : 0.006,
-    spot: dark ? 9 : 4.5,
-    env: dark ? 0.003 : 0.006,
-  };
+  return { ambient: 0.004, moon: 0.006, spot: dark ? 12 : 6, env: 0.002 };
 }
 function lightValues() {
   return lightsDim ? dimLightValues() : brightLightValues();
@@ -1770,22 +1692,13 @@ function computeView() {
 function computeLimits() {
   const box = inMenuZone && menuZoneBox ? menuZoneBox : boardBox;
   if (!box) return;
-  const halfW = viewSize.w * 0.5;
-  const halfH = viewSize.h * 0.5;
-  boardModeLimits = {
-    min: { x: box.min.x + halfW, y: box.min.y + halfH },
-    max: { x: box.max.x - halfW, y: box.max.y - halfH },
+  // 限制的是镜头中心。主板可越过边缘，把四周的问句移到光束中央。
+  const padX = inMenuZone ? 0 : (box.max.x - box.min.x) * 0.085;
+  const padY = inMenuZone ? 0 : (box.max.y - box.min.y) * 0.085;
+  dragLimits = {
+    min: { x: box.min.x - padX, y: box.min.y - padY },
+    max: { x: box.max.x + padX, y: box.max.y + padY },
   };
-  // 视野比区域还大时锁在区域中心，保证镜头不会跑到另一个区域
-  if (boardModeLimits.min.x > boardModeLimits.max.x) {
-    const m = (box.min.x + box.max.x) / 2;
-    boardModeLimits.min.x = m; boardModeLimits.max.x = m;
-  }
-  if (boardModeLimits.min.y > boardModeLimits.max.y) {
-    const m = (box.min.y + box.max.y) / 2;
-    boardModeLimits.min.y = m; boardModeLimits.max.y = m;
-  }
-  dragLimits = boardModeLimits;
 }
 
 function damp(pos, sign, min, max) {
@@ -1833,27 +1746,20 @@ function update(dt) {
     }
   }
 
-  const prevZoom = zoom;
-  zoom = lerp(zoom, zoomTarget, 1 - Math.exp(-8 * dt));
-
-  rig.position.set(boardPan.x + shake.x, boardPan.y + shake.y, animZ);
-  camera.position.z = camZ * zoom;
+  rig.position.set(boardPan.x + shake.x, boardPan.y + shake.y, 0);
   camera.updateMatrixWorld();
 
-  computeView();
-  // 滚轮缩放后可视范围变了，拖拽边界和当前位移要跟着更新
-  if (!introCam && !cineCam && Math.abs(zoom - prevZoom) > 1e-4) {
-    computeLimits();
-    boardPan.x = clamp(boardPan.x, dragLimits.min.x, dragLimits.max.x);
-    boardPan.y = clamp(boardPan.y, dragLimits.min.y, dragLimits.max.y);
-  }
 
   // 聚光灯跟随镜头中心；入场结束后改为跟随鼠标
   if (spotLight && spotTarget) {
     const k = 1 - Math.exp(-7 * dt);
     let tx;
     let ty;
-    if (interactive && !lightHold) {
+    if (interactive && (touchLight || lightHold || poiItem.value)) {
+      tx = boardPan.x;
+      ty = boardPan.y;
+      lightFocusOn = false;
+    } else if (interactive) {
       tx = boardPan.x + ptr.x * viewSize.w * 0.5;
       ty = boardPan.y + ptr.y * viewSize.h * 0.5;
       lightFocusOn = false;
@@ -1868,7 +1774,7 @@ function update(dt) {
     spotTarget.position.y += (ty - spotTarget.position.y) * k;
     spotTarget.position.z = 0;
     spotTarget.updateMatrixWorld();
-    spotLight.position.set(spotTarget.position.x, spotTarget.position.y + 0.8, 6);
+    spotLight.position.set(spotTarget.position.x - 1.1, spotTarget.position.y + 1.5, 6);
   }
 
   if (interactive && pointerDirty && !dragActive && !pointerDown) {
@@ -1950,12 +1856,6 @@ function pick() {
   return null;
 }
 
-function baseGlow(entry) {
-  if (entry?.kind === 'clue') return 0.08;
-  if (entry?.kind === 'pagefile') return menuHubOpen ? 0.3 : 0;
-  return 0;
-}
-
 function tweenGlow(entry, v, dur = 0.55) {
   if (!entry?.mat) return;
   gsap.to(entry.mat, { emissiveIntensity: v, duration: dur, ease: 'power2.out', overwrite: 'auto' });
@@ -1981,7 +1881,7 @@ function setPinHover(id, on) {
     }
     if (identityPinRing) {
       gsap.to(identityPinRing.material, {
-        opacity: on ? 0.85 : 0, duration: 0.25, ease: 'power2.out', overwrite: 'auto',
+        opacity: on ? 0.85 : 0.16, duration: 0.25, ease: 'power2.out', overwrite: 'auto',
       });
       gsap.to(identityPinRing.scale, {
         x: on ? 1.5 : 1, y: on ? 1.5 : 1, duration: 0.35, ease: 'power2.out', overwrite: 'auto',
@@ -2029,7 +1929,7 @@ function updateHover(hit) {
     hotPin = pinId;
   }
   if (hovered && (!hit || hovered.entry !== hit.entry)) {
-    tweenGlow(hovered.entry, baseGlow(hovered.entry), 0.9);
+    tweenGlow(hovered.entry, 0, 0.25);
     setClueColor(hovered.entry, false);
   }
   hovered = hit;
@@ -2050,7 +1950,7 @@ function trackCine(tl) {
 function setFastForward(on) {
   for (const tl of [...cineTimelines]) {
     if (!tl || !tl.isActive()) { cineTimelines.delete(tl); continue; }
-    tl.timeScale(on ? 3 : 1);
+    tl.timeScale((introRunning ? 1.8 : 1) * (on ? 3 : 1));
   }
 }
 
@@ -2058,12 +1958,12 @@ function onPointerDown(e) {
   audio.unlock();
   if (e.button > 0) return;
   if (poiItem.value) return;
-  // 双指缩放（手机）：第二根手指落下时取消拖拽与长按
+  touchLight = e.pointerType === 'touch';
+  lightHold = false;
+  // 多指只取消当前拖动，不改变相机距离。
   if (e.pointerType && e.pointerType !== 'mouse') {
     touchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (touchPoints.size >= 2 && interactive) {
-      const [a, b] = [...touchPoints.values()];
-      pinchState = { d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, z0: zoom };
       suppressTap = true;
       clearTimeout(longPressTimer);
       if (longPressActive) {
@@ -2105,18 +2005,8 @@ function onPointerMove(e) {
   updateNdc(e);
   pointerDirty = true;
   lightHold = false;
-  if (touchPoints.has(e.pointerId)) {
-    touchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pinchState) {
-      if (touchPoints.size >= 2) {
-        const [a, b] = [...touchPoints.values()];
-        const d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
-        const maxZ = inMenuZone ? Math.min(ZOOM.max, menuZoneZoom) : ZOOM.max;
-        zoomTarget = clamp(pinchState.z0 * (pinchState.d0 / d), ZOOM.min, maxZ);
-      }
-      return;
-    }
-  }
+  touchLight = e.pointerType === 'touch';
+  if (suppressTap) return;
   if (!pointerDown) return;
   const total = Math.hypot(e.clientX - pointerDown.x, e.clientY - pointerDown.y);
   if (!dragActive && total > Math.min(window.innerWidth, window.innerHeight) * 0.02) {
@@ -2139,7 +2029,6 @@ function onPointerMove(e) {
 function onPointerUp(e) {
   clearTimeout(longPressTimer);
   if (touchPoints.has(e.pointerId)) touchPoints.delete(e.pointerId);
-  if (touchPoints.size < 2) pinchState = null;
   if (suppressTap) {
     if (touchPoints.size === 0) suppressTap = false;
     return;
@@ -2165,17 +2054,8 @@ function onPointerLeave() {
     setFastForward(false);
   }
   if (pointerDown) return;
+  lightHold = true;
   updateHover(null);
-}
-
-// 滚轮缩放：缩小时露出档案板外的边距，边距里铺着开场问题纸
-function onWheel(e) {
-  if (!interactive || poiItem.value) return;
-  e.preventDefault();
-  const d = clamp(e.deltaY, -150, 150);
-  // 菜单区域最多缩到刚好装下整块区域，避免看到上方边距
-  const maxZoom = inMenuZone ? Math.min(ZOOM.max, menuZoneZoom) : ZOOM.max;
-  zoomTarget = clamp(zoomTarget * Math.exp(d * ZOOM.speed), ZOOM.min, maxZoom);
 }
 
 function handleTap() {
@@ -2228,28 +2108,16 @@ function fadeForeground(v, dur) {
 let foregroundMats = [];
 let foregroundMeshes = [];
 
-// ── 入场：长焦主人格 → 顺绳到副人格 → 展现线索 → 拉回全景 ───────────────────
-function pctWorld(xPct, yPct) {
-  const w = boardBox ? boardBox.max.x - boardBox.min.x : 1;
-  const h = boardBox ? boardBox.max.y - boardBox.min.y : 1;
-  return {
-    x: (xPct / 100 - 0.5) * w,
-    y: (0.5 - yPct / 100) * h,
-  };
-}
-
+// 开场和返回都对准主人格，探索过程中只平移。
 function setIntroState() {
   introCam = true;
   interactive = false;
   lightsDim = false;
   if (T && scene) applyThemeColors();
-  animZ = 0;
   shake.x = 0; shake.y = 0;
-  const id = pctWorld(IDENTITY.x, IDENTITY.y);
+  const id = identityMesh.position;
   boardPan.x = id.x;
   boardPan.y = id.y;
-  zoom = 0.4;
-  zoomTarget = 0.4;
   if (identityMesh) {
     identityMesh.visible = true;
     identityMesh.material.opacity = 0;
@@ -2286,15 +2154,13 @@ function setIntroState() {
 }
 
 function applyFinalState() {
+  identityPinRing.material.opacity = 0.16;
   introRunning = false;
-  introDone = true;
   introCam = false;
   interactive = true;
-  animZ = 0;
-  zoom = homeZoom();
-  zoomTarget = homeZoom();
-  boardPan.x = 0;
-  boardPan.y = 0;
+  boardPan.x = identityMesh.position.x;
+  boardPan.y = identityMesh.position.y;
+  lightHold = true;
   if (identityMesh) {
     identityMesh.visible = true;
     identityMesh.material.opacity = 1;
@@ -2377,11 +2243,7 @@ function playMenuNetwork() {
   audio.paperClick();
   focusLightAt(pin.x, pin.y);
 
-  const zoomState = { z: zoom };
-  const setZoom = () => { zoom = zoomState.z; zoomTarget = zoomState.z; };
   const stemState = { v: 0 };
-  const growthZoom = 1;
-  const pullZoom = { z: growthZoom };
 
   const tl = gsap.timeline({
     onComplete: () => {
@@ -2391,7 +2253,6 @@ function playMenuNetwork() {
       menuAnimating = false;
       interactive = true;
       lightHold = true;
-      zoomTarget = zoom;
       computeLimits();
       boardPan.x = clamp(boardPan.x, dragLimits.min.x, dragLimits.max.x);
       boardPan.y = clamp(boardPan.y, dragLimits.min.y, dragLimits.max.y);
@@ -2399,10 +2260,7 @@ function playMenuNetwork() {
   });
   trackCine(tl);
 
-  // 1. 镜头缓慢拉近，聚焦主人格钉子
-  const focusZoom = 0.55;
   tl.to(boardPan, { x: pin.x, y: pin.y, duration: 1.7, ease: 'power2.inOut' }, 0);
-  tl.to(zoomState, { z: focusZoom, duration: 1.7, ease: 'power2.inOut', onUpdate: setZoom }, 0);
 
   // 2. 树干更长：镜头跟着绳头一路缓缓上升
   tl.call(() => { menuStem.mesh.visible = true; }, null, 1.7);
@@ -2412,13 +2270,11 @@ function playMenuNetwork() {
     ease: 'sine.inOut',
     onUpdate() {
       const v = stemState.v;
-      const z = focusZoom + (growthZoom - focusZoom) * v;
-      zoom = z;
-      zoomTarget = z;
       const tipY = pin.y + (menuHubPos.y - pin.y) * v;
-      focusLightAt(0, tipY);
-      const viewH = 2 * Math.tan((FOV * Math.PI) / 360) * camZ * z;
-      boardPan.x = 0;
+      const tipX = pin.x + (menuHubPos.x - pin.x) * v;
+      focusLightAt(tipX, tipY);
+      const viewH = viewSize.h;
+      boardPan.x = tipX;
       boardPan.y = tipY - viewH * 0.12 * Math.sin(Math.PI * v);
       menuStem.geo.setDrawRange(0, Math.floor(menuStem.count * v));
     },
@@ -2434,14 +2290,7 @@ function playMenuNetwork() {
     focusLightAt(menuHubPos.x, menuHubPos.y);
   }, null, 4.75);
 
-  // 锚钉落定后镜头退到整棵树的全景
-  tl.to(boardPan, { x: menuZoneCenter.x, y: menuZoneCenter.y, duration: 1.9, ease: 'power2.inOut' }, 4.75);
-  tl.to(pullZoom, {
-    z: menuZoneZoom, duration: 1.9, ease: 'power2.inOut',
-    onUpdate() { zoom = pullZoom.z; zoomTarget = pullZoom.z; },
-  }, 4.75);
-
-  // 4. 七块父档案按列浮现，锚钉的线延伸到各自的图钉
+  // 停在分叉图钉，沿线拖动探索。
   pageParents.forEach((entry, i) => {
     const at = 4.95 + i * 0.1;
     revealCardOn(tl, entry, at, 0.4);
@@ -2460,7 +2309,6 @@ function playMenuNetwork() {
     tl.call(() => {
       const e = b.entry;
       if (!e) return;
-      gsap.to(e.mat, { emissiveIntensity: 0.3, duration: 0.45, ease: 'power1.out' });
       const pinEl = pinMeshes.get(e.node);
       if (pinEl) {
         gsap.to(pinEl.scale, { x: 1.4, y: 1.4, z: 1.4, duration: 0.3, ease: 'back.out(2)' });
@@ -2485,13 +2333,7 @@ function expandParent(entry) {
   audio.paperClick();
   focusLightAt(focusPos.x, focusPos.y);
 
-  const zoomState = { z: zoom };
-  const setZoom = () => { zoom = zoomState.z; zoomTarget = zoomState.z; };
   const ropeState = { v: 0 };
-  const focusZoom = 0.5;
-  const followZoom = 0.65;
-
-  // 子档案群的中心：镜头最后停在这里，形成长焦
   let cx = 0; let cy = 0; let cn = 0;
   for (const child of entry.children) {
     cx += child.mesh.position.x;
@@ -2500,18 +2342,8 @@ function expandParent(entry) {
   }
   cx = cn ? cx / cn : anchorPos.x;
   cy = cn ? cy / cn : anchorPos.y;
-  const vh1 = 2 * Math.tan((FOV * Math.PI) / 360) * camZ;
-  const vw1 = vh1 * camera.aspect;
-  const halfW = vw1 * followZoom * 0.5;
-  const halfH = vh1 * followZoom * 0.5;
-  const box = menuZoneBox || { min: { x: -1e3, y: -1e3 }, max: { x: 1e3, y: 1e3 } };
-  const limXMin = box.min.x + halfW;
-  const limXMax = box.max.x - halfW;
-  const limYMin = box.min.y + halfH;
-  const limYMax = box.max.y - halfH;
-  // 提前把终点夹到区域边界内，结束时就不会突然被 clamp 拉一下
-  const endX = limXMin > limXMax ? (box.min.x + box.max.x) / 2 : clamp(cx, limXMin, limXMax);
-  const endY = limYMin > limYMax ? (box.min.y + box.max.y) / 2 : clamp(cy, limYMin, limYMax);
+  const endX = clamp(cx, dragLimits.min.x, dragLimits.max.x);
+  const endY = clamp(cy, dragLimits.min.y, dragLimits.max.y);
 
   const tl = gsap.timeline({
     onComplete: () => {
@@ -2519,7 +2351,6 @@ function expandParent(entry) {
       menuAnimating = false;
       interactive = true;
       lightHold = true;
-      zoomTarget = zoom;
       computeLimits();
       boardPan.x = clamp(boardPan.x, dragLimits.min.x, dragLimits.max.x);
       boardPan.y = clamp(boardPan.y, dragLimits.min.y, dragLimits.max.y);
@@ -2527,9 +2358,7 @@ function expandParent(entry) {
   });
   trackCine(tl);
 
-  // 1. 先放大主档案本身
   tl.to(boardPan, { x: focusPos.x, y: focusPos.y, duration: 1.2, ease: 'power2.inOut' }, 0);
-  tl.to(zoomState, { z: focusZoom, duration: 1.2, ease: 'power2.inOut', onUpdate: setZoom }, 0);
 
   // 2. 顺着长出的线，镜头跟到子锚点（不再抽回）
   tl.call(() => { sub.anchorRope.mesh.visible = true; }, null, 1.2);
@@ -2540,9 +2369,6 @@ function expandParent(entry) {
     onUpdate() {
       const v = ropeState.v;
       sub.anchorRope.geo.setDrawRange(0, Math.floor(sub.anchorRope.count * v));
-      const z = focusZoom + (followZoom - focusZoom) * v;
-      zoom = z;
-      zoomTarget = z;
       boardPan.x = focusPos.x + (anchorPos.x - focusPos.x) * v;
       boardPan.y = focusPos.y + (anchorPos.y - focusPos.y) * v;
       if (parentPin) {
@@ -2585,7 +2411,6 @@ function expandParent(entry) {
     tl.call(() => {
       const e = r.entry;
       if (!e) return;
-      gsap.to(e.mat, { emissiveIntensity: 0.3, duration: 0.45, ease: 'power1.out' });
       const pinEl = pinMeshes.get(e.node);
       if (pinEl) {
         gsap.to(pinEl.scale, { x: 1.35, y: 1.35, z: 1.35, duration: 0.3, ease: 'back.out(2)' });
@@ -2595,7 +2420,7 @@ function expandParent(entry) {
 }
 
 // 区域切换：主板 ⇄ 画框上方的菜单区域，只能通过锚钉触发
-function travelCamera(toY, toZoom, zone, dur) {
+function travelCamera(target, zone, dur) {
   menuAnimating = true;
   interactive = false;
   cineCam = true;
@@ -2606,8 +2431,6 @@ function travelCamera(toY, toZoom, zone, dur) {
   const startLY = lightFocusOn ? lightFocusY : (spotTarget ? spotTarget.position.y : 0);
   lightFocusOn = true;
   const travel = { v: 0 };
-  const zoomState = { z: zoom };
-  const setZoom = () => { zoom = zoomState.z; zoomTarget = zoomState.z; };
   const tl = gsap.timeline({
     onComplete: () => {
       cineCam = false;
@@ -2615,34 +2438,32 @@ function travelCamera(toY, toZoom, zone, dur) {
       interactive = true;
       inMenuZone = zone;
       lightHold = true;
-      zoomTarget = zoom;
       computeLimits();
       boardPan.x = clamp(boardPan.x, dragLimits.min.x, dragLimits.max.x);
       boardPan.y = clamp(boardPan.y, dragLimits.min.y, dragLimits.max.y);
     },
   });
   trackCine(tl);
-  tl.to(boardPan, { x: 0, y: toY, duration: dur, ease: 'power2.inOut' }, 0);
-  tl.to(zoomState, { z: toZoom, duration: dur, ease: 'power2.inOut', onUpdate: setZoom }, 0);
+  tl.to(boardPan, { x: target.x, y: target.y, duration: dur, ease: 'power2.inOut' }, 0);
   tl.to(travel, {
     v: 1,
     duration: dur,
     ease: 'power2.inOut',
     onUpdate() {
-      lightFocusX = startLX + (0 - startLX) * travel.v;
-      lightFocusY = startLY + (toY - startLY) * travel.v;
+      lightFocusX = lerp(startLX, target.x, travel.v);
+      lightFocusY = lerp(startLY, target.y, travel.v);
     },
   }, 0);
 }
 
 function goToMenuZone() {
   if (menuAnimating || inMenuZone || !interactive) return;
-  travelCamera(menuZoneCenter.y, menuZoneZoom, true, 2.2);
+  travelCamera(menuHubPos, true, 1.5);
 }
 
 function goToBoard() {
   if (menuAnimating || !inMenuZone || !interactive) return;
-  travelCamera(0, homeZoom(), false, 2.4);
+  travelCamera(identityMesh.position, false, 1.5);
 }
 
 function playIntro() {
@@ -2657,30 +2478,12 @@ function playIntro() {
   }
   setIntroState();
 
-  const focus = PERSONAS[Math.floor(Math.random() * PERSONAS.length)];
-  const idCenter = pctWorld(IDENTITY.x, IDENTITY.y);
-  const pCenter = pctWorld(focus.x, focus.y);
-  const cam = { z: 0.4 };
-  const setCam = () => { zoom = cam.z; zoomTarget = cam.z; };
   const tl = gsap.timeline({ onComplete: applyFinalState });
   trackCine(tl);
-  const idEntry = identityMesh ? { mesh: identityMesh, mat: identityMesh.material } : null;
+  const idEntry = { mesh: identityMesh, mat: identityMesh.material };
+  revealCardOn(tl, idEntry, 0, 0.38);
+  revealPinOn(tl, 'identity', 0.18);
 
-  // 1. 长焦：先只看见主人格
-  revealCardOn(tl, idEntry, 0, 0.6);
-  revealPinOn(tl, 'identity', 0.2);
-
-  // 2. 顺着主人格伸出的绳子，镜头缓慢移到随机一个副人格
-  growRopeOn(tl, 'identity', focus.id, 0.45, 2.2);
-  tl.to(boardPan, { x: pCenter.x, y: pCenter.y, duration: 2.2, ease: 'sine.inOut' }, 0.45);
-  tl.to(cam, { z: 0.56, duration: 2.2, ease: 'sine.inOut', onUpdate: setCam }, 0.45);
-
-  // 3. 镜头继续丝滑后拉，慢慢露出这个副人格
-  revealCardOn(tl, personaByNode.get(focus.id), 2.55, 0.6);
-  revealPinOn(tl, focus.id, 2.7);
-  tl.to(cam, { z: 0.95, duration: 1.8, ease: 'sine.inOut', onUpdate: setCam }, 2.6);
-
-  // 4. 这个副人格的三组线索依次通过白线延伸出来
   const revealGroup = (group, clue, at) => {
     const primary = papers.find((e) => e.clue === clue && e.link);
     if (primary) growRopeOn(tl, group, `clue-${primary.node}`, at, 0.55);
@@ -2689,38 +2492,26 @@ function playIntro() {
       revealPinOn(tl, `clue-${e.node}`, at + 0.2);
     }
   };
-  CLUES.filter((c) => c.group === focus.id).forEach((clue, k) => {
-    revealGroup(focus.id, clue, 4.3 + k * 0.5);
-  });
-
-  // 5. 缓慢拉回全景
-  tl.to(boardPan, { x: 0, y: 0, duration: 2.1, ease: 'sine.inOut' }, 5.9);
-  tl.to(cam, { z: homeZoom(), duration: 2.1, ease: 'sine.inOut', onUpdate: setCam }, 5.9);
-
-  // 6. 其余三个人格与它们的线索
-  PERSONAS.filter((p) => p.id !== focus.id).forEach((p, j) => {
-    const base = 6.1 + j * 0.6;
-    growRopeOn(tl, 'identity', p.id, base, 0.55);
-    revealCardOn(tl, personaByNode.get(p.id), base + 0.15, 0.45);
-    revealPinOn(tl, p.id, base + 0.22);
+  PERSONAS.forEach((p, j) => {
+    const base = 0.42 + j * 0.19;
+    growRopeOn(tl, 'identity', p.id, base, 0.86);
+    revealCardOn(tl, personaByNode.get(p.id), base + 0.58, 0.48);
+    revealPinOn(tl, p.id, base + 0.72);
     CLUES.filter((c) => c.group === p.id).forEach((clue, k) => {
-      revealGroup(p.id, clue, base + 0.32 + k * 0.28);
+      revealGroup(p.id, clue, base + 0.96 + k * 0.18);
     });
   });
 
-  // 7. 最后两张装饰海报与海报的线
   POSTER_LAYOUT.forEach((pl, k) => {
-    const at = 7.0 + k * 0.35;
+    const at = 2.18 + k * 0.14;
     revealCardOn(tl, postByNode.get(pl.node), at, 0.5);
     revealPinOn(tl, `poster-${pl.node}`, at + 0.08);
-    const groups = pl.node === 'poster-dead-poets' ? ['romantics', 'advocate'] : ['idealist', 'observer'];
-    groups.forEach((g, li) => growRopeOn(tl, `poster-${pl.node}`, g, at + 0.15 + li * 0.18, 0.6));
+    pl.groups.forEach((g, li) => growRopeOn(tl, `poster-${pl.node}`, g, at + 0.15 + li * 0.18, 0.6));
   });
 
-  // 8. 镜头回到主人格后，灯光缓慢变暗，留一盏聚光灯
   const dimv = dimLightValues();
-  const dimAt = 7.1;
-  const dimDur = 2.0;
+  const dimAt = 0.38;
+  const dimDur = 1.15;
   tl.to(ambientLight, { intensity: dimv.ambient, duration: dimDur, ease: 'sine.inOut' }, dimAt);
   tl.to(moonLight, { intensity: dimv.moon, duration: dimDur, ease: 'sine.inOut' }, dimAt);
   tl.to(spotLight, { intensity: dimv.spot, duration: dimDur, ease: 'sine.inOut' }, dimAt);
@@ -2728,6 +2519,7 @@ function playIntro() {
   tl.call(() => { lightsDim = true; }, null, dimAt + dimDur);
 
   tl.call(() => audio.whoosh(), null, 0.55);
+  tl.timeScale(1.8);
 }
 
 function tryPlayIntro() {
@@ -2770,27 +2562,16 @@ function openPoi(hit) {
   if (poiItem.value) return;
   audio.unlock();
   audio.uiClick();
-  // POI 聚焦按 1 倍距离计算，先把滚轮缩放归位
-  zoom = 1;
-  zoomTarget = 1;
-  camera.position.z = camZ;
   const data = poiData(hit);
   poiItem.value = data;
   const entry = hit.entry;
   focusItem = entry;
   isFocused = true;
-  // POI 聚焦：海报自发光提升后镜头推近
   tweenGlow(entry, 0.4, 0.5);
-  poiSave = { x: boardPan.x, y: boardPan.y, z: animZ };
+  poiSave = { x: boardPan.x, y: boardPan.y };
   const target = new T.Vector3();
   entry.mesh.getWorldPosition(target);
-  const box = new T.Box3().setFromObject(entry.mesh);
-  const size = box.getSize(new T.Vector3());
-  const vh = 2 * Math.tan((FOV * Math.PI) / 360) * camera.position.z;
-  const dist = Math.max(size.y / (vh * 0.85 / camera.position.z || 1), 0.5);
-  const zTarget = target.z + dist - camera.position.z;
   gsap.to(boardPan, { x: target.x, y: target.y, duration: 1, ease: 'power4.out' });
-  gsap.to({ v: animZ }, { v: zTarget, duration: 1, ease: 'power4.out', onUpdate() { animZ = this.targets()[0].v; } });
   gsap.to(moonLight.shadow, { intensity: 0, duration: 0.3, ease: 'power3.out' });
   fadeForeground(0, 0.1);
   if (!isMobile()) {
@@ -2807,7 +2588,7 @@ function closePoi() {
   if (focusItem) tweenGlow(focusItem, 0, 0.5);
   focusItem = null;
   camera.clearViewOffset();
-  gsap.to({ v: animZ }, { v: poiSave?.z ?? 0, duration: 1, ease: 'power4.out', onUpdate() { animZ = this.targets()[0].v; } });
+  if (poiSave) gsap.to(boardPan, { ...poiSave, duration: 0.5, overwrite: 'auto' });
   gsap.to(moonLight.shadow, { intensity: 1, duration: 0.5, delay: 0.5, ease: 'power3.out' });
   fadeForeground(1, 0.3);
   poiSave = null;
@@ -2820,6 +2601,7 @@ function onKey(e) {
 
 async function boot() {
   if (T) return;
+  loadImage(IDENTITY.image);
   T = await import('three');
   tex = await loadStyleTextures();
   preparePaperCanvases();
@@ -2842,8 +2624,8 @@ async function boot() {
   if (new URLSearchParams(window.location.search).has('debug')) {
     window.__cb3debug = {
       state: () => ({
-        pan: { x: +boardPan.x.toFixed(3), y: +boardPan.y.toFixed(3), z: +animZ.toFixed(3) },
-        zoom: +zoom.toFixed(3),
+        pan: { x: +boardPan.x.toFixed(3), y: +boardPan.y.toFixed(3), z: 0 },
+        zoom: FIXED_DISTANCE,
         hover: hovered ? {
           node: hovered.node,
           color: hovered.entry?.mat?.map === hovered.entry?.mapColor,
@@ -2904,6 +2686,7 @@ function onResize() {
 }
 
 onMounted(() => {
+  rootEl.value.style.setProperty('--film-grain', `url(${makeGrainTile()})`);
   homeActive = true;
   document.documentElement.classList.add('home-board');
   window.addEventListener('keydown', onKey);
@@ -2922,7 +2705,6 @@ onMounted(() => {
   cv.addEventListener('pointerup', onPointerUp);
   cv.addEventListener('pointercancel', onPointerUp);
   cv.addEventListener('pointerleave', onPointerLeave);
-  cv.addEventListener('wheel', onWheel, { passive: false });
   cv.addEventListener('webglcontextlost', (e) => { e.preventDefault(); failed.value = true; stopLoop(); });
   resizeObs = new ResizeObserver(onResize);
   if (stageEl.value) resizeObs.observe(stageEl.value);
@@ -2962,7 +2744,6 @@ onBeforeUnmount(() => {
   cv?.removeEventListener('pointerup', onPointerUp);
   cv?.removeEventListener('pointercancel', onPointerUp);
   cv?.removeEventListener('pointerleave', onPointerLeave);
-  cv?.removeEventListener('wheel', onWheel);
   try {
     scene?.traverse((o) => {
       o.geometry?.dispose?.();
@@ -2990,6 +2771,7 @@ function reloadPage() { window.location.reload(); }
   >
     <div ref="stageEl" class="cb3-stage">
       <canvas ref="canvasEl" class="cb3-canvas" aria-label="Interactive evidence board" />
+      <div class="cb3-grain" aria-hidden="true"></div>
     </div>
 
     <!-- POI：桌面纯文字右栏；手机图片 fixed 10svh -->
@@ -3072,7 +2854,38 @@ function reloadPage() { window.location.reload(); }
   .cb3 { --u: calc(clamp(1280px, 100vw, 1920px) / 120); }
 }
 
-.cb3-stage { position: fixed; inset: 0; z-index: 1; }
+.cb3-stage { position: fixed; inset: 0; z-index: 1; overflow: hidden; }
+.cb3-grain {
+  position: absolute;
+  inset: -64px;
+  pointer-events: none;
+  background: var(--film-grain) repeat;
+  background-size: 224px 224px;
+  mix-blend-mode: overlay;
+  opacity: 0.19;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cb3-grain { animation: grain-shift 0.75s steps(1) infinite; }
+}
+@keyframes grain-shift {
+  0% { transform: translate(0, 0); }
+  11% { transform: translate(-37px, 19px); }
+  22% { transform: translate(47px, -23px); }
+  33% { transform: translate(-12px, -56px); }
+  44% { transform: translate(31px, 38px); }
+  55% { transform: translate(-58px, -17px); }
+  66% { transform: translate(15px, -41px); }
+  77% { transform: translate(-22px, 54px); }
+  88% { transform: translate(56px, 7px); }
+}
+.cb3-stage::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse 71% 75% at 48% 45%, transparent 34%, rgb(0 0 0 / 46%) 100%);
+}
+.is-light .cb3-stage::after { opacity: 0.32; }
 .cb3-canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; outline: none; }
 body.is-dragging .cb3-canvas { cursor: grabbing; }
 

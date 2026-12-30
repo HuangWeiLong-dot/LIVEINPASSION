@@ -18,7 +18,6 @@ import { photoName } from '../data/photoUtils.js';
 const SECTIONS = {
   home: 'HOME',
   echoes: 'ECHOES',
-  projection: 'PROJECTION',
   me: 'ME',
   'me-gallery': 'PHOTOS',
   gallery: 'GALLERY',

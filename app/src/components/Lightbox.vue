@@ -270,6 +270,7 @@ watch(isOpen, async (open) => {
     mode: 'enter',
     rect: from.rect,
     sourceEl: from.sourceEl || null,
+    mono: Boolean(currentItem?.mono),
   });
   if (!started) {
     flightHidden.value = false;
@@ -342,6 +343,7 @@ function requestClose() {
           mode: 'exit',
           rect: starting,
           sourceEl: from.sourceEl || null,
+          mono: Boolean(currentItem?.mono),
         });
       }
       const target = sourceRectOf(from.sourceEl) || from.rect;
@@ -402,7 +404,7 @@ onUnmounted(() => {
         <img
           ref="imgEl"
           class="lightbox-img"
-          :class="{ 'is-loaded': loaded, 'is-flight-hidden': flightHidden }"
+          :class="{ 'is-loaded': loaded, 'is-flight-hidden': flightHidden, 'is-mono': Boolean(currentItem?.mono) }"
           :src="currentSrc ? resolve(currentSrc) : null"
           alt="Lightbox Image"
           id="lightboxImg"
@@ -435,6 +437,10 @@ onUnmounted(() => {
 /* 飞行层接管的这段时间：舞台上的大图和骨架都先别露出来 */
 .lightbox-img.is-flight-hidden {
   opacity: 0 !important;
+}
+
+.lightbox-img.is-mono {
+  filter: grayscale(1);
 }
 
 .lightbox.is-flight .lightbox-skeleton {

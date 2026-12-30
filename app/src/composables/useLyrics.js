@@ -76,7 +76,7 @@ async function loadLyrics(track) {
   return job;
 }
 
-export function useLyrics({ currentTrack, playerVisible, isPlaying, visualsVisible, getCurrentTime }) {
+export function useLyrics({ currentTrack, playerVisible, isPlaying, getCurrentTime }) {
   const lines = ref(EMPTY);
   const activeIndex = ref(-1); // -1 = 还没唱到第一行
   const progress = ref(0); // 当前行的演唱进度 0–1，用于卡拉 OK 填充
@@ -127,10 +127,10 @@ export function useLyrics({ currentTrack, playerVisible, isPlaying, visualsVisib
   }
 
   watch(
-    [currentTrack, isPlaying, playerVisible, visualsVisible],
-    async ([track, playing, visible, shown]) => {
-      // 舞台显示着、并且歌曲在放或播放器打开时才去拉歌词；其余情况不打扰服务。
-      if (!track || !shown || (!playing && !visible)) return;
+    [currentTrack, isPlaying, playerVisible],
+    async ([track, playing, visible]) => {
+      // 保留播放和打开播放器时的歌词读取，独立于界面展示。
+      if (!track || (!playing && !visible)) return;
       // 同一首歌已经加载过（或正在加载）就不重复请求；切歌才重来。
       if (track.src === loadedSrc) return;
       loadedSrc = track.src;
@@ -151,15 +151,14 @@ export function useLyrics({ currentTrack, playerVisible, isPlaying, visualsVisib
       }
       lines.value = loaded;
       update(getCurrentTime());
-      startLoop();
+      if (isPlaying.value || playerVisible.value) startLoop();
     },
     { immediate: true }
   );
 
-  // 底部舞台整块收起（关掉了开关，或既没在放歌、播放器也没打开）时停掉
-  // 逐帧对齐，等它重新出现再接着跑。
-  watch([isPlaying, playerVisible, visualsVisible], ([playing, visible, shown]) => {
-    if (!shown || (!playing && !visible)) stopLoop();
+  // 暂停并关闭播放器时停止逐帧对齐。
+  watch([isPlaying, playerVisible], ([playing, visible]) => {
+    if (!playing && !visible) stopLoop();
     else if (lines.value.length) startLoop();
   });
 

@@ -1,3 +1,532 @@
 {
-  "fragments": []
+  "fragments": [
+    {
+      "id": 162,
+      "title": "",
+      "date": "December 24, 2026 · 8:46 PM",
+      "body": "<p>この世界に、私が生きている意味ってあるのかな。<br />このめちゃくちゃ複雑な心を、どうやって、どこに置けばいいんだろう。<br />あの日、君の涙が雨と一緒に私の顔に当たった。<br />傘もないから、ただ打たれるしかなかった。<br />なぜだろう、その目は、私を、弱くさせる。<br />---- 2026年12月21日、地下鉄にて、あの眼鏡</p>\n"
+    },
+    {
+      "id": 161,
+      "title": "",
+      "date": "December 22, 2026 · 11:11 AM",
+      "body": "<p>únicamente en esta memoria que no puede volver atrás,<br />busco los fragmentos de ti<br />y las lágrimas del mundo caen,<br />por el alma alcanzada,<br />por ese perfil que no se deja olvidar</p>\n"
+    },
+    {
+      "id": 160,
+      "title": "",
+      "date": "December 11, 2026 · 9:45 PM",
+      "body": "<p>Leaving no trace behind, let it dissolve into the long current of history,<br />swallowed whole by this profane, indifferent time,<br />until no one remembers it ever existed.</p>\n"
+    },
+    {
+      "id": 159,
+      "title": "Be.",
+      "date": "December 10, 2026 · 9:34 PM",
+      "body": "<p>Be. Sink. Be. Rend. Be. Misread. Be. Sorrow. Be. Doubt. Be. Weep. Be. Flee.<br />Be. Be. Be. Meet. Be. Shoulders. Be. Chaos. Be. Night. Be. Alliance. Be. Shift.<br />Be. Lose. Be. Lost. Be. Pulled. Be. Love. Be. Death. Be. Reborn.</p>\n"
+    },
+    {
+      "id": 1,
+      "title": "My Darling Curse",
+      "date": "December 8, 2026 · 10:58 PM",
+      "body": "<p>Tell me, is this what people are doing right now?<br />Living merely for a better life, simply being utilitarian?<br />Have they lost their way, not knowing what to do,<br />drifting nameless among the others just to survive?</p>\n<p>Is human free will simply a tool to achieve personal objectives?<br />Are all the good things that happen on this planet<br />just a byproduct of our subjective desires?</p>\n<p>I would like to say: we do what we do,<br />not because we want to excel others,<br />nor to secure a certain position in the future.<br />We do what we do because we need to.<br />We want to excel ourselves. We should.</p>\n<p>For a better future, for a better environment, for a better world.<br />For everybody.</p>\n<p>To live is to imagine ourselves in the future.<br />And there, we inevitably arrive.<br />Yet our place in said future may not be the one we envision.<br />Though the future is a product of every present that precedes it,<br />tomorrow does not belong to today.</p>\n"
+    },
+    {
+      "id": 158,
+      "title": "",
+      "date": "December 6, 2026 · 8:00 AM",
+      "body": "<p>I've been thinking a lot about my handwritten manuscripts and journals. Sometimes I just take a picture of them to present them digitally, but it doesn't feel sophisticated enough. I want to build a system that scans these manuscripts, converts them into a proper digital documentation, and attaches other sensory objects to make them even more memorable. I am trying to find order in this mess, to build a timeline, so I can remember something when I get older.</p>\n<p>But underneath this urge to archive is a constant existential crisis. It's the curse of my Ni, see through the illusions of time and mortality. My Ti, refuses to let me self-deceive. And my Fe, desperately craves genuine connection, yet remains trapped in a superficial world.</p>\n<p>In Jungian typology, the 8 cognitive functions are split into a \"Sunny Side\" (Ego) and a \"Shadow\" (Unconscious). The Sunny Side is what I use daily, Which I have talked about, my dominant Ni (the god's-eye view that causes my existential crisis), my auxiliary Fe (the empathy radar that makes me a people-pleaser), and my tertiary Ti (the cold scalpel I use to dissect myself). But the fourth one, Se, is my inferior function, my physical Achilles' heel, which causes me to freeze and overload when reality hits. And part about the Shadow, Ne generates my darkest fears, Fi is the inner critic that tortures me with guilt, Te is my blind spot for worldly efficiency, and Si is the devil that drags me back into childhood trauma. I use my first three functions to desperately stabilize the other five. This is why I feel so disjointed, the Sunny Side is constantly at war with the Shadow.</p>\n"
+    },
+    {
+      "id": 157,
+      "title": "",
+      "date": "December 5, 2026 · 8:00 AM",
+      "body": "<p>I just discovered a very fatal flaw in my Life Logging System (LLS), along with a whole host of related issues. For example, it has been silently losing a significant amount of data without my awareness.</p>\n<p>For a system designed to capture full and complete data, not having an alarm system to flag missing data points, whether missing by the hour, day, or month is completely unacceptable. It is a critical bug that I must fix immediately.</p>\n"
+    },
+    {
+      "id": 156,
+      "title": "",
+      "date": "December 3, 2026 · 8:00 AM",
+      "body": "<p>Snake bit me last night, not that Big Boss, of course, just another bad dream, I guess. Maybe I should write my own Red Book.</p>\n"
+    },
+    {
+      "id": 155,
+      "title": "",
+      "date": "December 1, 2026 · 8:00 AM",
+      "body": "<p>Headache.</p>\n"
+    },
+    {
+      "id": 154,
+      "title": "",
+      "date": "November 29, 2026 · 8:00 AM",
+      "body": "<p>Too much, or not enough?<br />Too many, or don't you simply deserve it?<br />Too easy, or does it just lack meaning?<br />Too hard, or are you simply too lazy?</p>\n"
+    },
+    {
+      "id": 153,
+      "title": "",
+      "date": "November 24, 2026 · 8:00 AM",
+      "body": "<p>So it goes. Just so-so.<br />I counted stars in an empty room,<br />and named the silence fate.<br />So it goes.<br />The tea grew cold, the page stayed white,<br />no tragedy, no grace,<br />just so so.<br />A quiet shrug beneath the dark,<br />and nothing left to chase.</p>\n"
+    },
+    {
+      "id": 152,
+      "title": "",
+      "date": "November 15, 2026 · 8:00 AM",
+      "body": "<p>Knock knock.<br />Excuse me.<br />Hello, anyone there?</p>\n<p>Knock it off.</p>\n<p>Pardon me?<br />Don't you hear what I say? I said piss off.</p>\n<p>But I'm not even knocking your door.</p>\n<p>What? You think I'm talking to you too?</p>\n"
+    },
+    {
+      "id": 151,
+      "title": "",
+      "date": "November 13, 2026 · 8:00 AM",
+      "body": "<p>Why do we always hurt each other, trading blows just to exchange for that little bit of comfort—to fill the emptiness inside us</p>\n"
+    },
+    {
+      "id": 150,
+      "title": "",
+      "date": "November 10, 2026 · 8:00 AM",
+      "body": "<p>The adrenaline fades. The mind goes blank. Only the echo of a heartbeat remains.<br />It is not a storm, but the last drop of water falling from the eaves after the downpour has ended.</p>\n"
+    },
+    {
+      "id": 149,
+      "title": "",
+      "date": "November 7, 2026 · 8:00 AM",
+      "body": "<p>Look at the window it's all horizons and halos<br />Holding on a moment healing the scars so they don't show<br />Someone say something to crush all the noise that surrounds us<br />If I can catch a bullet then maybe we can make it through this for us</p>\n"
+    },
+    {
+      "id": 148,
+      "title": "",
+      "date": "November 6, 2026 · 8:00 AM",
+      "body": "<p>I don't know who you are<br />But I will save you a seat<br />Hang on my clothes on the chair next to me</p>\n"
+    },
+    {
+      "id": 147,
+      "title": "",
+      "date": "November 5, 2026 · 8:00 AM",
+      "body": "<p>Late nights and street lights<br />With earbuds my hood up<br />Thinking of dumb things I said<br />And everything I should of</p>\n"
+    },
+    {
+      "id": 146,
+      "title": "",
+      "date": "November 4, 2026 · 8:00 AM",
+      "body": "<p>To push away all those feelings<br />That I didn't want to have<br />Forgot all those promises<br />Even if I don't remember<br />I can't erase it from my heart</p>\n"
+    },
+    {
+      "id": 145,
+      "title": "",
+      "date": "November 3, 2026 · 8:00 AM",
+      "body": "<p>Holding the fluid will, transcending the immutable meaning.<br />I have two hearts. When I think of you, which one is it that beats</p>\n"
+    },
+    {
+      "id": 144,
+      "title": "",
+      "date": "November 1, 2026 · 8:00 AM",
+      "body": "<p>There's a divinity that shapes our ends, Rough-hew them how we will.</p>\n"
+    },
+    {
+      "id": 143,
+      "title": "",
+      "date": "October 31, 2026 · 8:00 AM",
+      "body": "<p>What sort of sacrifice have I made.<br />Comparing to those who actually made the sacrifice.<br />Maybe I'm just too naive and too stupid to realize,<br />That where everything actually does not have a relation with any other.<br />Why do I grieve.<br />Simply the love persevering.</p>\n"
+    },
+    {
+      "id": 142,
+      "title": "",
+      "date": "October 30, 2026 · 8:00 AM",
+      "body": "<p>There is a whole movie going inside my head.<br />You caught an eye with this person.<br />What you call it?<br />The limerence.<br />The flattery.<br />The illusion.<br />The anticipation.</p>\n"
+    },
+    {
+      "id": 141,
+      "title": "",
+      "date": "October 29, 2026 · 8:00 AM",
+      "body": "<p>Can you turn off the TV?</p>\n<p>What do you mean?</p>\n<p>Turn it off. I'm trying to focus here, don't you see?</p>\n<p>Why would I do that? Why would I do it for you?</p>\n<p>You know what? I would.</p>\n<p>But of course I didn't do it for you. I do it for myself.</p>\n<p>Because I cannot let go of my self-consciousness and my integrity.</p>\n<p>Whatever helps you sleep at night, mate.</p>\n<p>Yeah, yeah, yeah.</p>\n"
+    },
+    {
+      "id": 140,
+      "title": "",
+      "date": "October 28, 2026 · 8:00 AM",
+      "body": "<p>My head is blowing.<br />I cannot think.<br />The signals blur, the edges shrink.</p>\n<p>What do I do<br />In a world this vast?<br />A hollow echo, a shadow cast.</p>\n<p>I search the noise,<br />I trace the space.<br />Just trying to find<br />My rightful place.</p>\n"
+    },
+    {
+      "id": 139,
+      "title": "",
+      "date": "October 27, 2026 · 8:00 AM",
+      "body": "<p>The pain I feel today is the friction between my massive 20-year vision and my current 19-year-old execution capability.</p>\n"
+    },
+    {
+      "id": 138,
+      "title": "",
+      "date": "October 26, 2026 · 8:00 AM",
+      "body": "<p>If you have to ask, you'll never understand<br />Because it represents the comfortable, soulless mediocrity that's slowly killing you<br />It's not about the appliance. It's about the fact that you don't even know how to feel alive without it<br />Because while you are looking at the air fryer, it is looking at your soul</p>\n"
+    },
+    {
+      "id": 137,
+      "title": "",
+      "date": "October 25, 2026 · 8:00 AM",
+      "body": "<p>Catch shooting a star<br />Put it under your pillow<br />Close your eyes and breathe<br />Make a wish and let it float</p>\n"
+    },
+    {
+      "id": 136,
+      "title": "",
+      "date": "October 24, 2026 · 8:00 AM",
+      "body": "<p>Live with something that I couldn't see<br />And somehow fade internally<br />If you came a long way to get to know me<br />Or maybe it's just meant to be</p>\n"
+    },
+    {
+      "id": 135,
+      "title": "",
+      "date": "October 23, 2026 · 8:00 AM",
+      "body": "<p>Bureaucracy and formalism are just the pathetic, hollow shells people use to disguise their absolute apathy and incompetence.</p>\n"
+    },
+    {
+      "id": 134,
+      "title": "",
+      "date": "October 22, 2026 · 8:00 AM",
+      "body": "<p>I'm searching for clues in my head<br />Of what I have lost on the way<br />For days that I wasted away<br />For the reasons I failed to explain</p>\n<p>I would tell my love that I'm always sorry<br />But words won't come out like I expect to present<br />Again I'm trapped in a maze<br />I know this might be a dead end<br />I could just sit and regret<br />Oh I could just ignore the fence</p>\n<p>Thoughts that caught up in my throat, I only speak when I'm alone<br />Sometimes there's no place to hide, so I have to disguise</p>\n"
+    },
+    {
+      "id": 133,
+      "title": "",
+      "date": "October 21, 2026 · 8:00 AM",
+      "body": "<p>The day I saw you in the corner<br />With your dirty shoe<br />Then you put your apron on<br />And there's a long line waiting for you<br />What can I do for you?<br />She said in front of my face<br />Oh I couldn't breathe<br />That sweet smile in your face<br />But I know that<br />You're just tryna be nice to me</p>\n"
+    },
+    {
+      "id": 132,
+      "title": "",
+      "date": "October 20, 2026 · 8:00 AM",
+      "body": "<p>If it was my last day on earth.<br />If I close my eyes and the sun don't rise, will I be okay?<br />I need to see birds and buzzing bees, green grass, evergreen trees.<br />Not seeing people who have been mean to me.<br />And why would I waste my time?<br />All my favorite people need teary-eyed goodbyes.<br />I did my best, I gave this thing a good try.</p>\n"
+    },
+    {
+      "id": 131,
+      "title": "",
+      "date": "October 19, 2026 · 8:00 AM",
+      "body": "<p>For a moment I am his prisoner and then the line moves forward and he lets me go.</p>\n"
+    },
+    {
+      "id": 130,
+      "title": "",
+      "date": "October 18, 2026 · 8:00 AM",
+      "body": "<p>With or without you.</p>\n"
+    },
+    {
+      "id": 129,
+      "title": "",
+      "date": "October 16, 2026 · 8:00 AM",
+      "body": "<p>Everything that irritates us about others can lead us to an understanding of ourselves.</p>\n"
+    },
+    {
+      "id": 128,
+      "title": "",
+      "date": "October 14, 2026 · 8:00 AM",
+      "body": "<p>Pain is the price of admission.</p>\n"
+    },
+    {
+      "id": 127,
+      "title": "",
+      "date": "October 13, 2026 · 8:00 AM",
+      "body": "<p>Let go of your self-consciousness.</p>\n"
+    },
+    {
+      "id": 126,
+      "title": "",
+      "date": "October 12, 2026 · 8:00 AM",
+      "body": "<p>Time Gardening</p>\n"
+    },
+    {
+      "id": 125,
+      "title": "",
+      "date": "October 11, 2026 · 8:00 AM",
+      "body": "<p>Nothing is perfect.<br />Not even you and your shadow.</p>\n"
+    },
+    {
+      "id": 124,
+      "title": "",
+      "date": "October 8, 2026 · 8:00 AM",
+      "body": "<p>Nobody knows<br />Nobody wants to know<br />Nobody has to know<br />Nobody needs to know<br />Nobody cares to know<br />Nobody dares to know<br />Nobody bothers to know<br />Nobody will ever know<br />But I know</p>\n"
+    },
+    {
+      "id": 123,
+      "title": "",
+      "date": "October 7, 2026 · 8:00 AM",
+      "body": "<p>Individuation is the lifelong psychological process of integrating conscious and unconscious parts of oneself to become a whole, distinct individual.</p>\n"
+    },
+    {
+      "id": 122,
+      "title": "",
+      "date": "October 6, 2026 · 8:00 AM",
+      "body": "<p>Don't do the coulda woulda shoulda.</p>\n"
+    },
+    {
+      "id": 121,
+      "title": "",
+      "date": "October 5, 2026 · 8:00 AM",
+      "body": "<p>Most purpose is more burden than glory.</p>\n<p>And trust me, you never wanna be the guy who avoids it, 'cause you can’t live with the burden.</p>\n<p>How do you live with it?</p>\n<p>Scar tissue.</p>\n<p>The hard thing to do was the thing that had to be done.</p>\n<p>And by hard, I mean impossible.</p>\n<p>No, there’s no comfort.</p>\n<p>You just choose your burden.</p>\n"
+    },
+    {
+      "id": 120,
+      "title": "",
+      "date": "October 4, 2026 · 8:00 AM",
+      "body": "<p>Life is too brief to squander love on doubt and dalliance.</p>\n"
+    },
+    {
+      "id": 119,
+      "title": "",
+      "date": "October 3, 2026 · 8:00 AM",
+      "body": "<p>The urge, the urge of what?</p>\n"
+    },
+    {
+      "id": 118,
+      "title": "",
+      "date": "October 2, 2026 · 8:00 AM",
+      "body": "<p>Focus. Will you just focus? Are you even fucking trying? Can you just fucking focus? Focus. Focus. Focus, you fucking idiot. You absolute twat. Don't get distracted. Don't you dare get distracted. You idiot. You twat. You eejit.</p>\n"
+    },
+    {
+      "id": 117,
+      "title": "",
+      "date": "October 1, 2026 · 8:00 AM",
+      "body": "<p>I kept every hesitation folded like a secret prayer<br />warm, unlit, trembling,<br />and let the silence hold what my lips never dared to bless you with.</p>\n"
+    },
+    {
+      "id": 116,
+      "title": "",
+      "date": "September 30, 2026 · 8:00 AM",
+      "body": "<p>The feeling which hurt me the most,<br />Have you ever realized that,<br />Whenever you tried to engage,<br />Whenever you put yourself at the center<br />of the Void out.<br />You broke your heart.<br />The fragments of the invisible soul.<br />Scattered brain.<br />Turning into a molecule for the fertilizer<br />to the cosmos.<br />Where we live but cannot feel.<br />Individuals become isolated.<br />Reasons you cannot deduce.<br />Self-delusional,<br />Anticipation.<br />Delusion.<br />Written in reflection, in the library. September 24, 2026.</p>\n"
+    },
+    {
+      "id": 115,
+      "title": "",
+      "date": "September 29, 2026 · 8:00 AM",
+      "body": "<p>What have I done？What should I do? Forces of evil pull me away from you.</p>\n"
+    },
+    {
+      "id": 114,
+      "title": "",
+      "date": "September 28, 2026 · 8:00 AM",
+      "body": "<p>In time we will fade away.<br />Hopefully it's to the same place.</p>\n"
+    },
+    {
+      "id": 113,
+      "title": "",
+      "date": "September 24, 2026 · 8:00 AM",
+      "body": "<p>You know what F.E.A.R. stands for?<br />False. Evidence. Appearing. Real.</p>\n"
+    },
+    {
+      "id": 112,
+      "title": "",
+      "date": "September 23, 2026 · 8:00 AM",
+      "body": "<p>What will your verse be?</p>\n"
+    },
+    {
+      "id": 111,
+      "title": "",
+      "date": "September 21, 2026 · 8:00 AM",
+      "body": "<p>If it were easy, everybody would be doing it.</p>\n"
+    },
+    {
+      "id": 110,
+      "title": "",
+      "date": "September 20, 2026 · 8:00 AM",
+      "body": "<p>'Who are you beyond it all?'</p>\n"
+    },
+    {
+      "id": 109,
+      "title": "",
+      "date": "September 16, 2026 · 8:00 AM",
+      "body": "<p>HOW CAN YOU BE SURE?</p>\n"
+    },
+    {
+      "id": 108,
+      "title": "",
+      "date": "September 11, 2026 · 8:00 AM",
+      "body": "<p>Every action of our lives touches on some chord that will vibrate in eternity.</p>\n"
+    },
+    {
+      "id": 107,
+      "title": "",
+      "date": "September 7, 2026 · 8:00 AM",
+      "body": "<p>Not fierce. Not cold.<br />Just unpolished honesty.<br />The kind that doesn't know how to pretend.</p>\n"
+    },
+    {
+      "id": 106,
+      "title": "",
+      "date": "September 6, 2026 · 8:00 AM",
+      "body": "<p>Everything I never knew.<br />Everything I never told you.</p>\n"
+    },
+    {
+      "id": 105,
+      "title": "",
+      "date": "September 4, 2026 · 8:00 AM",
+      "body": "<p>Bullet Proof... I Wish I Was</p>\n"
+    },
+    {
+      "id": 104,
+      "title": "",
+      "date": "September 3, 2026 · 8:00 AM",
+      "body": "<p>People keep asking why I'm always so sad, why my face always looks so disgruntled. Maybe it's just that the world isn't what I imagined,  a weirdo trapped in a box that only exists in the past.</p>\n"
+    },
+    {
+      "id": 103,
+      "title": "",
+      "date": "August 27, 2026 · 8:00 AM",
+      "body": "<p>An incompetent man, a husband. I mean 'incompetent' in its literal sense, he cannot get it up. That is to say, he has erectile dysfunction. He is willing to let someone fuck his wife. And after witnessing what normal people would call infidelity, he regards it as a kind of predicament. He finds that he has to choose. What are the choices? Let us pause here for a second, because, you know?—what is on his mind now? Does he become furious at the result of cheating? No. He is hard, I mean, downward. So he does get it up, just in a different direction.<br />In that condition, when someone fucks his wife, he begs for it, begs that person to cum inside her. Their joining, the heat, where their bodies meet, he even wants to lick it. When they both come, he dips his finger into the holy water spilled on the floor, takes a sip, and the lingering taste is endless. He wants that person to come again, so that he can put himself back into that exact moment, the moment he would call eternity.<br />Who is this person? Make a guess.</p>\n"
+    },
+    {
+      "id": 102,
+      "title": "",
+      "date": "August 23, 2026 · 8:00 AM",
+      "body": "<p>Cruel words strengthen neither heads nor hearts.</p>\n"
+    },
+    {
+      "id": 101,
+      "title": "",
+      "date": "July 30, 2026 · 8:00 AM",
+      "body": "<p>NAH</p>\n"
+    },
+    {
+      "id": 100,
+      "title": "",
+      "date": "July 29, 2026 · 8:00 AM",
+      "body": "<p>PRESUMPTUOUS</p>\n"
+    },
+    {
+      "id": 99,
+      "title": "",
+      "date": "July 28, 2026 · 8:00 AM",
+      "body": "<p>I am a fraud,<br />Am I a fraud?</p>\n"
+    },
+    {
+      "id": 97,
+      "title": "",
+      "date": "June 19, 2026 · 8:00 AM",
+      "body": "<p>Like every other regular day. You were standing right over there staring at something that other people can't possibly perceive. Nothing over there you said.<br />Oh really? Then what are you staring at? Nothing. Nothing particular. Just trying to pretend that I'm seeing something. Cuz. I always got the kind of feeling of being watched. So like I'm under supervised. So this kind of help me to get rid of the embarrassment, Even though I just feel nothing about it honestly speaking I don't even know why, I'm just being me, melancholy.<br />Oh, 'k. So you got any plan tonight?  I mean it's early in the morning, but ~ yeah.<br />Well like every other night.<br />Same stuff.<br />Like what?<br />Well, you know, like uh.<br />Thinking about how to get to closer to you.<br />What?<br />No, I'm not kidding.<br />Your face's blushing.<br />No, I not.<br />Yes, you are.<br />Is that that hard, to admit that you have a feeling to someone.<br />I mean I was quite a shy boy.<br />Introvert.<br />I was too afraid to speak. Too afraid to express anything about myself.<br />I had an idea that someone will know me that well. And I don't need to tell her anything about me. And that's bullshit. That's not gonna happen. You gotta start to talk about yourself. Share your feeling with the others. Then you can connect with them. So don't be afraid of saying something about a feeling you know most people are really embarrassed about it. They mock other people who who actually do that. But it's not.</p>\n"
+    },
+    {
+      "id": 98,
+      "title": "",
+      "date": "June 18, 2026 · 8:00 AM",
+      "body": "<p>You think you are talking to a person, but actually you are self-talking.</p>\n"
+    },
+    {
+      "id": 96,
+      "title": "",
+      "date": "June 18, 2026 · 8:00 AM",
+      "body": "<p>Rain Drops Keep Falling On My head</p>\n"
+    },
+    {
+      "id": 95,
+      "title": "",
+      "date": "June 16, 2026 · 8:00 AM",
+      "body": "<p>Drop the idea of having any privilege of doing anything.<br />Be humble about it. All right?</p>\n"
+    },
+    {
+      "id": 94,
+      "title": "",
+      "date": "June 15, 2026 · 8:00 AM",
+      "body": "<p>I can feel it.<br />It ALTERS EVERYTHING.</p>\n"
+    },
+    {
+      "id": 93,
+      "title": "",
+      "date": "June 13, 2026 · 8:00 AM",
+      "body": "<p>Tonight, I think one window is opened, even just a scratch.<br />The Hope.</p>\n"
+    },
+    {
+      "id": 92,
+      "title": "",
+      "date": "May 30, 2026 · 8:00 AM",
+      "body": "<p>I really have to type it out because I genuinely can't let it go.<br />We were playing basketball.<br />5 on 5 full-court basketball.<br />We were playing, we were having a lot of fun you know.<br />And you know basketball, right?<br />There is always a mood like you know players to players. We may have body contact which is common in a basketball match.<br />You may cursing someone.<br />That's acceptable.<br />And for a sudden, a bunch of people popped up.<br />I didn't notice them before.<br />A guy with a bear tattooed torso, started talking with one of my friends.<br />And he was saying, like in extremely contemptuous and condescending way.<br />Saying that they want to play this half of the court.<br />And I was thinking, we were playing, right?<br />We were in the middle of a match.<br />And now you're telling us to stop. To get off this half.<br />I mean normally when you see a bunch of people like a group of people.<br />They were playing a full-court match.<br />Will you interrupt them?<br />I mean you can interrupt them right?<br />Because you wanna play it.<br />But why are you being a such a dick?<br />And not just the normal DICK.<br />It just like he wanted to provoke someone.<br />Telling us that we are young.<br />We are a bunch of kids.<br />So they deserve this half.<br />And one of my friends start to you know somehow fight back.<br />Saying that why you should take this half, and the reason for that is because we're young so we should somehow you know be humble with the elder.<br />Hold in some awe and veneration.<br />You know what I know what kind of people I am.<br />Do you know what you doing right now?<br />And you want us to respect you.<br />So somehow this trigger me.<br />So I was saying<br />why you talk to him like that way.<br />Why you why you talk to my friends like that?<br />And because this person is drunk.<br />He started to spill out some nonsense.<br />And his wife you know started to do that as well and one of his you know brothers or some kind so called one obviously.<br />They were saying some something that's really not you know appropriate I mean extremely not appropriate really dirty and I really shouldn't talk about that.<br />So let's just skip this part.<br />And he started to push me.<br />And push me again and again and again.<br />The fact is that none of us pushed them back and none of us used those dirty words to you know attack them.<br />We conduct ourselves.<br />And then we called the police.<br />And it's all their fault.<br />Well, you know I really don't want to talk about the part that you know the conversation that I had with the policemen.<br />And fined him 200 bucks.<br />Actually this isn't about money, this isn't about apologizing.<br />This is about who you are.<br />And you know I really really feel sad sometimes.<br />The saddest part is that why this person exist in the first place.<br />But that's why the good one are so valuable.<br />Be genuine, be humble and be brave.<br />Don't be a dick.</p>\n"
+    },
+    {
+      "id": 91,
+      "title": "",
+      "date": "May 27, 2026 · 8:00 AM",
+      "body": "<p>It's really good to be idealistic.<br />But be prepared to be misunderstood.<br />Anyone working on a big vision is going to get called crazy, even if you end up right.</p>\n"
+    },
+    {
+      "id": 90,
+      "title": "",
+      "date": "May 26, 2026 · 8:00 AM",
+      "body": "<p>I always think that there is gonna be a great  revelation descend upon me<br />I vaguely saw that，<br />That is May 29, or it's possible to be August 29,  the five is resemble the eight according to the handwriting.<br />So will that day come ?<br />The answer is yes.<br />But will it come that naturally?<br />Like the breeze from the sea.<br />The answer is no.<br />It's a crown.<br />Waited to be taken.<br />But what's the price?<br />Uneasy lies the head that wears a crown.<br />Still, Be brave. Be genuine. Be humble. Be proactive.<br />And don't be a dick.</p>\n"
+    },
+    {
+      "id": 89,
+      "title": "",
+      "date": "May 25, 2026 · 8:00 AM",
+      "body": "<p>Even though I don't do birthdays.<br />But still.<br />Happy birthday to me.<br />Happy birthday, May 25.<br />You are the train, the walk, the wine, and the waltz.<br />Like the good old fashion song.</p>\n"
+    },
+    {
+      "id": 88,
+      "title": "",
+      "date": "May 24, 2026 · 8:00 AM",
+      "body": "<p>I'm genuinely curious, I mean for real.<br />How the fuck did you pull that off?</p>\n"
+    },
+    {
+      "id": 82,
+      "title": "The Almost Party",
+      "date": "May 14, 2026 · 8:05 AM",
+      "body": "<p>It's not really a party. Just a room full of people, voices blending into a low hum, lights neither bright nor dim.</p>\n<p>You're not talking to anyone. You're staring at something - a window, a wall, a half-empty glass - but you're not really seeing it.</p>\n<p>Neither is she.</p>\n<p>She's across the room, talking to someone. Her lips move, her head nods at the right moments, but her eyes are somewhere else. Maybe looking for you.</p>\n<p>You glance at her. Just a quick one. Then you look away - at the floor, at your hands, at anything that proves you weren't looking.</p>\n<p>She does the same.</p>\n<p>You catch her, sometimes. A flicker. A turned head snapping back. And somehow, without a single word, you both know.</p>\n<p>She likes you too.</p>\n<p>But no one speaks.</p>\n<p>Then the night begins to fold. Coats are pulled on. Goodbyes are said. People drift toward the door like leaves in a slow current.</p>\n<p>You're both about to leave.</p>\n<p>You stand at one end of the room. She stands at the opposite end. Exactly opposite. Like two mirrors refusing to reflect.</p>\n<p>And then you walk.</p>\n<p>Toward each other.</p>\n<p>Not fast. Not slow. Just walking, the way people do when they have nowhere left to hide.</p>\n<p>You pass her. She passes you.</p>\n<p>Neither of you says a word.</p>\n<p>And that's it.</p>\n<p>The night ends. The door closes. And somewhere in the space between your shoulder and hers, a whole love story never starts - but somehow still exists.</p>\n"
+    },
+    {
+      "id": 83,
+      "title": "And Then You Both Graduated",
+      "date": "May 14, 2026 · 8:04 AM",
+      "body": "<p>The room empties. The door closes. That night becomes a photograph no one took.</p>\n<p>Months pass. Or maybe years. Time does that strange thing where it stretches and folds, and suddenly you're wearing a cap and gown, or sitting in an auditorium while someone reads names you'll forget by dinner.</p>\n<p>She's there. Somewhere.</p>\n<p>You don't look for her. Not on purpose. But your eyes move anyway - old habits, the body's quiet rebellion.</p>\n<p>And then you see her.</p>\n<p>Across the lawn this time, not the room. Older now. The same girl but not the same. Her hair is different. The way she stands is different. But her eyes - they still drift. They still pause on things that aren't really there.</p>\n<p>She glances your way.</p>\n<p>You look down at your shoes. She looks up at the sky. A thousand people between you, and still, that same silence.</p>\n<p>Nobody says a word.</p>\n<p>The ceremony ends. Caps fly. Families hug. Someone plays a song that will make you cry in five years.</p>\n<p>You stand at the far edge of the crowd. She stands at the opposite end. Exactly opposite. Like two stars that never quite cross.</p>\n<p>And you walk.</p>\n<p>Not toward her this time. Just away. Different directions. Different cities. Different lives.</p>\n<p>You don't speak. She doesn't speak.</p>\n<p>And that's it.</p>\n<p>The night you almost spoke. The years you almost reached out. All of it carried quietly into the space between one chapter and the next.</p>\n<p>Somewhere, in another version of this story, you turn around. She turns around too. And the whole world goes soft.</p>\n<p>But not here.</p>\n<p>Here, you graduate. You leave. You carry her like a half-remembered song...hum it sometimes, forget the words, then hear it again when you least expect.</p>\n<p>And the river still flows. The fireworks still bloom. You're nineteen, then twenty, then older still.</p>\n<p>And somewhere in a room full of people, two kids who never spoke are still standing exactly opposite each other, pretending not to look.</p>\n"
+    },
+    {
+      "id": 84,
+      "title": "And That's Okay Too",
+      "date": "May 14, 2026 · 8:03 AM",
+      "body": "<p>Because here's what you don't say out loud:</p>\n<p>Before she graduated, she was seeing someone. Then someone else. Then someone else after that.</p>\n<p>She had a string of them - boyfriends who came and went like seasons in a place that doesn't really have seasons. You saw their photos. Their jackets left on her chair. Their names dropped into conversations you weren't part of.</p>\n<p>And you? You watched. From your side of the room. From your rented room on that moonlit night. From the edge of every party, every lawn, every almost.</p>\n<p>You never judged her. Not really. Maybe a little, late at night, when loneliness turned sharp. But never for long.</p>\n<p>Because here's the thing you understood, even then:</p>\n<p>She wasn't looking for love. She was looking for something to fill the silence. And so were you.</p>\n<p>You just filled it differently. You with your staring at windows. She with their hands in hers.</p>\n<p>And when you passed each other that last time - no words, no touch, just two bodies moving through the same small space - you both knew.</p>\n<p>It was never about not speaking.</p>\n<p>It was about not knowing what to say.</p>\n<p>So she kept finding people who could speak first. And you kept being the one who didn't.</p>\n<p>Graduation came. She left with someone - maybe that one, maybe the next. You don't know. You didn't ask. You never would.</p>\n<p>And somewhere inside you, a small and honest voice whispers:</p>\n<p>You didn't want her. Not really. You wanted the idea of her. The girl in the almost-light. The one who glanced at you across a room full of noise and saw something quiet.</p>\n<p>But that girl? She was never really there.</p>\n<p>She was just as lost as you. Just better at pretending otherwise.</p>\n<p>So you both graduated. Into different lives. Into different kinds of loneliness.</p>\n<p>And that's okay too.</p>\n<p>Because some stories aren't meant to end. Some are just meant to be carried - lightly, like a half-smile you can't quite explain - through every room you'll ever walk into for the rest of your life.</p>\n"
+    },
+    {
+      "id": 85,
+      "title": "The Feeling Itself - A Projection?",
+      "date": "May 14, 2026 · 8:02 AM",
+      "body": "<p>It was never about her. Not really. Not her smile, her voice, her boyfriends, her silence. Not even the almost.</p>\n<p>It was about the feeling.</p>\n<p>The feeling of being looked at. Of being chosen. Of existing inside someone else's attention, even for a second. Even if it was just a glance. Even if you imagined the whole thing.</p>\n<p>You saw her look at you. Or maybe she didn't. It doesn't matter. Because in that moment, you felt seen. And that feeling - warm, electric, terribly private - belonged only to you.</p>\n<p>And you liked it.</p>\n<p>You liked the way it made your chest tighten. The way the room suddenly had a center, and you were standing in it. The way loneliness stepped back for just one breath and let you pretend you mattered in exactly the way you wanted to matter.</p>\n<p>That was enough.</p>\n<p>You didn't need to talk to her. Didn't need to touch her. Didn't need to know her name outside of that room. Because the moment you spoke, the feeling would change. It would become real. And real things break.</p>\n<p>So you stopped right there.</p>\n<p>You held the feeling like a coin in your pocket, warm from your own hand, and you didn't spend it.</p>\n<p>And then - here's the part you almost didn't say - then you looked at her differently.</p>\n<p>Not with longing. Not with hope. But with something sharp. Something cold.</p>\n<p>Contempt.</p>\n<p>A tiny, cruel flicker in your eyes. A dismissal. A I don't need you before she could ever say I don't need you back.</p>\n<p>You looked away first. On purpose. You turned your shoulder. You laughed at something someone said, even though no one said anything.</p>\n<p>Why?</p>\n<p>Because the feeling was getting too big. Because she was looking back. Because if she looked too long, she might see something you weren't ready to show. Or worse - she might see nothing at all.</p>\n<p>So you pushed her away. With a glance. With a sneer. With a performance so small only you noticed it.</p>\n<p>And that contempt - that strange, bitter little flower - became part of the feeling too.</p>\n<p>Because here's the truth you've always known:</p>\n<p>You don't just want to be liked.</p>\n<p>You want to be the one who walks away first.</p>\n<p>You want to hold the feeling, savor it, and then crush it yourself - just to prove you can.</p>\n<p>And her? She was never the point.</p>\n<p>She was just the mirror.</p>\n<p>And you? You were staring at yourself the whole time.</p>\n"
+    },
+    {
+      "id": 86,
+      "title": "The Question, The Ugly, The Ugly One",
+      "date": "May 14, 2026 · 8:01 AM",
+      "body": "<p>Why do people polish their cages and call them thrones?</p>\n<p>You held something warm once.<br />Left it in your pocket.<br />Turned your shoulder.<br />Called it something else.</p>\n<p>The door was never locked.</p>\n<p>Some people hang their stillness like a medal.<br />That glitters.<br />But it's not gold.</p>\n<p>Are you quiet because the room asked for quiet?<br />Or because your hands shake<br />and you've learned to call the shaking grace?</p>\n<p>One honest tremor becomes a cathedral.<br />Not moving becomes a story<br />with yourself as the silent hero.</p>\n<p>Pretty little prison.<br />Nice view.<br />Still a lock.</p>\n<p>They know.<br />Deep down behind the ribcage,<br />they know.</p>\n<p>They just can't afford to look.<br />You know what it's not THEY.<br />It's me.</p>\n"
+    },
+    {
+      "id": 87,
+      "title": "River, Moon, Fireworks",
+      "date": "May 14, 2026 · 8:00 AM",
+      "body": "<p>I let you become a question I never answered.</p>\n<p>A door I stood in front of with my hand raised.</p>\n<p>Miles of silence dressed up as respect.</p>\n<p>Somewhere a boy is still standing in that room.</p>\n<p>On the other side of his own fear.</p>\n<p>Right there, in plain sight, doing nothing.</p>\n<p>Rehearsing words he'll never say, as</p>\n<p>You walked past a hundred times.</p>\n<p>The river never asked me to explain.<br />The moon never asked for my honor.<br />The fireworks never cared whether I was brave or not.</p>\n<p>I was scared.<br />I shut everybody out the door.<br />I shoot myself in the mirror with a gun.<br />And wish could retaliate my back.</p>\n<p>And that's all it was.</p>\n<p>No honor. No tragedy. No poetry.</p>\n<p>Just a boy in a rented room<br />on a moonlit night.</p>\n<hr />\n"
+    },
+    {
+      "id": 81,
+      "title": "",
+      "date": "May 13, 2026 · 8:00 AM",
+      "body": "<p>Finding new and preferably disgusting ways to degrade a friend's mother was always held in high regard.</p>\n"
+    },
+    {
+      "id": 80,
+      "title": "",
+      "date": "April 22, 2026 · 8:00 AM",
+      "body": "<p>So there I was, reading another one of those comments,<br />the kind that feels like it's actively rotting your brain from the inside.</p>\n<p>And no,<br />this wasn't the first time. So I sat there and thought<br />What the fuck is wrong with this world? Honestly.<br />This world is so fucked up.</p>\n<p>This person was saying that being in a relationship with someone is essentially just a way to use them,<br />to satisfy physical needs.<br />In their own words: a relationship is simply<br />about having sex.</p>\n<p>That's it.<br />As if the entire universe of human connection could be flattened into a biological urge and a quick scroll on a screen.</p>\n<p>And you just know,<br />they're probably on their phone every waking hour, doom-scrolling through thousands of TikTok videos, letting their brain slowly turn to mush, until the only thing left in their head is that kind of nasty, hollow take.<br />Fucking disgusting.<br />Fucking miserable, pathetic piece of shit.</p>\n<p>But here's the thing.<br />A relationship is not just about sexual needs. That's not even the starting point.<br />A real relationship,<br />the kind that matters,<br />is about seeing someone. Truly seeing them.<br />It's about showing up on a Tuesday night when nothing exciting is happening, just to hear about their day.<br />It's about the quiet comfort of sitting in the same room, doing your own things, and still feeling connected.<br />It's about trust that builds over years, laughter that spills out at stupid inside jokes, tears that you're not afraid to show because they won't run away.<br />It's about growing together, sometimes apart, and then choosing each other all over again.<br />It's about holding someone's hand not because you want something from them, but because their hand feels like home.</p>\n<p>To reduce all of that to just sex,<br />to physical release,is not just wrong.<br />It's sad.<br />So fucking sad.<br />This fucked up world.<br />It says more about the person who wrote it than about any relationship they've never truly had.</p>\n<p>And honestly?<br />I shouldn't be the one having to explain this to anyone. It should be obvious.<br />But here we are.</p>\n"
+    },
+    {
+      "id": 77,
+      "title": "",
+      "date": "April 20, 2026 · 8:02 AM",
+      "body": "<p>So in the end, after all the echoes faded,<br />after every wound and every quiet war I walked through alone—<br />the heaviest regret doesn't roar.<br />It lingers in the things I left unsaid,<br />the step I never took,<br />the question that fell still on my lips<br />before it ever reached your name.</p>\n"
+    },
+    {
+      "id": 78,
+      "title": "",
+      "date": "April 20, 2026 · 8:01 AM",
+      "body": "<p>And for that<br />for every silence where your name might have lived,<br />for every road I was too afraid to walk toward you<br />I am sorry.<br />Not once, not twice,<br />but in the way the tide keeps kissing the shore it can never take back.</p>\n"
+    },
+    {
+      "id": 79,
+      "title": "",
+      "date": "April 20, 2026 · 8:00 AM",
+      "body": "<p>And now, all I have left is this quiet, endless alas<br />the way the shore watches the tide leave<br />and still remembers the shape of the water.</p>\n"
+    },
+    {
+      "id": 76,
+      "title": "",
+      "date": "April 18, 2026 · 8:00 AM",
+      "body": "<p>Though the future is a product of every present that precedes it.</p>\n<p>Tomorrow does not belong to today.</p>\n<p>To live is to imagine ourselves in the future, and there we inevitably arrive.</p>\n<p>Yet our place in said future may not be the one we envision.</p>\n<p>The future is both an extension of the present and a betrayal of it. </p>\n<p>We have no choice but to live for goals we cannot fully control.</p>\n<p>Yet living itself is the answer.</p>\n"
+    }
+  ]
 }

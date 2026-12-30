@@ -60,6 +60,10 @@ defineProps({
       <path d="M9.6 5.2A10.9 10.9 0 0 1 12 5c6.5 0 10 7 10 7a17.7 17.7 0 0 1-3.1 4" />
       <path d="M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a10.7 10.7 0 0 0 5.3-1.4" />
     </template>
+    <template v-else-if="name === 'contrast'">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none" />
+    </template>
   </svg>
 </template>
 

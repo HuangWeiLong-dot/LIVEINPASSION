@@ -8,8 +8,7 @@
 //   · 路由切换时飞行层不能消失（它挂在 body 上，跨视图存活）
 //   · 灯箱自己的图在飞行期间 opacity = 0，落地后才交还
 //   · 返回时的落点是**现场量**的（切篇后的归档焦点、灯箱来源窗口）
-//   · FILM 是 keep-alive 页：离开后 projection-page 必须摘掉，否则 HOME 的
-//     头部字色和左下角 Avatar 会坏掉
+//   · 已移除的 FILM 地址进入站点的缺页视图
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -75,7 +74,7 @@ async function navigateAndEnter(url) {
   await sleep(4200);
   for (let i = 0; i < 45; i += 1) {
     const ok = await evaluate(
-      `getComputedStyle(document.querySelector('.author-tower') || document.body).opacity === '1'`
+      `document.querySelector('.shell')?.classList.contains('is-ready')`
     );
     if (ok) break;
     await evaluate(`document.querySelector('.brand__enter')?.click()`);
@@ -252,21 +251,21 @@ const distance = (a, b) => (a && b
       check('关闭落地：飞行层收起', !closeEnd.visible);
     }
 
-    // ── 3. FILM → HOME 的 keep-alive 类清理 ───────────────────────────
-    console.log('\nFILM → HOME:');
+    // ── 3. 已移除的放映页 → HOME ───────────────────────────
+    console.log('\nNOT FOUND → HOME:');
     await navigateAndEnter(`${baseUrl}/projection`);
-    const filmClass = await evaluate(`document.documentElement.classList.contains('projection-page')`);
-    check('FILM 页挂上 projection-page', filmClass);
+    const missing = await evaluate(`document.querySelector('main .hero-title')?.textContent.trim()`);
+    check('旧放映页地址显示 NOT FOUND', missing === 'NOT FOUND');
     await evaluate(`document.querySelector('a[href="/"]').click()`);
     await sleep(2800);
     const home = await evaluate(`JSON.stringify({
       projectionPage: document.documentElement.classList.contains('projection-page'),
-      towerOpacity: getComputedStyle(document.querySelector('.author-tower') || document.body).opacity,
+      authorTower: !!document.querySelector('.author-tower'),
       headerColor: getComputedStyle(document.querySelector('#header nav a') || document.body).color,
     })`);
     const h = JSON.parse(home);
     check('回 HOME 后 projection-page 已摘掉', !h.projectionPage);
-    check('左下角 Avatar 回来', Number(h.towerOpacity) > 0.9, `opacity=${h.towerOpacity}`);
+    check('左下角工具塔已移除', !h.authorTower);
 
     // ── 4. 打断：飞行层不允许"死"在页面上 ───────────────────────────
     // ── 3.5 CURATED（首页）→ 详情 → ESC：必须等价于左上角 Back ─────────
@@ -286,14 +285,14 @@ const distance = (a, b) => (a && b
       curtainHtml: document.documentElement.classList.contains('bd-taking-cover'),
       curtainShell: document.querySelector('.shell')?.classList.contains('bd-taking-cover'),
       header: getComputedStyle(document.querySelector('#header') || document.body).opacity,
-      tower: getComputedStyle(document.querySelector('.author-tower') || document.body).opacity,
+      authorTower: !!document.querySelector('.author-tower'),
       flight: document.querySelector('.cover-flight') ? getComputedStyle(document.querySelector('.cover-flight')).display : 'none',
     })`));
     check('ESC 回到首页', curatedState.path === '/' && curatedState.home, curatedState.path);
     check('没有残留幕布 / 飞行层', !curatedState.curtainHtml && !curatedState.curtainShell && curatedState.flight === 'none');
-    check('首页 UI 没有消失（header / Avatar 可见）',
-      Number(curatedState.header) > 0.9 && Number(curatedState.tower) > 0.9,
-      `header=${curatedState.header} tower=${curatedState.tower}`);
+    check('首页 UI 正常（header 可见、左下角工具塔已移除）',
+      Number(curatedState.header) > 0.9 && !curatedState.authorTower,
+      `header=${curatedState.header} authorTower=${curatedState.authorTower}`);
 
 
     console.log('\n打断 / 残留:');

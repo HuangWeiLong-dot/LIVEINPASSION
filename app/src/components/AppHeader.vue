@@ -85,7 +85,6 @@ const activeKey = computed(() => {
   const p = route.path;
   if (p === '/') return 'home';
   if (p.startsWith('/echoes')) return 'echoes';
-  if (p.startsWith('/projection')) return 'film';
   if (p.startsWith('/photography/archive')) return 'archive';
   if (p.startsWith('/photography') || p.startsWith('/gallery')) return 'photo';
   if (p.startsWith('/reverie')) return 'reverie';
@@ -98,7 +97,6 @@ const navItems = computed(() => [
   { key: 'echoes', label: 'ECHOES', to: '/echoes' },
   // 与 ECHOES 平行的入口：短篇随笔 / 诗文 / 思想的碎片集合
   { key: 'reverie', label: 'REVERIE', to: '/reverie' },
-  { key: 'film', label: 'FILM', to: '/projection' },
   { key: 'photo', label: 'PHOTO', to: '/photography' },
   // PHOTOGRAPHY 的另一个入口：其他摄影师的旧版窗户墙档案
   { key: 'archive', label: 'ARCHIVE', to: '/photography/archive' },

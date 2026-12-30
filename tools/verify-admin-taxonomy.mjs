@@ -21,9 +21,9 @@ const INJECT = `
     categories: [],
     tags: [],
     photos: [
-      { id: 11, albumId: 1, albumName: 'Huang Wei Long', albumPerson: 'HuangWeiLong', fileName: 'HuangWeiLong_20261101_01.jpg', createdAt: '2026-11-01 12:00:00', visible: 1, locationCountry: 'CN', locationCountryName: 'China', locationState: 'SH', locationStateName: 'Shanghai', locationCity: 'Shanghai', compressedUrl: '' },
-      { id: 12, albumId: 1, albumName: 'Huang Wei Long', albumPerson: 'HuangWeiLong', fileName: 'HuangWeiLong_20261101_02.jpg', createdAt: '2026-11-01 13:00:00', visible: 1, locationCountry: null, locationCountryName: null, locationState: null, locationStateName: null, locationCity: null, compressedUrl: '' },
-      { id: 13, albumId: 1, albumName: 'Huang Wei Long', albumPerson: 'HuangWeiLong', fileName: 'HuangWeiLong_20261102_01.jpg', createdAt: '2026-11-02 09:00:00', visible: 0, locationCountry: 'JP', locationCountryName: 'Japan', locationState: '13', locationStateName: 'Tokyo', locationCity: 'Tokyo', compressedUrl: '' },
+      { id: 11, albumId: 1, albumName: 'Huang Wei Long', albumPerson: 'HuangWeiLong', fileName: 'HuangWeiLong_20261101_01.jpg', createdAt: '2026-11-01 12:00:00', visible: 1, locationCountry: 'CN', locationCountryName: 'China', locationState: 'SH', locationStateName: 'Shanghai', locationCity: 'Shanghai', locationDistrict: '310101', locationDistrictName: '黄浦区', compressedUrl: '' },
+      { id: 12, albumId: 1, albumName: 'Huang Wei Long', albumPerson: 'HuangWeiLong', fileName: 'HuangWeiLong_20261101_02.jpg', createdAt: '2026-11-01 13:00:00', visible: 1, locationCountry: null, locationCountryName: null, locationState: null, locationStateName: null, locationCity: null, locationDistrict: null, locationDistrictName: null, compressedUrl: '' },
+      { id: 13, albumId: 1, albumName: 'Huang Wei Long', albumPerson: 'HuangWeiLong', fileName: 'HuangWeiLong_20261102_01.jpg', createdAt: '2026-11-02 09:00:00', visible: 0, locationCountry: 'JP', locationCountryName: 'Japan', locationState: '13', locationStateName: 'Tokyo', locationCity: 'Tokyo', locationDistrict: null, locationDistrictName: null, compressedUrl: '' },
     ],
   };
   window.__tx = state;
@@ -108,6 +108,8 @@ const INJECT = `
           locationState: body.location.locationState,
           locationStateName: body.location.locationStateName,
           locationCity: body.location.locationCity,
+          locationDistrict: body.location.locationDistrict,
+          locationDistrictName: body.location.locationDistrictName,
         });
         changed = true;
       }
@@ -491,17 +493,17 @@ const section = (t) => console.log(`\n${t}`);
     await sleep(800);
     await evaluate(`(function () {
       const selects = [...document.querySelectorAll('.location-dialog select')];
-      const state = [...selects[1].options].find((o) => o.value);
-      selects[1].value = state.value;
+      selects[1].value = 'SH';
       selects[1].dispatchEvent(new Event('change', { bubbles: true }));
+      selects[2].value = 'Shanghai';
+      selects[2].dispatchEvent(new Event('change', { bubbles: true }));
       return 1;
     })()`);
-    await sleep(200);
+    await sleep(300);
     await evaluate(`(function () {
       const selects = [...document.querySelectorAll('.location-dialog select')];
-      const city = [...selects[2].options].find((o) => o.value);
-      selects[2].value = city.value;
-      selects[2].dispatchEvent(new Event('change', { bubbles: true }));
+      selects[3].value = '310101';
+      selects[3].dispatchEvent(new Event('change', { bubbles: true }));
       return 1;
     })()`);
     await sleep(150);
@@ -510,8 +512,9 @@ const section = (t) => console.log(`\n${t}`);
     const located = await json(`({
       cities: window.__tx.photos.map((p) => p.locationCity),
       countries: window.__tx.photos.map((p) => p.locationCountry),
+      districts: window.__tx.photos.map((p) => p.locationDistrictName),
     })`);
-    check('批量地点写入所有选中照片', located.cities.every(Boolean) && located.countries.every((c) => c === 'CN'), JSON.stringify(located));
+    check('批量地点写入所有选中照片', located.cities.every((c) => c === 'Shanghai') && located.countries.every((c) => c === 'CN') && located.districts.every((d) => d === '黄浦区'), JSON.stringify(located));
     await evaluate(`document.querySelector('.location-dialog__close')?.click()`);
     await sleep(200);
 

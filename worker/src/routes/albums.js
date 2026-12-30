@@ -139,20 +139,24 @@ app.put('/photos/:photoId', requireAccessAuth, async (c) => {
     return c.json({ error: err.message }, 400);
   }
   await db.prepare(
-    `UPDATE photos SET file_name=?, original_key=?, compressed_key=?, sort_order=?, visible=?,
+    `UPDATE photos SET file_name=?, original_key=?, compressed_key=?, sort_order=?, visible=?, mono=?,
        location_country=?, location_country_name=?, location_state=?, location_state_name=?,
-       location_city=?, location_latitude=?, location_longitude=? WHERE id=?`
+       location_city=?, location_district=?, location_district_name=?,
+       location_latitude=?, location_longitude=? WHERE id=?`
   ).bind(
     body.fileName || existing.file_name,
     body.originalKey || existing.original_key,
     body.compressedKey !== undefined ? body.compressedKey : existing.compressed_key,
     body.sortOrder !== undefined ? body.sortOrder : existing.sort_order,
     body.visible !== undefined ? (body.visible ? 1 : 0) : (existing.visible === 0 ? 0 : 1),
+    body.mono !== undefined ? (body.mono ? 1 : 0) : (existing.mono === 1 ? 1 : 0),
     location.country,
     location.countryName,
     location.state,
     location.stateName,
     location.city,
+    location.district,
+    location.districtName,
     location.latitude,
     location.longitude,
     photoId

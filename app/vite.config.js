@@ -20,6 +20,14 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.mp3': 'audio/mpeg',
   '.flac': 'audio/flac',
+  // 首页 3D 板（me/mms）的样式资产：字体/模型/视频都走这个只读中间件，
+  // 不补 MIME 会被回成 application/octet-stream，字体与 <video> 在本地不可靠。
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.glb': 'model/gltf-binary',
+  '.gltf': 'model/gltf+json',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
 };
 
 function serveRepoRootAssets() {

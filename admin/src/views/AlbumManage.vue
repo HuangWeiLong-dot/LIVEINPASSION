@@ -358,6 +358,19 @@ async function toggleVisible(photo) {
   }
 }
 
+// 黑白滤镜开关：0 = 原图彩色，1 = 前台以黑白显示（拼贴 / 地球 / 详情 / 灯箱一致）。
+async function toggleMono(photo) {
+  const next = photo.mono === 1 ? 0 : 1;
+  const prev = photo.mono;
+  photo.mono = next;
+  try {
+    await albumApi.updatePhoto(photo.id, { mono: next });
+  } catch (e) {
+    photo.mono = prev;
+    alert(e.message);
+  }
+}
+
 async function removePhoto(photo) {
   if (!(await askDeleteGuard(photo.fileName))) return;
   try {
@@ -538,7 +551,7 @@ onMounted(loadAlbums);
         <div v-else class="photo-grid" @contextmenu.prevent>
           <div v-for="(p, idx) in photos" :key="p.id"
                class="photo-cell"
-               :class="{ 'is-dragging': dragIndex === idx, 'is-drop-target': dragIndex !== null && dragOverIndex === idx && dragIndex !== idx, 'is-unexposed': p.visible === 0, 'has-location': Boolean(p.locationCity) }"
+               :class="{ 'is-dragging': dragIndex === idx, 'is-drop-target': dragIndex !== null && dragOverIndex === idx && dragIndex !== idx, 'is-unexposed': p.visible === 0, 'is-mono': p.mono === 1, 'has-location': Boolean(p.locationCity) }"
                :data-idx="idx"
                @pointerdown="onCellPointerDown(idx, $event)">
             <img :src="p.compressedUrl || p.originalUrl" :alt="p.fileName" draggable="false"
@@ -551,6 +564,14 @@ onMounted(loadAlbums);
               :aria-label="p.visible === 0 ? 'Show on site' : 'Hide from site'"
               @click="toggleVisible(p)"
             ><AdminIcon :name="p.visible === 0 ? 'eye-off' : 'eye'" :size="13" /></button>
+            <button
+              class="photo-mono"
+              type="button"
+              :aria-pressed="String(p.mono === 1)"
+              :title="p.mono === 1 ? '彩色：恢复原图色彩' : '黑白：前台以黑白显示'"
+              :aria-label="p.mono === 1 ? 'Show original color' : 'Apply black and white filter'"
+              @click="toggleMono(p)"
+            ><AdminIcon name="contrast" :size="13" /></button>
             <span class="photo-name">{{ displayName(p.fileName) }}</span>
             <span class="photo-index">
               {{ padIndex(idx) }}<template v-if="uploadDay(p.createdAt)"> · {{ uploadDay(p.createdAt) }}</template>
@@ -562,7 +583,7 @@ onMounted(loadAlbums);
         </div>
 
         <div v-if="photos.length" class="drag-hint">
-          Drag to reorder (long-press on touch) — eye = show / hide on site · pencil opens the naming dialog (extension fixed) · number & date = photo order / upload day
+          Drag to reorder (long-press on touch) — eye = show / hide on site · contrast = color / black &amp; white · pencil opens the naming dialog (extension fixed) · number &amp; date = photo order / upload day
         </div>
       </section>
     </div>
@@ -1143,6 +1164,36 @@ onMounted(loadAlbums);
   filter: grayscale(1);
 }
 
+/* 黑白开关：与显影钮同在左上区，但错开一行；开启时常显、反色，缩略图即时预览黑白 */
+.photo-mono {
+  position: absolute;
+  left: 0;
+  bottom: 41px;
+  z-index: 3;
+  width: 24px;
+  height: 24px;
+  border: none;
+  background: var(--bg);
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: background-color 0.2s ease, color 0.2s ease, opacity 0.2s ease;
+}
+.photo-cell:hover .photo-mono { opacity: 1; }
+.photo-mono:focus-visible { opacity: 1; }
+.photo-mono:hover { background: var(--text-primary); color: var(--bg); }
+.photo-cell.is-mono .photo-mono {
+  opacity: 1;
+  background: var(--text-primary);
+  color: var(--bg);
+}
+.photo-cell.is-mono img {
+  filter: grayscale(1);
+}
+
 /* 触屏：没有 hover，24px 隐形按钮既点不到也会误触 —— 常显并放大到可点尺寸 */
 @media (hover: none) {
   .photo-remove {
@@ -1178,6 +1229,14 @@ onMounted(loadAlbums);
     background: rgba(0, 0, 0, 0.45);
     color: #fff;
     border-radius: 0 44px 0 0;
+  }
+  .photo-mono {
+    opacity: 1;
+    width: 44px;
+    height: 44px;
+    bottom: 44px;
+    background: rgba(0, 0, 0, 0.45);
+    color: #fff;
   }
   .photo-name { opacity: 1; max-width: calc(100% - 50px); }
   .photo-cell:hover img { transform: none; }

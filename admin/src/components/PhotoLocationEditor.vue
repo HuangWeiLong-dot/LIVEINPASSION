@@ -14,9 +14,11 @@ const bulkMode = computed(() => targets.value.length > 1);
 const countries = ref([]);
 const states = ref([]);
 const cities = ref([]);
+const districtSets = ref({});
 const country = ref('');
 const state = ref('');
 const city = ref('');
+const district = ref('');
 const loading = ref(true);
 const loadingCities = ref(false);
 const saving = ref(false);
@@ -36,6 +38,16 @@ function loadIndex() {
   return indexPromise;
 }
 
+async function loadDistricts(code) {
+  districtSets.value = {};
+  if (!code) return;
+  try {
+    districtSets.value = await fetchJson(`${import.meta.env.BASE_URL}locations/districts/${code}.json`);
+  } catch {
+    districtSets.value = {};
+  }
+}
+
 const countryOptions = computed(() => [...countries.value].sort((a, b) => a[1].localeCompare(b[1])));
 const stateOptions = computed(() => states.value.filter((s) => s[1] === country.value));
 const cityOptions = computed(() => cities.value.filter((c) => !stateOptions.value.length || c[1] === state.value));
@@ -43,13 +55,17 @@ const cityOptions = computed(() => cities.value.filter((c) => !stateOptions.valu
 const selectedCountry = computed(() => countries.value.find((c) => c[0] === country.value));
 const selectedState = computed(() => stateOptions.value.find((s) => s[0] === state.value));
 const selectedCity = computed(() => cities.value.find((c) => c[0] === city.value && (!stateOptions.value.length || c[1] === state.value)));
-const preview = computed(() => [city.value, selectedState.value?.[2], selectedCountry.value?.[1]].filter(Boolean).join(' · '));
+const districtOptions = computed(() => districtSets.value[`${state.value}:${city.value}`] || []);
+const selectedDistrict = computed(() => districtOptions.value.find((d) => d[0] === district.value));
+const preview = computed(() => [selectedDistrict.value?.[1], city.value, selectedState.value?.[2], selectedCountry.value?.[1]].filter(Boolean).join(' · '));
 
 watch(country, async (code) => {
   if (restoring) return;
   state.value = '';
   city.value = '';
+  district.value = '';
   cities.value = [];
+  await loadDistricts(code);
   if (!code) return;
   loadingCities.value = true;
   error.value = '';
@@ -66,6 +82,10 @@ watch(stateOptions, (list) => {
   if (state.value && !list.some((s) => s[0] === state.value)) state.value = '';
 });
 
+watch(city, () => {
+  if (!restoring) district.value = '';
+});
+
 async function open() {
   loading.value = true;
   error.value = '';
@@ -75,6 +95,7 @@ async function open() {
     states.value = index.states;
     restoring = true;
     country.value = primaryPhoto.value.locationCountry || '';
+    await loadDistricts(country.value);
     if (country.value) {
       loadingCities.value = true;
       try {
@@ -87,6 +108,7 @@ async function open() {
     }
     state.value = primaryPhoto.value.locationState || '';
     city.value = primaryPhoto.value.locationCity || '';
+    district.value = primaryPhoto.value.locationDistrict || '';
     await nextTick();
     restoring = false;
   } catch (err) {
@@ -99,14 +121,15 @@ async function open() {
 }
 
 async function save() {
-  if (!country.value || !city.value || (stateOptions.value.length && !state.value) || saving.value) return;
+  if (!country.value || !city.value || (stateOptions.value.length && !state.value) || (districtOptions.value.length && !district.value) || saving.value) return;
   saving.value = true;
   error.value = '';
   const c = selectedCountry.value;
   const s = selectedState.value;
   const point = selectedCity.value;
-  if (!c || !point || (stateOptions.value.length && !s)) {
-    error.value = 'Choose a country, state and city';
+  const area = selectedDistrict.value;
+  if (!c || !point || (stateOptions.value.length && !s) || (districtOptions.value.length && !area)) {
+    error.value = 'Choose a country, state, city and district';
     saving.value = false;
     return;
   }
@@ -116,6 +139,8 @@ async function save() {
     locationState: s?.[0] || null,
     locationStateName: s?.[2] || null,
     locationCity: point[0],
+    locationDistrict: area?.[0] || null,
+    locationDistrictName: area?.[1] || null,
     locationLatitude: point[2],
     locationLongitude: point[3],
   };
@@ -138,6 +163,7 @@ async function clear() {
   const cleared = {
     locationCountry: null, locationCountryName: null,
     locationState: null, locationStateName: null, locationCity: null,
+    locationDistrict: null, locationDistrictName: null,
     locationLatitude: null, locationLongitude: null,
   };
   try {
@@ -174,7 +200,7 @@ onMounted(open);
         <div class="location-dialog__body">
           <img class="location-dialog__thumb" :src="primaryPhoto.compressedUrl || primaryPhoto.originalUrl" :alt="primaryPhoto.fileName">
           <div class="location-dialog__fields">
-            <p class="location-dialog__hint">Country → state / province → city. The city coordinate places this frame on the photography atlas.</p>
+            <p class="location-dialog__hint">Country → state / province → city → district / region. The city coordinate places this frame on the photography atlas.</p>
             <label class="location-dialog__label">01 / Country
               <select v-model="country" :disabled="loading || saving">
                 <option value="">Select country</option>
@@ -193,13 +219,19 @@ onMounted(open);
                 <option v-for="c in cityOptions" :key="`${c[1]}-${c[0]}`" :value="c[0]">{{ c[0] }}</option>
               </select>
             </label>
+            <label class="location-dialog__label">04 / District or region
+              <select v-model="district" :disabled="!city || loadingCities || saving">
+                <option value="">{{ loadingCities ? 'Loading…' : districtOptions.length ? 'Select district / region' : 'Not applicable' }}</option>
+                <option v-for="d in districtOptions" :key="d[0]" :value="d[0]">{{ d[1] }}</option>
+              </select>
+            </label>
             <p class="location-dialog__preview">{{ preview || 'No location selected' }}</p>
             <p v-if="error" class="location-dialog__error">{{ error }}</p>
           </div>
         </div>
         <footer class="location-dialog__actions">
           <button type="button" class="btn btn-secondary" :disabled="saving || !targets.some((photo) => photo.locationCountry)" @click="clear">Clear location</button>
-          <button type="button" class="btn btn-primary" :disabled="saving || !country || (stateOptions.length && !state) || !city" @click="save">{{ saving ? 'Saving…' : 'Save location' }}</button>
+          <button type="button" class="btn btn-primary" :disabled="saving || !country || (stateOptions.length && !state) || !city || (districtOptions.length && !district)" @click="save">{{ saving ? 'Saving…' : 'Save location' }}</button>
         </footer>
       </div>
     </div>

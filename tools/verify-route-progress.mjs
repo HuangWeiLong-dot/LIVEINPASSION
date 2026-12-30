@@ -323,7 +323,7 @@ const consoleErrors = [];
     // ── 5. 无图片路由：条子退化成导航指示器，也要出现并收尾 ──────────────
     console.log('\n无图页面:');
     await openMenu();
-    await evaluate(`document.querySelector('.nav-curtain a[href="/projection"], a[href="/projection"]').click()`);
+    await evaluate(`document.querySelector('.nav-curtain a[href="/life"], a[href="/life"]').click()`);
     const noAssetSamples = [];
     for (let i = 0; i < 55; i++) {
       try { noAssetSamples.push(await evaluate(SNAPSHOT)); } catch {}

@@ -1,7 +1,7 @@
 // 鼠标拖迹（参照 oumahi.art 首页的 nav-cursor-canvas）。
 //
 // 画法：
-//   · 指针位置不是硬跟，而是每帧朝目标缓动 35%，拖迹本身因此带一点"甩"；
+//   · 指针位置按经过时间缓动（60fps 时约 35%），不同刷新率下拖迹手感一致；
 //   · 沿这条缓动后的路径，每走 6px 记一个点，整条折线最多保留 1500px；
 //   · 每条线段按它在路径上的位置渐隐（头 50% 不透明度 → 尾 0）；
 //   · 只画自由曲线。早先照参考站做了个"直角折线"模式（隔 30px 记点、中间补横竖拐点，
@@ -29,6 +29,7 @@ export function createCursorTrail(canvas, { getInk = () => '0, 0, 0', length = 1
   let hasPointer = false;
   let raf = 0;
   let started = false;
+  let lastFrameAt = 0;
 
   function resize() {
     if (!canvas || !ctx) return;
@@ -109,7 +110,7 @@ export function createCursorTrail(canvas, { getInk = () => '0, 0, 0', length = 1
     raf = requestAnimationFrame(frame);
   }
 
-  function frame() {
+  function frame(now) {
     raf = 0;
     if (!started) return;
 
@@ -118,10 +119,13 @@ export function createCursorTrail(canvas, { getInk = () => '0, 0, 0', length = 1
       const dx = targetX - followX;
       const dy = targetY - followY;
       moving = Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5;
-      followX += dx * EASE;
-      followY += dy * EASE;
+      const dt = lastFrameAt ? Math.min(64, now - lastFrameAt) : 1000 / 60;
+      const follow = 1 - Math.pow(1 - EASE, dt / (1000 / 60));
+      followX += dx * follow;
+      followY += dy * follow;
       recordPoint();
     }
+    lastFrameAt = now;
     drawTrail();
     // 追到位就停帧：画面已经静止，继续空转只会白烧 CPU
     if (moving) schedule();
@@ -135,6 +139,7 @@ export function createCursorTrail(canvas, { getInk = () => '0, 0, 0', length = 1
       followY = event.clientY;
       points = [];
       lastRecorded = null;
+      lastFrameAt = 0;
       hasPointer = true;
     }
     targetX = event.clientX;
@@ -146,6 +151,7 @@ export function createCursorTrail(canvas, { getInk = () => '0, 0, 0', length = 1
     hasPointer = false;
     points = [];
     lastRecorded = null;
+    lastFrameAt = 0;
     if (ctx) ctx.clearRect(0, 0, w, h);
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
@@ -159,6 +165,7 @@ export function createCursorTrail(canvas, { getInk = () => '0, 0, 0', length = 1
     targetY = event.clientY;
     points = [];
     lastRecorded = null;
+    lastFrameAt = 0;
     hasPointer = true;
   }
 

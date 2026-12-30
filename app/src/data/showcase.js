@@ -6,7 +6,7 @@
 import content from './content/showcase.json';
 
 const raw = content && typeof content === 'object' ? content : {};
-const selected = Array.isArray(raw.selected) ? raw.selected : [];
+const selected = (Array.isArray(raw.selected) ? raw.selected : []).filter((item) => item.kind !== 'film');
 
 export const showcaseData = {
   latestEcho: raw.latestEcho || null,

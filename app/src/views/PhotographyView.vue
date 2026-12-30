@@ -117,11 +117,14 @@ function albumPhotos(album) {
       date: uploadDate(p.createdAt) || photoDate(p.filename),
       name: photoName(p.filename),
       index: i,
+      mono: p.mono === 1 || p.mono === true ? 1 : 0,
       locationCountry: p.locationCountry || '',
       locationCountryName: p.locationCountryName || '',
       locationState: p.locationState || '',
       locationStateName: p.locationStateName || '',
       locationCity: p.locationCity || '',
+      locationDistrict: p.locationDistrict || '',
+      locationDistrictName: p.locationDistrictName || '',
       locationLatitude: p.locationLatitude,
       locationLongitude: p.locationLongitude,
     })));
@@ -576,7 +579,7 @@ function buildPattern() {
   for (const a of albums.value) {
     const person = albumPerson(a);
     for (const p of albumPhotos(a)) {
-      tiles.push({ src: p.src, person, index: p.index, slug: `${person}::${p.index}` });
+      tiles.push({ src: p.src, person, index: p.index, slug: `${person}::${p.index}`, mono: p.mono });
     }
   }
   if (!tiles.length) return false;
@@ -1234,6 +1237,7 @@ async function openAlbumFlight(person, index, rect) {
       rect,
       naturalWidth: knownSize?.width || 0,
       naturalHeight: knownSize?.height || 0,
+      mono: Boolean(photoEntry.mono),
     });
     if (flightStarted) {
       const size = await decodeCoverFlight();
@@ -1613,8 +1617,8 @@ function onStageClick() {
 function openInLightbox() {
   const p = photo.value;
   if (!p) return;
-  const list = detailPhotos.value.map(({ filename, src, fullSrc, date, name }) => ({
-    filename, src, fullSrc, date, name,
+  const list = detailPhotos.value.map(({ filename, src, fullSrc, date, name, mono }) => ({
+    filename, src, fullSrc, date, name, mono,
   }));
   const el = stageImgEl.value;
   const r = el?.getBoundingClientRect?.();
@@ -1772,6 +1776,7 @@ async function startExitFlight() {
     src,
     slug,
     mode: 'exit',
+    mono: Boolean(photoEntry.mono),
     rect: { left: r.left, top: r.top, width: r.width, height: r.height },
   });
   if (!started) return false;
@@ -2028,6 +2033,7 @@ const counterText = computed(() =>
             <span class="ph-card__frame">
               <img
                 class="ph-card__img"
+                :class="{ 'is-mono': t.mono === 1 }"
                 :src="t.src"
                 :alt="`${t.name} — photograph ${t.index + 1}`"
                 decoding="async"
@@ -2090,6 +2096,7 @@ const counterText = computed(() =>
           <img
             :ref="(el) => { if (el && c.cur) stageImgEl = el; }"
             class="ph-photo"
+            :class="{ 'is-mono': (photoCache.get(c.person) || [])[c.index]?.mono === 1 }"
             :src="stageSrc(c)"
             :style="photoStyle(c.person, c.index)"
             :width="photoSize(c.person, c.index)?.width"
@@ -2161,6 +2168,13 @@ const counterText = computed(() =>
       </div>
     </section>
   </main>
+
+  <!-- 整页电影噪点：覆盖拼贴、地球地图、详情和地球交接的那张照片；
+       Teleport 到 body、z-index 60，压在页面之上但低于固定头部（100），
+       所以导航幕布 / 顶部胶囊永远不会被噪点或照片盖住。 -->
+  <Teleport to="body">
+    <div v-if="pageActive" class="ph-film-grain" aria-hidden="true"></div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -2360,6 +2374,11 @@ const counterText = computed(() =>
   transition: transform 0.6s var(--ease-glide, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
+.ph-card__img.is-mono,
+.ph-photo.is-mono {
+  filter: grayscale(1);
+}
+
 .ph-card__img--pending {
   opacity: 0;
 }
@@ -2537,6 +2556,40 @@ body.ph-immersive .author-tower {
   opacity: 0 !important;
   pointer-events: none !important;
   transition: opacity 0.6s ease;
+}
+
+/* 整页胶片颗粒：细颗粒贴图按 steps 抖动，不逐帧重画全屏像素。
+   用 overlay 混合让明暗两端都吃到颗粒，不把照片整体压暗。 */
+.ph-film-grain {
+  position: fixed;
+  inset: -64px;
+  z-index: 60;
+  pointer-events: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23g)'/%3E%3C/svg%3E");
+  background-size: 180px 180px;
+  mix-blend-mode: overlay;
+  opacity: 0.2;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ph-film-grain { animation: ph-grain-shift 0.65s steps(1) infinite; }
+}
+
+@keyframes ph-grain-shift {
+  0% { transform: translate(0, 0); }
+  11% { transform: translate(-37px, 19px); }
+  22% { transform: translate(47px, -23px); }
+  33% { transform: translate(-12px, -56px); }
+  44% { transform: translate(31px, 38px); }
+  55% { transform: translate(-58px, -17px); }
+  66% { transform: translate(15px, -41px); }
+  77% { transform: translate(-22px, 54px); }
+  88% { transform: translate(56px, 7px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ph-film-grain { animation: none; }
 }
 
 /* 暗房里点封面飞向详情时，飞行层是 Teleport 到 body 的，页面自己的 filter 够不到它 */

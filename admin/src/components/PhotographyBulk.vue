@@ -154,7 +154,7 @@ async function applyRename() {
 }
 
 function locationLabel(photo) {
-  return [photo.locationCity, photo.locationStateName, photo.locationCountryName].filter(Boolean).join(' · ');
+  return [photo.locationDistrictName, photo.locationCity, photo.locationStateName, photo.locationCountryName].filter(Boolean).join(' · ');
 }
 
 onMounted(load);

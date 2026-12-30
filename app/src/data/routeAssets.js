@@ -102,7 +102,7 @@ function meGalleryMonth() {
 /**
  * 目标路由首屏会请求的图片地址。
  *
- * 没有图片的页面（LIFE / ME / ORGANIZATION / PROJECTION 标题卡）返回空数组，
+ * 没有图片的页面（LIFE / ME / ORGANIZATION）返回空数组，
  * 进度条会退化成"导航正在发生"的指示器 —— 这些页面的数据/画布在挂载后才开始，
  * 构建期无从得知，硬列清单反而会预取到错误的 URL。
  *
@@ -164,7 +164,6 @@ export function routeAssets(to) {
     }
 
     // home 的随机画廊要等组件挂载才知道抽了哪 12 张；LIFE 等页面没有图片；
-    // PROJECTION 只有 134 MB 的片子，绝不能预取。
     default:
       return [];
   }

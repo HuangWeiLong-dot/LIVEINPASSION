@@ -19,11 +19,19 @@ function echoPhoto(category) {
   return hit?.image?.src || null;
 }
 
-function echoesOf(category, excludeSlug, n = 3) {
+export function shuffled(items) {
+  const result = [...items];
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
+}
+
+function echoesOf(category, excludeSlug) {
   return blogPosts
     .filter((p) => String(p.category || '').toUpperCase() === category
-      && p.slug !== excludeSlug && p.image && p.image.src)
-    .slice(0, n);
+      && p.slug !== excludeSlug && p.image && p.image.src);
 }
 function totalOf(category) {
   return blogPosts.filter((p) => String(p.category || '').toUpperCase() === category).length;
@@ -66,12 +74,12 @@ export const PERSONAS = [
   },
 ].map((p) => ({
   ...p,
-  echoes: echoesOf(p.category, p.fragment, 3),
+  echoes: echoesOf(p.category, p.fragment),
   total: totalOf(p.category),
 }));
 
 // ── 证据：每张人格周围钉着它的三篇 echo ─────────────────────────────────────
-export const CLUES = PERSONAS.flatMap((p) => p.echoes.map((e, i) => {
+export const makeClues = () => PERSONAS.flatMap((p) => shuffled(p.echoes).slice(0, 3).map((e, i) => {
   const spot = p.clueSpots[i] || p.clueSpots[p.clueSpots.length - 1];
   return {
     id: `${p.id}-${i}`,
@@ -127,15 +135,6 @@ export const PAGE_FILES = [
       { title: 'IDEALIST', to: '/echoes?cat=IDEALIST', img: echoPhoto('IDEALIST') },
       { title: 'ADVOCATE', to: '/echoes?cat=ADVOCATE', img: echoPhoto('ADVOCATE') },
       { title: 'OBSERVER', to: '/echoes?cat=OBSERVER', img: echoPhoto('OBSERVER') },
-    ],
-  },
-  {
-    node: 'file-film', index: '03', title: 'FILM', eyebrow: 'PROJECTION',
-    description: 'Moving image work. Screenings, shorts and field notes from the dark.',
-    to: '/projection',
-    children: [
-      { title: 'THE PROJECTION', to: '/projection' },
-      { title: '77.5 SEC / 16:9', to: null, description: 'Runtime and format of the single take.' },
     ],
   },
   {

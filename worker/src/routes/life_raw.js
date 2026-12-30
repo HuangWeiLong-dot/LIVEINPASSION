@@ -5,8 +5,9 @@
 //   GET  /api/life/raw/:kind/:id    单篇：journal 返回渲染后的 HTML + 原文；
 //                                   其余 kind 返回解析后的 JSON
 //
-// 存储用 R2（不是 D1）：一天的事件 JSON 约 30–50 KB，日记/问答也不大，
-// 但 R2 没有 D1 行大小与 SQL 长度限制，归档增长更稳。
+// 存储用 R2（不是 D1）：R2 没有 D1 行大小与 SQL 长度限制，归档增长更稳。
+// 一天不一定小 —— 通知密集的日子（2026-11-26 实测 3 万条通知）单份
+// events 就有 6.3 MB，所以下面的上限按「全量归档」而不是「典型一天」来定。
 //
 // 公开边界由上游 publish_life_raw.py 负责：它只遮盖 URL 里像 token/state/code
 // 的 query 值和 sk-/ghp_ 这类 key，日记、随手记、坐标、窗口标题、URL 路径全部保留。
@@ -32,8 +33,10 @@ const KINDS = new Set([
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const WEEK_RE = /^\d{4}-W\d{2}$/;
 const VAULT_ID_RE = /^[a-z0-9][a-z0-9-]{0,79}$/;
-const MAX_BODY_BYTES = 12 * 1024 * 1024;
-const MAX_DOC_BYTES = 4 * 1024 * 1024;
+// 请求体按单份的 2 倍留余量：客户端用 json= 发，非 ASCII 会被转义成
+// \uXXXX（3 字节变 6 字节），一批塞得越满、放大得越多。
+const MAX_BODY_BYTES = 32 * 1024 * 1024;
+const MAX_DOC_BYTES = 16 * 1024 * 1024;
 const MAX_DOCS = 200;
 const MAX_INDEX_PER_KIND = 365;
 

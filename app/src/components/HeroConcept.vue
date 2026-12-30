@@ -23,7 +23,7 @@
 //     ⚠ 它**不再**挂 view-transition-name —— 理由见下面"样式绑定"那段。
 //   - 投影公式只有一份：相机在 (0,0,NEAR) 看向 -Z，屏幕偏移 = 世界坐标 ×
 //     focal / (NEAR - z)。组件用 project() 摆 DOM，着色器里是同一套。
-import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import gsap from 'gsap';
 import { blogBySlug, blogPosts } from '../data/blogPosts.js';
@@ -194,7 +194,7 @@ const SUBJECT_SOLID_HOLD = 0.5;
 const SUBJECT_DISSOLVE_S = 1.6;    // 进度超过这里算"已成图"，开始淡入真实照片
 const SPREAD = 0.45;          // 每个粒子的起飞延迟跨度
 const DRAG_SLOP = 6;          // 超过这么多像素才算拖动，否则当成点击
-const IDLE_INTERVAL = 1000 / 24; // 静止飘动的帧间隔
+const IDLE_INTERVAL = 1000 / 60; // 静止飘动至少保持 60fps；交互期间随主循环满帧
 
 // 主体粒子和四条流的互相影响（只作用在主体的粒子层上）
 const LINK = { reach: 0.62, pull: 7, push: 34 };
@@ -238,7 +238,9 @@ const grainCanvas = ref(null);
 const trailCanvas = ref(null);
 let cursorTrail = null;
 
-const groups = ref([]);
+// progress / target 在动画中逐帧变化，但模板只需追踪组列表本身；
+// 浅引用避免每帧把整组动画状态送进 Vue 的响应式更新队列。
+const groups = shallowRef([]);
 const assembledSet = ref({});
 const forcedAssembled = ref(null);
 let subjectParticles = null;
@@ -415,7 +417,6 @@ function updateScene(now) {
   if (!scene3d) return;
   const stage = stageEl.value;
   if (!stage) return;
-  const sb = stage.getBoundingClientRect();
   const dt = Math.min(64, now - (lastSceneT || now));
   lastSceneT = now;
 
@@ -443,9 +444,12 @@ function updateScene(now) {
   // DOM：用同一个投影摆位。transform 落在合成层，不触发布局。
   for (let i = 0; i < groups.value.length; i++) {
     const g = groups.value[i];
-    if (!g?.el) continue;
     const w = world[i];
     const pr = scene3d.project(w.x, w.y, w.z);
+    const head = grainHeads[i] || (grainHeads[i] = { x: 0, y: 0 });
+    head.x = grainStageOffset.x + pr.x;
+    head.y = grainStageOffset.y + pr.y;
+    if (!g?.el) continue;
     g.el.style.transform =
       `translate(-50%, -50%) translate(${pr.x}px, ${pr.y}px) scale(${pr.scale.toFixed(4)})`;
   }
@@ -937,6 +941,8 @@ let sphereLastT = 0;
 
 // ── 主体：位置（画布坐标 + 舞台坐标）、水波纹、粒子层 ────────────────────
 const subjectBox = { cx: 0, cy: 0, hw: 0, hh: 0, sx: 0, sy: 0 };
+const grainHeads = [];
+const grainStageOffset = { x: 0, y: 0 };
 
 function readSubject() {
   const el = subjectEl.value;
@@ -966,6 +972,13 @@ function layoutGrain() {
   subjectParticles.dpr = dpr;
   subjectParticles.w = w;
   subjectParticles.h = h;
+  const stage = stageEl.value;
+  if (stage) {
+    const stageRect = stage.getBoundingClientRect();
+    const canvasRect = canvas.getBoundingClientRect();
+    grainStageOffset.x = stageRect.left + stageRect.width / 2 - canvasRect.left;
+    grainStageOffset.y = stageRect.top + stageRect.height / 2 - canvasRect.top;
+  }
 }
 
 // 主体的粒子层：散着的时候飘，鼠标附近锁到准确位置并变实；叠一层旗帜波纹。
@@ -987,12 +1000,15 @@ function drawGrain(now, packed) {
   const size = 1.85;
 
   // 四条流末端在这块画布坐标系里的位置 —— 主体的粒子要对它们起反应
-  const gbox = grainCanvas.value?.getBoundingClientRect();
-  const heads = [];
-  if (gbox) {
-    for (const el of groupEls) {
-      const r = el.getBoundingClientRect();
-      heads.push({ x: r.left - gbox.left + r.width / 2, y: r.top - gbox.top + r.height / 2 });
+  let heads = grainHeads;
+  if (!scene3d) {
+    const gbox = grainCanvas.value?.getBoundingClientRect();
+    heads = [];
+    if (gbox) {
+      for (const el of groupEls) {
+        const r = el.getBoundingClientRect();
+        heads.push({ x: r.left - gbox.left + r.width / 2, y: r.top - gbox.top + r.height / 2 });
+      }
     }
   }
   const reach = sp.w * LINK.reach;
@@ -1143,11 +1159,12 @@ watch(intro, (v) => {
 
 // ── 动画驱动 ────────────────────────────────────────────────────────────
 let masterRaf = 0;
+let homeActive = true;
 const heroVisible = ref(true);
 const groupEls = [];
 
 function paused() {
-  return document.hidden || !heroVisible.value;
+  return !homeActive || document.hidden || !heroVisible.value;
 }
 
 /**
@@ -1158,7 +1175,7 @@ function paused() {
  */
 function ensureTicking(force = false) {
   if (force) heroVisible.value = true;
-  if (!masterRaf && !document.hidden && (force || heroVisible.value)) {
+  if (homeActive && !masterRaf && !document.hidden && (force || heroVisible.value)) {
     masterRaf = requestAnimationFrame(tick);
   }
 }
@@ -1784,8 +1801,6 @@ onMounted(async () => {
     subjectParticles = null;
   }
 
-  if (!reducedMotion.value) ensureTicking();
-
   setupRipple();
 
   // 触屏没有 hover：滚到哪一条就把它重组好。只进不出，免得上下动一下就反复收散。
@@ -1854,6 +1869,7 @@ watch(isDark, async (dark) => {
 });
 
 onActivated(() => {
+  homeActive = true;
   forcedAssembled.value = null;
   // 从别的页面回到首页：拖迹的 canvas 是挂在 body 上的，离开时已经 stop 了，
   // 这里按当前指针模式重新接上。
@@ -1875,6 +1891,7 @@ onActivated(() => {
   // 再把可见性和循环重新点起来。
   // 等两帧：keep-alive 把节点插回文档之后布局才算完，量早了全是 0。
   requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (!homeActive) return;
     relayout();
     heroVisible.value = true;
     // 每张封面重新校验 src / 可见性（防 keep-alive 重插时节点被重渲）
@@ -1893,6 +1910,9 @@ onActivated(() => {
 // 方块从那一刻起在**每一页**都停在放大态（实测）。这里当场放下。
 // （全局组件每帧也会自检一遍兜底，见 composables/useBlockCursor.js。）
 onDeactivated(() => {
+  homeActive = false;
+  if (masterRaf) cancelAnimationFrame(masterRaf);
+  masterRaf = 0;
   clearBlockCursorHot();
   // 拖迹只在首页画：离开时把 canvas 清空、监听摘掉，别在别的页面留一条线。
   cursorTrail?.stop();

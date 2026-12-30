@@ -95,6 +95,7 @@ precision highp float;
 precision highp sampler2DArray;
 uniform sampler2DArray uLayers;
 uniform float uAlpha[${MAX_LAYERS}];
+uniform float uMono[${MAX_LAYERS}];
 in vec2 vUv;
 flat in int vLayer;
 flat in float vFilter;
@@ -104,7 +105,11 @@ out vec4 color;
 void main() {
   float alpha = vLayer < ${MAX_LAYERS} ? uAlpha[vLayer] * vFilter * vGather : 0.0;
   if (alpha <= 0.0) discard;
-  color = vec4(texture(uLayers, vec3(vUv, float(vLayer))).rgb, alpha);
+  vec3 c = texture(uLayers, vec3(vUv, float(vLayer))).rgb;
+  // CMS 的黑白开关：按图层逐张应用，不影响同屏其它彩色照片
+  float grey = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = mix(c, vec3(grey), uMono[vLayer]);
+  color = vec4(c, alpha);
 }
 `;
 
@@ -190,6 +195,7 @@ class Renderer {
   layers = null; layerWidth = 0; layerHeight = 0; layerDepth = 0; mipmapsDirty = false; mipmapped = false;
   patternMap; patternColumns = 1; patternRows = 1;
   alphas = new Float32Array(MAX_LAYERS);
+  monos = new Float32Array(MAX_LAYERS);
   lensProgram; lensUniforms; lensVao;
   patchTexture = null; patchWidth = 0; patchHeight = 0;
   staging = null;
@@ -206,7 +212,7 @@ class Renderer {
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
 
     this.gridProgram = makeProgram(gl, VS_GRID, FS_GRID);
-    this.gridUniforms = uniforms(gl, this.gridProgram, ['uViewport', 'uDpr', 'uOrigin', 'uPitch', 'uTile', 'uZoom', 'uSlotsX', 'uOffset', 'uPattern', 'uPatternMap', 'uLayers', 'uAlpha', 'uFirst', 'uFilterMode', 'uFilterTime', 'uFilterSeed', 'uFilterTiming', 'uGather', 'uFocusCell']);
+    this.gridUniforms = uniforms(gl, this.gridProgram, ['uViewport', 'uDpr', 'uOrigin', 'uPitch', 'uTile', 'uZoom', 'uSlotsX', 'uOffset', 'uPattern', 'uPatternMap', 'uLayers', 'uAlpha', 'uMono', 'uFirst', 'uFilterMode', 'uFilterTime', 'uFilterSeed', 'uFilterTiming', 'uGather', 'uFocusCell']);
     this.gridVao = gl.createVertexArray();
     gl.bindVertexArray(this.gridVao);
     const corner = gl.createBuffer();
@@ -271,6 +277,7 @@ class Renderer {
     this.mipmapped = false;
     this.setMipmapped(false);
     this.alphas.fill(0);
+    this.monos.fill(0);
     return true;
   }
 
@@ -315,6 +322,7 @@ class Renderer {
   }
 
   setAlpha(index, v) { if (index < MAX_LAYERS) this.alphas[index] = v; }
+  setMono(index, v) { if (index < MAX_LAYERS) this.monos[index] = v ? 1 : 0; }
 
   drawGrid(o) {
     const gl = this.gl, u = this.gridUniforms;
@@ -341,6 +349,7 @@ class Renderer {
     gl.uniform2i(u.uOffset, o.offsetColumn, o.offsetRow);
     gl.uniform2i(u.uPattern, this.patternColumns, this.patternRows);
     gl.uniform1fv(u.uAlpha, this.alphas);
+    gl.uniform1fv(u.uMono, this.monos);
     gl.uniform2i(u.uFirst, o.firstColumn, o.firstRow);
     const f = o.filter;
     gl.uniform1i(u.uFilterMode, f?.mode ?? 0);
@@ -699,10 +708,12 @@ class Engine {
     if (!renderer || !pattern || !pattern.cells.length || !this.layout.tileW) return;
     this.cellEntries = pattern.cells.map((cell) => {
       if (!cell.src) return null;
-      let entry = this.textures.get(cell.src);
+      // 同一张图可能在不同格子设了不同黑白开关，纹理槽要按 (src, mono) 分开缓存
+      const key = `${cell.src}|${cell.mono ? 1 : 0}`;
+      let entry = this.textures.get(key);
       if (!entry) {
-        entry = { src: cell.src, layer: -1, loaded: 0, alpha: 0, requested: false, distance: Infinity, disposed: false };
-        this.textures.set(cell.src, entry);
+        entry = { src: cell.src, mono: cell.mono ? 1 : 0, layer: -1, loaded: 0, alpha: 0, requested: false, distance: Infinity, disposed: false };
+        this.textures.set(key, entry);
       }
       return entry;
     });
@@ -722,6 +733,7 @@ class Engine {
       for (const entry of this.textures.values()) layer = Math.max(layer, entry.layer + 1);
       for (const entry of this.textures.values()) if (entry.layer < 0) entry.layer = layer++;
     }
+    for (const entry of this.textures.values()) renderer.setMono(entry.layer, entry.mono);
     const map = new Uint8Array(pattern.columns * pattern.rows).fill(EMPTY_LAYER);
     this.cellEntries.forEach((entry, i) => { if (entry) map[i] = entry.layer; });
     renderer.setPattern(pattern.columns, pattern.rows, map);

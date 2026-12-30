@@ -1104,7 +1104,6 @@ onBeforeUnmount(() => {
    会压在海报正下方，进片之后更会直接盖在画面上。片子只有呼吸声，也不该有歌。 */
 :global(html.projection-page .author-tower),
 :global(html.projection-page .music-player),
-:global(html.projection-page .now-playing),
 :global(html.projection-page .player-overlay) {
   opacity: 0 !important;
   pointer-events: none !important;

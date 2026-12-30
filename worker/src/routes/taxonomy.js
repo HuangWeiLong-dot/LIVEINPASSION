@@ -293,7 +293,7 @@ app.put('/photography', requireAccessAuth, async (c) => {
     let location;
     try {
       location = body.clearLocation
-        ? { country: null, countryName: null, state: null, stateName: null, city: null, latitude: null, longitude: null }
+        ? { country: null, countryName: null, state: null, stateName: null, city: null, district: null, districtName: null, latitude: null, longitude: null }
         : photoLocation(body.location || {});
     } catch (err) {
       return c.json({ error: err.message }, 400);
@@ -334,8 +334,8 @@ app.put('/photography', requireAccessAuth, async (c) => {
     const values = [];
     if (hasVisible) { fields.push('visible=?'); values.push(body.visible); }
     if (item.location) {
-      fields.push('location_country=?', 'location_country_name=?', 'location_state=?', 'location_state_name=?', 'location_city=?', 'location_latitude=?', 'location_longitude=?');
-      values.push(item.location.country, item.location.countryName, item.location.state, item.location.stateName, item.location.city, item.location.latitude, item.location.longitude);
+      fields.push('location_country=?', 'location_country_name=?', 'location_state=?', 'location_state_name=?', 'location_city=?', 'location_district=?', 'location_district_name=?', 'location_latitude=?', 'location_longitude=?');
+      values.push(item.location.country, item.location.countryName, item.location.state, item.location.stateName, item.location.city, item.location.district, item.location.districtName, item.location.latitude, item.location.longitude);
     }
     if (item.fileName) { fields.push('file_name=?'); values.push(item.fileName); }
     if (!fields.length) return null;

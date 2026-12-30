@@ -312,13 +312,25 @@ function drawPhoto(ctx, img, x, y, w, h) {
   ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
 }
 
-function paintCard(canvasEl, texture, img) {
+function paintCard(canvasEl, texture, img, mono = false) {
   const W = canvasEl.width;
   const H = canvasEl.height;
   const ctx = canvasEl.getContext('2d');
   ctx.clearRect(0, 0, W, H);
   // 地图上的封面就是照片本身，不再套相纸白边；和回墙时的墙图块保持同一张画面。
   drawPhoto(ctx, img, 0, 0, W, H);
+  // CMS 的黑白开关在地球封面里同样生效：逐像素转亮度，不依赖 2D canvas 的 filter 支持。
+  if (mono) {
+    try {
+      const frame = ctx.getImageData(0, 0, W, H);
+      const d = frame.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const grey = d[i] * 0.2126 + d[i + 1] * 0.7152 + d[i + 2] * 0.0722;
+        d[i] = d[i + 1] = d[i + 2] = grey;
+      }
+      ctx.putImageData(frame, 0, 0);
+    } catch { /* 跨域纹理时忽略，保留原色 */ }
+  }
   texture.needsUpdate = true;
 }
 
@@ -365,7 +377,7 @@ function loadCover(canvasEl, texture, photo, mesh, generation, done) {
   img.decoding = 'async';
   img.onload = () => {
     if (disposed || generation !== markerGeneration || mesh.parent !== scene) return;
-    paintCard(canvasEl, texture, img);
+    paintCard(canvasEl, texture, img, Boolean(photo?.mono));
     done?.();
     if (props.active) ensureLoop();
   };
@@ -628,6 +640,7 @@ function showSharedPhoto(photo, rect, targetRect) {
   sharedPhotoTween?.kill();
   sharedPhotoTween = null;
   if (img.getAttribute('src') !== photo.src) img.src = photo.src;
+  img.classList.toggle('is-mono', Boolean(photo.mono));
   img.style.transition = 'none';
   img.style.display = 'block';
   img.style.left = `${rect.left}px`;
@@ -1077,17 +1090,23 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* 墙→地球交接的那张照片 Teleport 到 body：必须高于页面内容（.page 为 1）、
+   低于固定头部与导航幕布（#header 为 100）——之前用 94000 会压在 MENU 大字上。 */
 .ph-shared-photo {
   position: fixed;
   left: 0;
   top: 0;
-  z-index: 94000;
+  z-index: 50;
   display: none;
   object-fit: cover;
   pointer-events: none;
   user-select: none;
   -webkit-user-drag: none;
   will-change: left, top, width, height, opacity;
+}
+
+.ph-shared-photo.is-mono {
+  filter: grayscale(1);
 }
 
 .ph-atlas {
