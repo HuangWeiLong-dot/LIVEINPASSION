@@ -23,7 +23,7 @@ import PhotographyMap from '../components/PhotographyMap.vue';
 import { buildPhotoPattern } from '../data/photoPattern.js';
 import { photoDate, photoName, uploadDate } from '../data/photoUtils.js';
 import { useLightbox } from '../composables/useLightbox.js';
-import { skipNextPageTransition, registerPageAnchor } from '../composables/usePageTransition.js';
+import { skipNextPageTransition, registerPageAnchor, sharedFlight } from '../composables/usePageTransition.js';
 import { clearBlockCursorHot, setBlockCursorHot } from '../composables/useBlockCursor.js';
 import { useBrandOverlay } from '../composables/useBrandOverlay.js';
 import {
@@ -640,6 +640,9 @@ function onWorkerMessage(ev) {
       gridFailed.value = true;
       gridMode.value = false;
       teardownWorker();
+      break;
+    case 'page-focal':
+      if(msg.id===pageFocalId)pageFocal=msg;
       break;
     case 'frameState':
       gridScroll.x = msg.x;
@@ -1943,23 +1946,38 @@ watch(isDetail, (toDetail) => {
   }
 });
 
-let releasePhotographyAnchor=null;
-function photographyAnchor(){
+let releasePhotographyAnchor=null,pageFocalId=null,pageFocal=null;
+function photographyAnchor(prepare=false){
   if(isDetail.value&&stageImgEl.value?.isConnected){
-    const r=stageImgEl.value.getBoundingClientRect();return {x:r.left,y:r.top,width:r.width,height:r.height,kind:'photography-photo'};
+    const img=stageImgEl.value;
+    if(!img.complete||!img.naturalWidth)return null;
+    const r=img.getBoundingClientRect();return {x:r.left,y:r.top,width:r.width,height:r.height,kind:'photography-photo'};
   }
-  const box=gridBox.value?.getBoundingClientRect();if(!box||!box.width||!patternCells.length||!patternCols||!patternRows)return null;
-  const pitchX=gridLayout.pitchX*gridZoom.value,pitchY=gridLayout.pitchY*gridZoom.value;
-  if(!pitchX||!pitchY)return null;
-  const col=Math.round(-gridScroll.x/pitchX),row=Math.round(gridScroll.y/pitchY);
-  const cell=patternCells[mod(row,patternRows)*patternCols+mod(col,patternCols)];
-  if(!cell)return null;
-  const w=gridLayout.tileW*gridZoom.value,h=gridLayout.tileH*gridZoom.value;
-  const cx=box.left+box.width/2+col*pitchX+gridScroll.x,cy=box.top+box.height/2+row*pitchY-gridScroll.y;
-  return {x:cx-w/2,y:cy-h/2,width:w,height:h,kind:'photography-photo',photo:cell.slug};
+  const box=gridBox.value?.getBoundingClientRect();
+  if(gridFailed.value){
+    const candidates=[...document.querySelectorAll('.ph-grid:not([hidden]) .ph-card__img')].filter(img=>{
+      const r=img.getBoundingClientRect();
+      return img.complete&&img.naturalWidth&&r.width>1&&r.height>1&&r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight;
+    });
+    const img=candidates[Math.floor(Math.random()*candidates.length)];
+    if(!img)return null;
+    const r=img.getBoundingClientRect();
+    return {x:r.left,y:r.top,width:r.width,height:r.height,kind:'photography-photo',photo:img.closest('button')?.dataset.photoName};
+  }
+  if(!box||!box.width||!gridMode.value||!worker)return null;
+  if(prepare){
+    const id=sharedFlight.value?.id;
+    if(id!=null&&(pageFocalId!==id||(pageFocal?.rect&&(pageFocal.width!==Math.round(box.width)||pageFocal.height!==Math.round(box.height))))){
+      pageFocalId=id;pageFocal=null;postToWorker({type:'page-focal',id});
+    }
+  }
+  if(pageFocal?.unavailable)return {x:box.left,y:box.top,width:box.width,height:box.height,kind:'photography-unavailable'};
+  if(!pageFocal?.rect)return null;
+  const r=pageFocal.rect;
+  return {x:box.left+r.left,y:box.top+r.top,width:r.width,height:r.height,kind:'photography-photo',photo:pageFocal.slug};
 }
 function activatePhotographyAnchor(){if(!releasePhotographyAnchor)releasePhotographyAnchor=registerPageAnchor('photography',photographyAnchor);}
-function deactivatePhotographyAnchor(){releasePhotographyAnchor?.();releasePhotographyAnchor=null;}
+function deactivatePhotographyAnchor(){releasePhotographyAnchor?.();releasePhotographyAnchor=null;pageFocalId=null;pageFocal=null;}
 onMounted(() => {
   activatePhotographyAnchor();
   window.addEventListener('keydown', onKeydown);

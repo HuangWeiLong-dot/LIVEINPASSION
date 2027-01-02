@@ -5,7 +5,7 @@ import cutout from '../assets/portrait/individuation-cutout.png';
 import {registerPageAnchor,sharedFlight} from '../composables/usePageTransition.js';
 
 const props=defineProps({visible:Boolean});
-const emit=defineEmits(['ready']);
+const emit=defineEmits(['ready','unavailable']);
 const { isDark }=useTheme();
 const host=ref(null),canvas=ref(null),loaded=ref(false);
 let points=[],buckets=[],ctx=null,observer,frame=0,active=false,disposed=false,initialized=false,birth=0,last=0,w=1,h=1,dpr=1;
@@ -23,7 +23,7 @@ function resize(){
 async function load(){
   if(initialized)return;initialized=true;
   const image=new Image();image.src=cutout;
-  try{await image.decode();}catch{emit('ready');return;}
+  try{await image.decode();}catch{if(!disposed)emit('unavailable');return;}
   if(disposed)return;
   // Rebuild the historical planar portrait from the exact transparent
   // cutout. Alpha and photo luminance, not a GLB or a depth map, determine
@@ -78,7 +78,7 @@ function draw(now){
   frame=requestAnimationFrame(draw);
 }
 function actualPlanarAnchor(){
-  if(!active||!loaded.value||!props.visible||!ctx||!canvas.value)return null;
+  if(!active||!loaded.value||!props.visible||!ctx||!canvas.value||Number(getComputedStyle(host.value).opacity)<.98)return null;
   const r=canvas.value.getBoundingClientRect(),cw=canvas.value.width,ch=canvas.value.height;
   const pixels=ctx.getImageData(0,0,cw,ch).data;
   let minX=cw,minY=ch,maxX=-1,maxY=-1;

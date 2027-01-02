@@ -4,7 +4,7 @@ import { gsap } from 'gsap';
 import { sharedFlight, completeSharedFlight, LOCAL_TRANSITION_SPEED } from '../composables/usePageTransition.js';
 
 const veil=ref(null),seed=ref(null),word=ref(null),hexSvg=ref(null),hexHole=ref(null),hexCover=ref(null),hexSeed=ref(null);
-let timeline=null,activeId=0,polygon=null;
+let timeline=null,activeId=0,polygon=null,waitingId=0;
 const motion={x:0,y:0,wordScale:1,wordAlpha:1,seedAlpha:0,seedW:7,seedH:7,seedFill:1,cover:0,holeW:0,holeH:0,ax:0,ay:0};
 function polygonPoints(cx,cy,w,h){
   return polygon.map(p=>((cx+(p.x-.5)*w).toFixed(2)+','+(cy+(p.y-.5)*h).toFixed(2))).join(' ');
@@ -52,7 +52,30 @@ async function depart(flight){
     .to(motion,{wordAlpha:0,wordScale:.44,duration:.26,ease:'power3.in'},0)
     .to(motion,{seedAlpha:1,duration:.18,ease:'power2.out'},.12);
 }
+async function focusWait(flight){
+  stop();await nextTick();if(sharedFlight.value?.id!==flight.id)return;
+  const to=flight.target;
+  if(waitingId!==flight.id&&flight.boot){motion.x=motion.ax=innerWidth/2;motion.y=motion.ay=innerHeight/2;motion.seedW=motion.seedH=6;}
+  waitingId=flight.id;polygon=null;motion.cover=1;motion.holeW=motion.holeH=0;motion.seedFill=0;motion.seedAlpha=1;motion.wordAlpha=0;paint();
+  // The visible border marks the already-chosen cover, but remains opaque
+  // inside until the renderer acknowledges the actual image.
+  timeline=gsap.timeline({onUpdate:paint}).timeScale(LOCAL_TRANSITION_SPEED)
+    .to(motion,{x:to.x,y:to.y,ax:to.x,ay:to.y,seedW:to.width,seedH:to.height,duration:.52,ease:'power3.inOut'});
+}
+async function arriveFocused(flight){
+  stop();await nextTick();if(sharedFlight.value?.id!==flight.id)return;
+  const to=flight.target,w=to.width,h=to.height;
+  const fullW=2*Math.max(to.x,innerWidth-to.x)+8,fullH=2*Math.max(to.y,innerHeight-to.y)+8;
+  polygon=null;motion.cover=1;motion.holeW=motion.holeH=0;motion.seedFill=0;motion.seedAlpha=1;motion.wordAlpha=0;paint();
+  timeline=gsap.timeline({onUpdate:paint,onComplete:()=>completeSharedFlight(flight.id)}).timeScale(LOCAL_TRANSITION_SPEED)
+    .to(motion,{x:to.x,y:to.y,ax:to.x,ay:to.y,seedW:w,seedH:h,duration:.28,ease:'power3.out'},0)
+    .to(motion,{holeW:w,holeH:h,duration:.38,ease:'power3.inOut'},.28)
+    .to(motion,{seedAlpha:0,duration:.26,ease:'sine.out'},.64)
+    .to(motion,{holeW:fullW,holeH:fullH,duration:.75,ease:'power3.inOut'},.70)
+    .to(motion,{cover:0,duration:.18,ease:'sine.out'},1.35);
+}
 async function arrive(flight){
+  if(waitingId===flight.id)return arriveFocused(flight);
   stop();await nextTick();
   if(sharedFlight.value?.id!==flight.id)return;
   const to=flight.target;
@@ -86,6 +109,11 @@ async function arrive(flight){
     .to(motion,{seedAlpha:0,duration:.28,ease:'power2.out'},.61)
     .to(motion,{cover:0,duration:.24,ease:'power2.out'},1.07);
 }
+function revealPage(flight){
+  stop();polygon=null;motion.cover=1;motion.holeW=motion.holeH=0;motion.seedAlpha=0;motion.wordAlpha=0;paint();
+  timeline=gsap.timeline({onUpdate:paint,onComplete:()=>completeSharedFlight(flight.id)}).timeScale(LOCAL_TRANSITION_SPEED)
+    .to(motion,{cover:0,duration:.65,ease:'sine.inOut'});
+}
 function bootCover(flight){
   stop(); activeId=flight.id; polygon=null;
   Object.assign(motion,{x:innerWidth/2,y:innerHeight/2,ax:innerWidth/2,ay:innerHeight/2,
@@ -93,6 +121,7 @@ function bootCover(flight){
   paint();
 }
 async function bootArrive(flight){
+  if(waitingId===flight.id)return arriveFocused(flight);
   stop(); await nextTick();if(sharedFlight.value?.id!==flight.id)return;
   const to=flight.target;
   polygon=to.shape==='hexagon'&&to.points?.length>=6?to.points:null;
@@ -113,11 +142,13 @@ async function bootArrive(flight){
     .to(motion,{cover:0,duration:.12,ease:'none'},1.30);
 }
 watch(sharedFlight,flight=>{
-  if(!flight){stop();activeId=0;return;}
+  if(!flight){stop();activeId=0;waitingId=0;return;}
   if(flight.phase==='depart')depart(flight);
   else if(flight.phase==='arrive')arrive(flight);
+  else if(flight.phase==='focus-wait')focusWait(flight);
   else if(flight.phase==='boot-cover')bootCover(flight);
   else if(flight.phase==='boot-arrive')bootArrive(flight);
+  else if(flight.phase==='reveal-page')revealPage(flight);
 },{flush:'post'});
 onBeforeUnmount(stop);
 </script>

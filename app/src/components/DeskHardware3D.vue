@@ -443,12 +443,33 @@ function bounds(o,cam,pad=0){
   for(const x of [box.min.x,box.max.x])for(const y of [box.min.y,box.max.y])for(const z of [box.min.z,box.max.z])points.push(new T.Vector3(x,y,z));
   return rectFromPoints(points,cam,pad);
 }
+// Project the actual visible mesh vertices, excluding transparent ground
+// lighting and contact-shadow planes. Hit boxes deliberately have different
+// extents, particularly around the deck plinth and moving tonearm.
+function silhouetteBounds(object,cam){
+  object.updateWorldMatrix(true,true);
+  const v=cam.userData.viewport,p=new T.Vector3(),matrix=new T.Matrix4(),viewProjection=new T.Matrix4().multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse);
+  let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
+  object.traverse(mesh=>{
+    const position=mesh.geometry?.attributes?.position;
+    if(!mesh.isMesh||!mesh.visible||!position||mesh.material?.isShaderMaterial)return;
+    matrix.multiplyMatrices(viewProjection,mesh.matrixWorld);
+    for(let i=0;i<position.count;i++){
+      p.fromBufferAttribute(position,i).applyMatrix4(matrix);
+      const x=v.x+(p.x+1)*v.w/2,y=v.y+(1-p.y)*v.h/2;
+      left=Math.min(left,x);top=Math.min(top,y);right=Math.max(right,x);bottom=Math.max(bottom,y);
+    }
+  });
+  return {x:left,y:top,w:right-left,h:bottom-top};
+}
 function merge(a,b){const x=Math.min(a.x,b.x),y=Math.min(a.y,b.y);return {x,y,w:Math.max(a.x+a.w,b.x+b.w)-x,h:Math.max(a.y+a.h,b.y+b.h)-y};}
 function layout(lamp,laptop,deck){
   scene.updateMatrixWorld(true);const {panel,panelW:w,panelH:h}=laptop;
   const p=[[-w/2,-h/2,0],[w/2,-h/2,0],[w/2,h/2,0],[-w/2,h/2,0]].map(v=>panel.localToWorld(new T.Vector3(...v)));
   const angle=arm.rotation.y;arm.rotation.y=0;arm.updateMatrixWorld(true);let rest=bounds(arm,cameras.deck,.012);
+  const deckRest=silhouetteBounds(deck,cameras.deck);
   arm.rotation.y=ARM_SWING;arm.updateMatrixWorld(true);let play=bounds(arm,cameras.deck,.012);
+  const deckPlay=silhouetteBounds(deck,cameras.deck);
   arm.rotation.y=angle;arm.updateMatrixWorld(true);
   const lampHit={x:.258,y:.226,w:.164,h:.495};
   const pullHit=bounds(cordGroup,cameras.lamp,.010);
@@ -467,7 +488,7 @@ function layout(lamp,laptop,deck){
     canvas.value.dataset.deckLeftSpread=((-front[0][0]+back[0][0])/width).toFixed(5);
     canvas.value.dataset.deckRightSpread=((front[1][0]-back[1][0])/width).toFixed(5);
   }
-  emit('layout',{screen:rectFromPoints(p,cameras.laptop,0,true),keyboard:k,deck:deckHit,arm:merge(rest,play),lamp:lampHit,pull:pullHit,volume:volumeHit});
+  emit('layout',{screen:rectFromPoints(p,cameras.laptop,0,true),keyboard:k,deck:deckHit,arm:merge(rest,play),lamp:lampHit,pull:pullHit,volume:volumeHit,focalLamp:silhouetteBounds(lamp,cameras.lamp),focalDeck:merge(deckRest,deckPlay)});
 }
 function updateLights(d){
   ambient.intensity=.42-.26*d;key.intensity=1.65-1.17*d;fill.intensity=.40-.28*d;rim.intensity=.30-.16*d;
@@ -490,6 +511,11 @@ function draw(){
     renderer.render(scene,cam);
   }
   renderer.setScissorTest(false);
+  // Layout alone is not readiness: the backing store must have drawn all
+  // three objects successfully before the projected DOM screen can appear.
+  if(!ready.value&&!renderer.getContext().isContextLost()){
+    ready.value=true;emit('ready',true);
+  }
 }
 function tick(now){
   raf=0;if(!active||disposed||!renderer||!cameras)return;
@@ -568,14 +594,15 @@ onMounted(async()=>{
     el.dataset.bufferAllocations=String(++bufferAllocations);el.dataset.bufferDpr=String(density);
     draw();
   };
-  observer=new ResizeObserver(resize);observer.observe(canvas.value);window.addEventListener('resize',resize);resize();ready.value=true;emit('ready',true);
+  observer=new ResizeObserver(resize);observer.observe(canvas.value);window.addEventListener('resize',resize);resize();
   window.addEventListener('keydown',keyDown,true);window.addEventListener('keyup',keyUp,true);window.addEventListener('blur',releaseKeys);schedule();
 });
-onActivated(()=>{active=true;lightAmount=props.dark?1:0;armAmount=props.playing?1:0;schedule();});
+onActivated(()=>{active=true;lightAmount=props.dark?1:0;armAmount=props.playing?1:0;resize();schedule();});
 onDeactivated(()=>{active=false;releaseKeys();cancelAnimationFrame(raf);raf=0;});
 onBeforeUnmount(()=>{disposed=true;cancelAnimationFrame(raf);observer?.disconnect();window.removeEventListener('resize',resize);window.removeEventListener('keydown',keyDown,true);window.removeEventListener('keyup',keyUp,true);window.removeEventListener('blur',releaseKeys);scene?.traverse(o=>{o.geometry?.dispose();for(const m of [].concat(o.material||[])){m.map?.dispose();m.anisotropyMap?.dispose();m.dispose();}});for(const t of Object.values(maps))t.dispose();env?.dispose();renderer?.dispose();renderer?.forceContextLoss();});
 </script>
 <template><canvas ref="canvas" class="hardware-render" :class="{'is-rendered':ready}" aria-hidden="true"></canvas></template>
 <style scoped>
+.hardware-render:not(.is-rendered){visibility:hidden;}
 .hardware-render{position:absolute;left:8%;top:2.5%;width:140%;height:82%;pointer-events:none;display:block;}
 </style>

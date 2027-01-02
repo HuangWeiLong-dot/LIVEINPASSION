@@ -5,6 +5,7 @@ import { registerPageAnchor } from '../composables/usePageTransition.js';
 import { LIFE_CMS_BASE } from '../data/lifeApi.js';
 import { useGithubActivity } from '../composables/useGithubActivity.js';
 import { liveBranches,trafficBranches,insightBranches,dailyMusicBranch } from '../data/matrixSignals.js';
+import { balancedMatrixSlots,distributeMatrixColors } from '../data/matrixLayout.js';
 
 const props=defineProps({rows:{type:Array,default:()=>[]},clock:{type:String,default:'--:--:--'},updated:{type:String,default:''},alerts:{type:Array,default:()=>[]},recordDay:{type:String,default:''},patterns:{type:Object,default:null}});
 const emit=defineEmits(['open-day','switch-view']);
@@ -22,27 +23,35 @@ const fmt=(v,unit)=>v==null?'—':v.toLocaleString('en-US',{maximumFractionDigit
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const mix=(a,b,t)=>a+(b-a)*t;
 const damp=(a,b,k,dt)=>mix(a,b,1-Math.exp(-k*dt));
-const cols=6;
 const dataRows=computed(()=>props.rows.slice(-30));
-const depthRows=computed(()=>6);
-const gridRows=computed(()=>[...dataRows.value,...Array.from({length:Math.max(0,36-dataRows.value.length)},()=>({day:'',payload:null,missing:true,emptySlot:true}))]);
 const maxima=computed(()=>metrics.map(m=>Math.max(1,...dataRows.value.map(r=>numeric(m.read(r.payload))||0))));
-const latticeNodes=computed(()=>gridRows.value.flatMap((row,dayIndex)=>metrics.map((metric,layer)=>{
+const latticeNodes=computed(()=>dataRows.value.flatMap((row,dayIndex)=>metrics.map((metric,layer)=>{
   const value=numeric(metric.read(row.payload));
   return {index:dayIndex*metrics.length+layer,dayIndex,layer,day:row.day,metric,value,
     norm:value==null?0:Math.min(1,value/maxima.value[layer]),missing:row.missing||value==null,emptySlot:!!row.emptySlot,
-    hasRecord:!!row.payload,x:(dayIndex%cols-(cols-1)/2)*1.38,
-    y:((metrics.length-1)/2-layer)*1.38,z:(Math.floor(dayIndex/cols)-(depthRows.value-1)/2)*1.38};
+    hasRecord:!!row.payload};
 })));
 const liveSignal=ref(null),trafficSignal=ref(null),hubLabels=ref([]),branchTrail=ref([]),branchTitle=ref(''),branchValue=ref(null),branchUnit=ref('');
 const {data:githubData,load:loadGithub}=useGithubActivity();
 const hubs=computed(()=>[
-  {index:216,day:'LIVE',metric:{key:'live',label:'LIVE SIGNALS',color:'#b6c2c8',unit:''},value:liveSignal.value?'SNAPSHOT':'UNAVAILABLE',x:-6.05,y:.69,z:.69,hub:true,hasRecord:false},
-  {index:217,day:'SITE',metric:{key:'traffic',label:'VISITORS',color:'#c9c0ac',unit:'online'},value:trafficSignal.value?.onlineNow??null,x:6.05,y:.69,z:.69,hub:true,hasRecord:false},
-  {index:218,day:"LIFE",metric:{key:"insights",label:"INSIGHTS",color:"#aab4aa",unit:"days"},value:recorded.value,x:.69,y:-5.75,z:.69,hub:true,hasRecord:false}
+  {index:216,day:'LIVE',metric:{key:'live',label:'LIVE SIGNALS',color:'#b6c2c8',unit:''},value:liveSignal.value?'SNAPSHOT':'NO LIVE SNAPSHOT',x:-6.05,y:.69,z:.69,hub:true,hasRecord:false},
+  {index:217,day:'SITE',metric:{key:'traffic',label:'VISITORS',color:'#c9c0ac',unit:trafficSignal.value?.onlineNow!=null?'online':''},value:trafficSignal.value?.onlineNow??'NO TRAFFIC SNAPSHOT',x:6.05,y:.69,z:.69,hub:true,hasRecord:false},
+  {index:218,day:"LIFE",metric:{key:"insights",label:"MAIN NODE",color:"#b8b8b8",unit:"days"},value:recorded.value,x:0,y:0,z:0,hub:true,main:true,hasRecord:false}
 ]);
-const activeNodes=computed(()=>[...latticeNodes.value,...hubs.value]);
-let hubGroup=null,hubMeshes=[],signalTimers=[],signalController=null;
+const availableLattice=computed(()=>{
+  const actual=latticeNodes.value.filter(n=>n.hasRecord&&!n.emptySlot&&(n.value!=null||childrenFor(n).some(c=>c.targetIndex==null&&c.value!=null)));
+  const slots=balancedMatrixSlots(actual.length,6,3.45,true);
+  const byId=distributeMatrixColors(actual,slots);
+  return actual.map(node=>({...node,...byId.get(node.index)}));
+});
+// Three real system entry points always remain present. Unavailable telemetry is an explicit status, never an invented record.
+const availableHubs=hubs;
+const activeNodes=computed(()=>[...availableLattice.value,...availableHubs.value]);
+const nodeByIndex=computed(()=>new Map(activeNodes.value.map(n=>[n.index,n])));
+const nodeAt=index=>nodeByIndex.value.get(index);
+const latticeCount=computed(()=>availableLattice.value.length);
+const canExpandSphere=computed(()=>activeNodes.value.some(n=>childrenFor(n).length>0));
+let hubGroup=null,hubMeshes=[],mainLinks=null,mainRepresentatives=[],signalTimers=[],signalController=null;
 let recordFrom=null,recordProgress=1,boardAnchorKey="",boardAnchor=null;
 const board=ref({x:0,y:0,left:0,top:0,endX:0,endY:0,angle:0,tilt:0,visible:false,scale:1,opacity:1});
 let introCancelled=false;
@@ -50,13 +59,16 @@ const uiVisible=ref(false);
 const INTRO={skeleton:.85,overlap:2.95,unfold:5.1,complete:6.55};
 function introPhase(){return reduced||introCancelled||elapsed>=INTRO.complete?"complete":elapsed<INTRO.skeleton?"skeleton":elapsed<INTRO.overlap?"overlap":elapsed<INTRO.unfold?"unfold":"satellites";}
 const branchParent=ref(-1),childItems=ref([]),labelPositions=ref([]),hoveredChild=ref(-1),selectedChild=ref(-1);
-const active=computed(()=>activeNodes.value[branchParent.value>=0?branchParent.value:selected.value]||null);
-const chosenChild=computed(()=>childItems.value[selectedChild.value]||null);
+const sphereMode=ref(false),sphereSelected=ref(null),sphereCount=ref(0);
+const sphereUniform={value:0};
+let sphereProgress=0,sphereNodes=[],sphereCloud=null,sphereLines=null,sphereDuration=5.4;
+const active=computed(()=>nodeAt(branchParent.value>=0?branchParent.value:selected.value)||null);
+const chosenChild=computed(()=>sphereMode.value?sphereSelected.value?.child||null:childItems.value[selectedChild.value]||null);
 const displayValue=computed(()=>chosenChild.value?chosenChild.value.value:branchTitle.value?branchValue.value:active.value?.value);
 const displayUnit=computed(()=>chosenChild.value?chosenChild.value.unit:branchTitle.value?branchUnit.value:active.value?.metric.unit);
 const displayLabel=computed(()=>chosenChild.value?.label||branchTitle.value||active.value?.metric.label);
 const boardStyle=computed(()=>({left:board.value.left+"px",top:board.value.top+"px", "--board-yaw":board.value.angle+"deg","--board-pitch":board.value.tilt+"deg","--metric-color":active.value?.metric.color||"#999","--board-scale":board.value.scale||1,opacity:board.value.visible?board.value.opacity:0,visibility:board.value.visible?"visible":"hidden"}));
-const valueIdentity=computed(()=>[active.value?.index,branchTitle.value,selectedChild.value].join(":"));
+const valueIdentity=computed(()=>[active.value?.index,branchTitle.value,selectedChild.value,sphereSelected.value?.id].join(":"));
 const displayNote=computed(()=>chosenChild.value?.note||"");
 const valueSize=computed(()=>typeof displayValue.value==="number"?"is-number":String(displayValue.value??"").length>24?"is-long":"is-status");
 const displayFormatted=computed(()=>typeof displayValue.value==="number"?fmt(displayValue.value,displayUnit.value):displayValue.value??"—");
@@ -67,16 +79,17 @@ const debug=typeof window!=='undefined'&&new URLSearchParams(window.location.sea
 
 let renderer,scene,camera,root,points,lines,selectionLine,resizeObserver,themeObserver;
 let frame=0,running=false,lastTime=0,elapsed=0,particleCount=0;
-const ISO_TILT=Math.atan(1/Math.sqrt(2));
+const ISO_TILT=Math.atan(1/Math.sqrt(2)),MIN_ZOOM=.48,MAX_ZOOM=18;
 let yaw=Math.PI/4,tilt=ISO_TILT,yawTarget=Math.PI/4,tiltTarget=ISO_TILT,zoom=1,zoomTarget=1,velYaw=0,velTilt=0;
 let downId=-1,lastX=0,lastY=0,lastPointerTime=0,dragDistance=0,moved=false;
+const touchPointers=new Map();let pinchDistance=0;
 let width=1,height=1,pointerIn=false,brush=0,initialized=false;
 const pointer=new THREE.Vector2(10,10),brushPointer=new THREE.Vector2(10,10),world=new THREE.Vector3(),projected=new THREE.Vector3();
 const ink=new THREE.Color(),background=new THREE.Color();
 let branchGroup=null,branchNodes=[],branchLine=null,branchPulse=null,branchProgress=0,zoomBeforeBranch=1;
 const focusGoal=new THREE.Vector3(),focusPosition=new THREE.Vector3(),branchOrigin=new THREE.Vector3();
 const windVector=new THREE.Vector2(),windImpulse=new THREE.Vector2();
-const uniforms={wind:{value:windVector},ink:{value:ink},progress:{value:0},pixelRatio:{value:1},pointer:{value:brushPointer},brush:{value:0},aspect:{value:1},selectedNode:{value:-1},focusStrength:{value:0},time:{value:0}};
+const uniforms={wind:{value:windVector},ink:{value:ink},progress:{value:0},pixelRatio:{value:1},detailZoom:{value:1},pointer:{value:brushPointer},brush:{value:0},aspect:{value:1},selectedNode:{value:-1},focusStrength:{value:0},time:{value:0}};
 const vertexShader=`
  attribute vec3 scatter;
  attribute vec3 nodeColor;
@@ -87,6 +100,7 @@ const vertexShader=`
  uniform vec3 ink;
  uniform float progress;
  uniform float pixelRatio;
+ uniform float detailZoom;
  uniform vec2 pointer;
  uniform float brush;
  uniform float aspect;
@@ -97,8 +111,7 @@ const vertexShader=`
  varying float opacity;
  varying vec3 particleColor;
  void main(){
-   float t=clamp((progress-delay)*1.32,0.,1.);
-   t=1.-pow(1.-t,3.);
+   float t=smoothstep(delay,delay+.32,progress);
    vec3 home=mix(scatter,position,t);
    vec4 view=modelViewMatrix*vec4(home,1.);
    vec4 clip=projectionMatrix*view;
@@ -117,8 +130,8 @@ const vertexShader=`
    gl_Position=projectionMatrix*view;
    float depth=clamp(1.+view.z*.009+.17,.78,1.12);
    float accent=1.-step(.01,abs(nodeId-selectedNode));
-   gl_PointSize=max(.85,sizePx*pixelRatio*(1.+accent*.25));
-   particleColor=abs(nodeId+2.)<.01?ink:nodeColor; opacity=alpha*depth*(1.+accent*.25)*smoothstep(0.,.33,progress)*mix(1.,mix(.16,1.,accent),focusStrength);
+   gl_PointSize=max(.65,sizePx*pixelRatio*clamp(sqrt(detailZoom),1.,2.8)*(1.+accent*.25)*mix(.60,1.,t));
+   particleColor=abs(nodeId+2.)<.01?ink:nodeColor; opacity=alpha*depth*(1.+accent*.25)*smoothstep(0.,.66,t)*mix(1.,mix(.48,1.,accent),focusStrength);
  }
 `;
 const fragmentShader=`
@@ -149,15 +162,18 @@ function freeObject(obj){
 function build(){
   if(!root)return;
   clearBranch(false);freeObject(points);freeObject(lines);freeObject(selectionLine);
-  const nodes=latticeNodes.value;
+  const nodes=availableLattice.value;
+  const innerRadius=nodes.length?Math.min(...nodes.map(n=>Math.hypot(n.x,n.y,n.z))):0;
   const pos=[],start=[],sizes=[],alphas=[],indices=[],delays=[],colors=[],edgePositions=[];
   const add=(x,y,z,size,alpha,index,rnd,color,origin=null)=>{
     pos.push(x,y,z);
     start.push(origin?origin.x:x,origin?origin.y:y,origin?origin.z:z);
-    sizes.push(size);alphas.push(alpha);indices.push(index);delays.push(rnd()*.28);colors.push(color.r,color.g,color.b);
+    const cx=origin?origin.x:x,cy=origin?origin.y:y,cz=origin?origin.z:z;
+    const radial=clamp((Math.hypot(cx,cy,cz)-innerRadius)/Math.max(.01,3.45*Math.sqrt(3)-innerRadius),0,1);
+    const local=origin?Math.min(.075,Math.hypot(x-cx,y-cy,z-cz)*.34):0;
+    sizes.push(size);alphas.push(alpha);indices.push(index);delays.push(.04+radial*.72+local+rnd()*.035);colors.push(color.r,color.g,color.b);
   };
-  // One centrosymmetric particle cloud, repeated at every lattice coordinate.
-  // Data availability changes saturation, never the geometry or density.
+  // One centrosymmetric cloud per real interactive observation.
   const shapeRandom=randomFrom(seed('matrix-symmetric-cluster'));
   const offsets=[];
   for(let k=0;k<24;k++){
@@ -174,6 +190,7 @@ function build(){
       add(n.x+x,n.y+y,n.z+z,1.55,.8,n.index,rnd,color,n);
   }
   function connect(a,b){
+    if(!a||!b)return;
     const rnd=randomFrom(seed(a.day+':'+a.metric.key+':'+b.index));
     edgePositions.push(a.x,a.y,a.z,b.x,b.y,b.z);
     for(let k=0;k<23;k++){
@@ -181,12 +198,29 @@ function build(){
       add(mix(a.x,b.x,t),mix(a.y,b.y,t),mix(a.z,b.z,t),.9,.22,-2,rnd,ink);
     }
   }
-  for(const a of nodes){
-    const x=a.dayIndex%cols,z=Math.floor(a.dayIndex/cols),y=a.layer;
-    const xEdge=x===0||x===cols-1,zEdge=z===0||z===depthRows.value-1,yEdge=y===0||y===metrics.length-1;
-    if(x<cols-1&&a.dayIndex+1<gridRows.value.length&&(yEdge||zEdge))connect(a,nodes[(a.dayIndex+1)*metrics.length+y]);
-    if(z<depthRows.value-1&&a.dayIndex+cols<gridRows.value.length&&(xEdge||yEdge))connect(a,nodes[(a.dayIndex+cols)*metrics.length+y]);
-    if(y<metrics.length-1&&(xEdge||zEdge))connect(a,nodes[a.index+1]);
+  // Structural grid lines follow the actual occupied positions on each
+  // exterior plane, rather than assuming that date indices are adjacent.
+  for(const axis of ['gx','gy','gz']){
+    const others=['gx','gy','gz'].filter(k=>k!==axis),groups=new Map();
+    for(const n of nodes){
+      if(!others.some(k=>n[k]===0||n[k]===5))continue;
+      const key=others.map(k=>n[k]).join(':');
+      if(!groups.has(key))groups.set(key,[]);
+      groups.get(key).push(n);
+    }
+    for(const members of groups.values()){
+      members.sort((a,b)=>a[axis]-b[axis]);
+      for(let i=1;i<members.length;i++)connect(members[i-1],members[i]);
+    }
+  }
+  // The wire perimeter communicates the unchanged matrix volume even where
+  // observations are absent. It is geometry only, never an interactive node.
+  const bound=3.45;
+  for(let axis=0;axis<3;axis++)for(const a of [-bound,bound])for(const b of [-bound,bound]){
+    const start=[a,b,-bound],end=[a,b,bound];
+    if(axis===0){start.push(start.shift());end.push(end.shift());}
+    if(axis===1){start.unshift(start.pop());end.unshift(end.pop());}
+    edgePositions.push(...start,...end);
   }
   const geo=new THREE.BufferGeometry();
   geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
@@ -202,11 +236,14 @@ function build(){
   lines=new THREE.LineSegments(lineGeo,new THREE.LineBasicMaterial({color:ink,transparent:true,opacity:0,depthWrite:false}));root.add(lines);
   const highlight=new THREE.BufferGeometry();highlight.setAttribute('position',new THREE.Float32BufferAttribute(new Float32Array(6),3));
   selectionLine=new THREE.Line(highlight,new THREE.LineBasicMaterial({color:ink,transparent:true,opacity:.32,depthWrite:false}));selectionLine.frustumCulled=false;selectionLine.visible=false;root.add(selectionLine);
-  if(selected.value>=activeNodes.value.length||selected.value<0){
-    const i=dataRows.value.findLastIndex(r=>!r.missing);
-    selected.value=i>=0?i*metrics.length:0;
+  if(!nodeAt(selected.value)){
+    selected.value=218;
   }
-  if(debug&&stage.value){stage.value.dataset.particles=String(particleCount);stage.value.dataset.grid="6x6x6";stage.value.dataset.nodes=String(nodes.length);}
+  if(hubGroup)buildMainLinks();
+  if(sphereMode.value||sphereProgress>0)buildSphere();
+  if(debug&&stage.value){stage.value.dataset.particles=String(particleCount);stage.value.dataset.grid="6x6x6";stage.value.dataset.nodes=String(nodes.length);stage.value.dataset.availableNodes=String(activeNodes.value.length);
+    const faces=['gx','gy','gz'].flatMap(k=>[0,5].map(v=>nodes.filter(n=>n[k]===v).length));
+    stage.value.dataset.faces=faces.join(',');}
 }
 function updateSize(){
   if(!host.value||!camera||!renderer)return;
@@ -221,9 +258,37 @@ function orbit(){
   camera.position.add(focusPosition);camera.lookAt(focusPosition);camera.updateMatrixWorld();
 }
 function childrenFor(n){
-  if(n.metric.key==='live')return liveBranches(liveSignal.value,dataRows.value);
-  if(n.metric.key==='traffic')return trafficBranches(trafficSignal.value);
-  if(n.metric.key==='insights')return insightBranches(dataRows.value,props.patterns,githubData.value);
+  const prune=list=>list.flatMap(item=>{
+    const children=prune(item.children||[]);
+    const missing=item.value==null||item.value===''||item.value==='UNAVAILABLE'||item.value==='NO DATA YET';
+    return missing&&!children.length?[]:[{...item,children}];
+  });
+  return prune(rawChildrenFor(n));
+}
+function mainBranches(){
+  const dimensions=metrics.flatMap(metric=>{
+    const records=latticeNodes.value.filter(n=>n.metric.key===metric.key&&n.hasRecord&&n.value!=null);
+    if(!records.length)return [];
+    const latest=records.at(-1),total=records.reduce((sum,n)=>sum+n.value,0);
+    const average=metric.key==='sleep';
+    return [{label:metric.label,value:latest.value,unit:metric.unit,children:[
+      {label:'LATEST DATE',value:latest.day,unit:''},
+      {label:'LATEST OBSERVATION',value:latest.value,unit:metric.unit,targetIndex:latest.index},
+      {label:average?'EST. AVERAGE':'PERIOD TOTAL',value:average?total/records.length:total,unit:metric.unit},
+      {label:'RECORDED DAYS',value:records.length,unit:'days'}
+    ]}];
+  });
+  const insights=insightBranches(dataRows.value,props.patterns,githubData.value);
+  return [...dimensions,
+    {label:'LIVE SIGNALS',value:liveSignal.value?'SNAPSHOT':'NO LIVE SNAPSHOT',targetIndex:216,unit:''},
+    {label:'SITE TRAFFIC',value:trafficSignal.value?.onlineNow??'NO TRAFFIC SNAPSHOT',targetIndex:217,unit:trafficSignal.value?.onlineNow!=null?'online':''},
+    {label:'INSIGHTS',value:recorded.value,unit:'days',children:insights},
+  ];
+}
+function rawChildrenFor(n){
+  if(n.metric.key==='live')return liveSignal.value?liveBranches(liveSignal.value,dataRows.value):[{label:'LIVE STATUS',value:'NO LIVE SNAPSHOT',unit:'',note:'Waiting for the next device telemetry sample.'},...liveBranches(null,dataRows.value)];
+  if(n.metric.key==='traffic')return trafficSignal.value?trafficBranches(trafficSignal.value):[{label:'ANALYTICS STATUS',value:'NO TRAFFIC SNAPSHOT',unit:'',note:'Visitor statistics are currently unavailable; the connection is checked periodically.'}];
+  if(n.metric.key==='insights')return mainBranches();
   const p=dataRows.value[n.dayIndex]?.payload;
   if(!p)return [];
   const children=[];
@@ -285,11 +350,11 @@ function childMaterial(){
   return new THREE.ShaderMaterial({vertexShader,fragmentShader,transparent:true,depthWrite:false,toneMapped:false,
     uniforms:{...uniforms,progress:{value:1.25},brush:{value:0},focusStrength:{value:0},selectedNode:{value:-1000}}});
 }
-function cloudFor(seedValue,colorHex){
+function cloudFor(seedValue,colorHex,useInk=false){
   const rnd=randomFrom(seed(seedValue)),pos=[],size=[],alpha=[],ids=[],delays=[],colors=[],color=new THREE.Color(colorHex);
   for(let i=0;i<185;i++){
     const z=rnd()*2-1,a=rnd()*Math.PI*2,rr=Math.sqrt(1-z*z),r=.19*Math.pow(rnd(),.7);
-    pos.push(r*rr*Math.cos(a),r*z,r*rr*Math.sin(a));size.push(1.2+2*rnd());alpha.push(.65+.3*rnd());ids.push(-3);delays.push(0);colors.push(color.r,color.g,color.b);
+    pos.push(r*rr*Math.cos(a),r*z,r*rr*Math.sin(a));size.push(1.2+2*rnd());alpha.push(.65+.3*rnd());ids.push(useInk?-2:-3);delays.push(0);colors.push(color.r,color.g,color.b);
   }
   const geo=new THREE.BufferGeometry();
   geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
@@ -301,18 +366,201 @@ function cloudFor(seedValue,colorHex){
   geo.setAttribute('delay',new THREE.Float32BufferAttribute(delays,1));
   return new THREE.Points(geo,childMaterial());
 }
+// Equal-area spherical sectors are assigned by subtree weight rather than
+// drawing unrelated random rays. Each subtree owns a stable region of the
+// globe; deeper generations occupy the outer shell, and every link has a
+// real parent. The whole tree is painted in two batched GPU draw calls.
+function sphereDirection(region){
+  const u=(region.u0+region.u1)/2,v=(region.v0+region.v1)/2;
+  const y=1-2*v,a=u*Math.PI*2,r=Math.sqrt(Math.max(0,1-y*y));
+  return new THREE.Vector3(Math.cos(a)*r,y,Math.sin(a)*r);
+}
+function divideSectors(items,region,place){
+  if(!items.length)return;
+  if(items.length===1){place(items[0],region);return;}
+  const total=items.reduce((n,x)=>n+x.weight,0);
+  let k=1,sum=items[0].weight;
+  while(k<items.length-1&&Math.abs(total/2-(sum+items[k].weight))<Math.abs(total/2-sum)){sum+=items[k++].weight;}
+  const ratio=sum/total;
+  const horizontal=(region.u1-region.u0)*2>region.v1-region.v0;
+  if(horizontal){
+    const mid=mix(region.u0,region.u1,ratio);
+    divideSectors(items.slice(0,k),{...region,u1:mid},place);divideSectors(items.slice(k),{...region,u0:mid},place);
+  }else{
+    const mid=mix(region.v0,region.v1,ratio);
+    divideSectors(items.slice(0,k),{...region,v1:mid},place);divideSectors(items.slice(k),{...region,v0:mid},place);
+  }
+}
+function globeTree(){
+  let maxDepth=1;
+  function branch(child,rootNode,path,depth){
+    maxDepth=Math.max(maxDepth,depth);
+    const children=(child.children||[]).map((c,i)=>branch(c,rootNode,path+'.'+i,depth+1));
+    return {id:path,child,rootNode,depth,children,weight:1+children.reduce((n,c)=>n+c.weight,0)};
+  }
+  const trees=activeNodes.value.map(node=>{
+    const children=(node.hasRecord||node.hub?childrenFor(node):[]).map((c,i)=>branch(c,node,node.index+'.'+i,1));
+    return {id:String(node.index),rootNode:node,depth:0,children,weight:1+children.reduce((n,c)=>n+c.weight,0)};
+  });
+  const out=[];
+  function place(node,sector,parent=null){
+    // Cube roots never move. All branches emerge onto concentric exterior shells.
+    const radius=node.children.length?6.26+.25*node.depth/maxDepth:6.62;
+    node.target=node.depth===0?new THREE.Vector3(node.rootNode.x,node.rootNode.y,node.rootNode.z):sphereDirection(sector).multiplyScalar(radius);
+    node.parent=parent;
+    if(node.depth>0)out.push(node);
+    divideSectors(node.children,sector,(child,area)=>place(child,area,node));
+  }
+  divideSectors(trees,{u0:0,u1:1,v0:0,v1:1},place);
+  return {nodes:out,maxDepth};
+}
+const sphereVertex=`
+attribute vec3 destination;
+attribute vec3 tint;
+attribute float phase;
+attribute float span;
+attribute float sizePx;
+attribute float opacityPx;
+uniform float sphereMix,pixelRatio,detailZoom;
+varying vec3 colorOut;
+varying float alphaOut;
+void main(){
+ float t=smoothstep(phase,phase+span,sphereMix);
+ vec3 p=mix(position,destination,t);
+ vec4 view=modelViewMatrix*vec4(p,1.);
+ gl_Position=projectionMatrix*view;
+ float surge=sin(t*3.14159265);
+ gl_PointSize=max(.65,sizePx*pixelRatio*clamp(sqrt(detailZoom),1.,3.8)*(1.+.30*surge)*mix(.42,1.,t));
+ colorOut=tint;
+ alphaOut=min(1.,opacityPx*smoothstep(0.,.48,t)*(1.+.25*surge)*clamp(1.1+view.z*.018,.62,1.));
+}
+`;
+const sphereFragment=`
+varying vec3 colorOut;varying float alphaOut;
+void main(){
+ float d=length(gl_PointCoord-.5)*2.;float a=(1.-smoothstep(.24,1.,d))*alphaOut;
+ if(a<.025)discard;gl_FragColor=vec4(colorOut,a);
+ #include <colorspace_fragment>
+}
+`;
+const sphereLineFragment=`
+varying vec3 colorOut;varying float alphaOut;
+void main(){
+ gl_FragColor=vec4(colorOut,alphaOut);
+ #include <colorspace_fragment>
+}
+`;
+function sphereGeometry(records){
+  const g=new THREE.BufferGeometry(),from=[],to=[],colors=[],phase=[],span=[],sizes=[],alpha=[];
+  for(const r of records){from.push(...r.from);to.push(...r.to);colors.push(...r.color);phase.push(r.phase);span.push(r.span);sizes.push(r.size);alpha.push(r.alpha);}
+  for(const [key,arr,n] of [['position',from,3],['destination',to,3],['tint',colors,3],['phase',phase,1],['span',span,1],['sizePx',sizes,1],['opacityPx',alpha,1]])g.setAttribute(key,new THREE.Float32BufferAttribute(arr,n));
+  return g;
+}
+function removeSphere(){
+  freeObject(sphereCloud);freeObject(sphereLines);sphereCloud=sphereLines=null;sphereNodes=[];sphereCount.value=0;sphereSelected.value=null;
+}
+function buildSphere(){
+  removeSphere();
+  const {nodes,maxDepth}=globeTree();sphereNodes=nodes;sphereCount.value=activeNodes.value.length+nodes.length;
+  const dots=[],edges=[],stepSize=.92/Math.max(1,maxDepth);
+  sphereDuration=Math.min(6.6,Math.max(3.2,2.15+.6*maxDepth));
+  const pathSpan=stepSize*.60,cloudSpan=stepSize*.30;
+  for(const node of nodes){
+    const color=new THREE.Color(node.rootNode.metric.color).toArray(),phase=(node.depth-1)*stepSize;
+    const rnd=randomFrom(seed('sphere:'+node.id));
+    const source=node.parent.target.toArray(),anchor=node.target.toArray();
+    // Only a tiny leading seed travels along the growing connection.
+    // The actual child cloud forms in place once the seed has arrived.
+    dots.push({from:source,to:anchor,color,phase,span:pathSpan,size:2.8,alpha:.90});
+    for(let i=0;i<9;i++){
+      const z=rnd()*2-1,a=rnd()*Math.PI*2,r=Math.sqrt(1-z*z)*.072;
+      const target=node.target.clone().add(new THREE.Vector3(r*Math.cos(a),z*.072,r*Math.sin(a)));
+      dots.push({from:anchor,to:target.toArray(),color,phase:phase+pathSpan+rnd()*stepSize*.06,span:cloudSpan,size:i===0?3.2:1.25+rnd()*.65,alpha:i===0?.94:.65});
+    }
+    const edge={from:source,color,phase,span:pathSpan,size:1,alpha:node.depth===1?.045:.15};
+    edges.push({...edge,to:source},{...edge,to:anchor});
+  }
+  // Join nearby *actual* descendants to form a regular spherical net,
+  // with sparse low-opacity connections. No decorative placeholder nodes.
+  const cellSize=.65,bins=new Map(),connected=new Set();
+  const cell=v=>[Math.floor(v.x/cellSize),Math.floor(v.y/cellSize),Math.floor(v.z/cellSize)];
+  for(const n of nodes){const key=cell(n.target).join(',');if(!bins.has(key))bins.set(key,[]);bins.get(key).push(n);}
+  for(const n of nodes){
+    const [x,y,z]=cell(n.target),near=[];
+    for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++)for(let dz=-1;dz<=1;dz++){
+      for(const other of bins.get([x+dx,y+dy,z+dz].join(','))||[]){
+        if(other===n)continue;const d=n.target.distanceToSquared(other.target);if(d<1.45*1.45)near.push({other,d});
+      }
+    }
+    near.sort((a,b)=>a.d-b.d);
+    for(const {other} of near.slice(0,2)){
+      const key=[n.id,other.id].sort().join('|');if(connected.has(key))continue;connected.add(key);
+      const phase=Math.max(n.depth,other.depth)*stepSize;
+      const source=n.target.toArray(),color=new THREE.Color(n.rootNode.metric.color).lerp(new THREE.Color(other.rootNode.metric.color),.5).toArray();
+      // Surface links grow only after both endpoint clouds exist.
+      const edge={from:source,color,phase,span:Math.min(.13,1-phase),size:1,alpha:.29};
+      edges.push({...edge,to:source},{...edge,to:other.target.toArray()});
+    }
+  }
+  const material=(fragment)=>new THREE.ShaderMaterial({vertexShader:sphereVertex,fragmentShader:fragment,transparent:true,depthWrite:false,toneMapped:false,uniforms:{sphereMix:sphereUniform,pixelRatio:uniforms.pixelRatio,detailZoom:uniforms.detailZoom}});
+  sphereCloud=new THREE.Points(sphereGeometry(dots),material(sphereFragment));sphereCloud.frustumCulled=false;root.add(sphereCloud);
+  sphereLines=new THREE.LineSegments(sphereGeometry(edges),material(sphereLineFragment));sphereLines.frustumCulled=false;root.add(sphereLines);
+}
+function sphereBlend(){const t=clamp(sphereProgress/.38,0,1);return t*t*(3-2*t);}
+function rootPosition(node,out=new THREE.Vector3()){return out.set(node.x,node.y,node.z);}
+function toggleSphere(){
+  if(!initialized||props.recordDay||(!sphereMode.value&&!canExpandSphere.value))return;
+  introCancelled=true;
+  if(sphereMode.value){
+    sphereMode.value=false;sphereSelected.value=null;boardAnchorKey="";return;
+  }
+  if(sphereProgress>0&&sphereCloud){sphereMode.value=true;return;}
+  // Preserve the user's exact viewing angle, focus and zoom; only the
+  // data structure grows outward. No camera choreography.
+  const focus=focusGoal.clone(),targetZoom=zoomTarget;
+  clearBranch();focusGoal.copy(focus);zoomTarget=targetZoom;
+  sphereMode.value=true;sphereSelected.value=null;hovered.value=-1;buildSphere();
+  if(hubs.value.some(n=>n.metric.key==='insights'))loadGithub();
+}
+function updateSphere(dt){
+  const goal=sphereMode.value?1:0;
+  if(goal===1&&!reduced&&sphereProgress===0&&sphereNodes.some(n=>n.rootNode.hub&&nodeAt(n.rootNode.index)&&(hubMeshes.find(h=>h.index===n.rootNode.index)?.growth??1)<.98))return;
+  if(sphereProgress!==goal)sphereProgress=reduced?goal:clamp(sphereProgress+(goal?1:-1)*dt/sphereDuration,0,1);
+  sphereUniform.value=sphereProgress;
+  if(!sphereMode.value&&sphereProgress===0&&sphereCloud)removeSphere();
+}
+function globalHit(x,y){
+  if(!sphereMode.value||sphereProgress<.98||!host.value)return null;
+  const r=host.value.getBoundingClientRect(),nx=(x-r.left)/width*2-1,ny=1-(y-r.top)/height*2;
+  let winner=null,best=Infinity;
+  for(const node of sphereNodes){
+    projected.copy(node.target).project(camera);
+    if(projected.z< -1||projected.z>1)continue;
+    const d=Math.hypot((projected.x-nx)*width/2,(projected.y-ny)*height/2),score=d+projected.z*4;
+    if(d<16&&score<best){winner=node;best=score;}
+  }
+  return winner;
+}
+function selectSphereNode(node){
+  sphereSelected.value=node;selected.value=node.rootNode.index;boardAnchorKey="";hovered.value=-1;
+}
+function resetSphere(){
+  sphereMode.value=false;sphereProgress=0;sphereUniform.value=0;removeSphere();zoomTarget=1;focusGoal.set(0,0,0);focusPosition.set(0,0,0);
+}
 function clearBranch(restore=true){
   if(branchGroup){
     root?.remove(branchGroup);
     branchGroup.traverse(obj=>{obj.geometry?.dispose();obj.material?.dispose();});
   }
-  branchGroup=null;branchNodes=[];branchLine=null;branchPulse=null;
+  branchGroup=null;branchNodes=[];branchLine=null;branchPulse=null;branchProgress=0;
   boardAnchorKey="";branchParent.value=-1;childItems.value=[];labelPositions.value=[];hoveredChild.value=-1;selectedChild.value=-1;
   if(restore){zoomTarget=zoomBeforeBranch;branchTrail.value=[];branchTitle.value="";}
   focusGoal.set(0,0,0);
 }
 function expandBranch(index,nested=null){introCancelled=true;
-  const node=activeNodes.value[index];if(!node||(!node.hasRecord&&!node.hub))return;
+  if(sphereMode.value){const node=nodeAt(index);if(node&&sphereProgress>.95){selected.value=index;sphereSelected.value={id:String(index),rootNode:node,target:rootPosition(node),child:{label:node.metric.label,value:node.value,unit:node.metric.unit}};boardAnchorKey='';}return;}
+  if(sphereProgress>0)return;
+  const node=nodeAt(index);if(!node||(!node.hasRecord&&!node.hub))return;
   if(!nested&&branchParent.value===index){clearBranch();return;}
   if(node.metric.key==="insights"&&!nested)loadGithub();
   const list=nested?.list||childrenFor(node);
@@ -320,23 +568,42 @@ function expandBranch(index,nested=null){introCancelled=true;
   const oldZoom=branchParent.value>=0?zoomBeforeBranch:zoomTarget;clearBranch(false);selected.value=index;hovered.value=-1;
   if(!nested){branchTrail.value=[];branchTitle.value="";}else {branchTitle.value=nested.title;branchValue.value=nested.value;branchUnit.value=nested.unit||"";}
   branchParent.value=index;childItems.value=list;zoomBeforeBranch=oldZoom;
-  zoomTarget=Math.max(zoomTarget,1.16);branchProgress=0;
+  zoomTarget=.94;branchProgress=0;
   const origin=nested?.origin?.clone()||new THREE.Vector3(node.x,node.y,node.z);
-  branchOrigin.copy(origin);focusGoal.copy(origin).multiplyScalar(.78);
-  const right=new THREE.Vector3(1,0,0).applyQuaternion(camera.quaternion);
-  const up=new THREE.Vector3(0,1,0).applyQuaternion(camera.quaternion);
-  const front=camera.position.clone().sub(origin).normalize();
+  branchOrigin.copy(origin);focusGoal.set(0,0,0);
+  const front=origin.clone().normalize();
+  if(front.lengthSq()<.01)front.set(0,0,1);
+  const right=new THREE.Vector3().crossVectors(Math.abs(front.y)>.94?new THREE.Vector3(1,0,0):new THREE.Vector3(0,1,0),front).normalize();
+  const up=new THREE.Vector3().crossVectors(front,right).normalize();
   branchGroup=new THREE.Group();root.add(branchGroup);
+  if(branchTrail.value.length){
+    const path=[];
+    for(const ancestor of branchTrail.value){
+      if(!ancestor.childOrigin)continue;
+      path.push(ancestor.origin,ancestor.childOrigin);
+      const parentCloud=cloudFor(node.metric.key+ancestor.title+'ancestor',node.metric.color);
+      parentCloud.position.copy(ancestor.origin);parentCloud.scale.setScalar(.68);branchGroup.add(parentCloud);
+    }
+    if(path.length)branchGroup.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(path),new THREE.LineBasicMaterial({color:node.metric.color,transparent:true,opacity:.33,depthWrite:false})));
+    const parentCloud=cloudFor(node.metric.key+branchTitle.value+'parent',node.metric.color);
+    parentCloud.position.copy(origin);branchGroup.add(parentCloud);
+  }
   // Real 3D branches arranged around the parent. Their lines remain attached while the cube turns.
   list.forEach((child,i)=>{
-    const angle=-Math.PI/2+i/Math.max(1,list.length)*Math.PI*2;
-    const radius=2.45+(i%2)*.25;
-    const endpoint=origin.clone().addScaledVector(right,Math.cos(angle)*radius).addScaledVector(up,Math.sin(angle)*radius).addScaledVector(front,1.15+(i%2)*.33);
+    // Place real children on an organized exterior cap, stable in world space.
+    const angle=-Math.PI/2+i*Math.PI*2/Math.max(1,list.length);
+    const spread=list.length===1?0:(nested?.origin?.length()>6?.24:.40)+(i%2)*.07;
+    const ring=Math.sin(spread),z=Math.cos(spread),radius=child.children?.length?6.32:6.62;
+    let endpoint;
+    if(node.main&&!nested){
+      const v=1-2*(i+.5)/list.length,a=i*Math.PI*(3-Math.sqrt(5)),r=Math.sqrt(1-v*v);
+      endpoint=new THREE.Vector3(Math.cos(a)*r,v,Math.sin(a)*r).multiplyScalar(radius);
+    }else endpoint=front.clone().multiplyScalar(z*radius).addScaledVector(right,Math.cos(angle)*ring*radius).addScaledVector(up,Math.sin(angle)*ring*radius);
     const cloud=cloudFor(node.day+node.metric.key+child.label,node.metric.color);
-    cloud.position.copy(origin);cloud.scale.setScalar(.05);branchGroup.add(cloud);
-    const sx=Math.cos(angle),sy=Math.sin(angle);
+    cloud.position.copy(endpoint);cloud.scale.setScalar(.001);cloud.visible=false;branchGroup.add(cloud);
+    const sx=Math.cos(angle)*ring,sy=Math.sin(angle)*ring;
     const side=Math.abs(sx)>Math.abs(sy)*.85?(sx<0?"left":"right"):(sy>0?"top":"bottom");
-    branchNodes.push({child,endpoint,cloud,position:origin.clone(),index:i,side});
+    branchNodes.push({child,endpoint,cloud,position:endpoint.clone(),index:i,side,growth:0});
   });
   const segments=16;
   const lineGeo=new THREE.BufferGeometry();
@@ -347,23 +614,43 @@ function expandBranch(index,nested=null){introCancelled=true;
   branchPulse.frustumCulled=false;branchGroup.add(branchPulse);
 }
 function updateBranch(dt,time){
-
   if(!branchGroup)return;
-  branchProgress=Math.min(1,branchProgress+dt*.95);
-  const growth=1-Math.pow(1-branchProgress,3);
+  branchProgress=reduced?1:Math.min(1,branchProgress+dt/1.65);
   const labels=[],linesAttr=branchLine.geometry.attributes.position,pulses=branchPulse.geometry.attributes.position;
+  const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
+  branchPulse.visible=branchProgress>.04;
   for(const e of branchNodes){
-    e.position.lerpVectors(branchOrigin,e.endpoint,growth);
-    e.cloud.position.copy(e.position);e.cloud.scale.setScalar(Math.max(.025,growth*(hoveredChild.value===e.index||selectedChild.value===e.index?1.28:1)));
-    const control=branchOrigin.clone().lerp(e.position,.48).add(new THREE.Vector3(0,.24*growth,0));
-    const path=new THREE.QuadraticBezierCurve3(branchOrigin,control,e.position);
+    const delay=e.index/Math.max(1,branchNodes.length-1)*.13;
+    const local=clamp((branchProgress-delay)/(1-delay),0,1);
+    const lineGrowth=smooth(local/.62),cloudGrowth=smooth((local-.62)/.38);
+    e.growth=cloudGrowth;
+    e.cloud.visible=cloudGrowth>0;
+    e.cloud.scale.setScalar(Math.max(.001,cloudGrowth*(hoveredChild.value===e.index||selectedChild.value===e.index?1.28:1)));
+    const control=branchOrigin.clone().lerp(e.endpoint,.48).add(new THREE.Vector3(0,.24,0));
+    const path=new THREE.QuadraticBezierCurve3(branchOrigin,control,e.endpoint);
     for(let k=0;k<16;k++){
-      const a=path.getPoint(k/16),b=path.getPoint((k+1)/16),j=(e.index*16+k)*2;
+      const a=path.getPoint(lineGrowth*k/16),b=path.getPoint(lineGrowth*(k+1)/16),j=(e.index*16+k)*2;
       linesAttr.setXYZ(j,a.x,a.y,a.z);linesAttr.setXYZ(j+1,b.x,b.y,b.z);
     }
-    for(let k=0;k<3;k++){const p=path.getPoint((time*.31+k/3+e.index*.12)%1);pulses.setXYZ(e.index*3+k,p.x,p.y,p.z);}
+    for(let k=0;k<3;k++){
+      const progress=local<.62?lineGrowth*Math.max(0,1-k*.14):lineGrowth*((time*.31+k/3+e.index*.12)%1);
+      const p=path.getPoint(progress);pulses.setXYZ(e.index*3+k,p.x,p.y,p.z);
+    }
     const proj=e.position.clone().project(camera);
-    labels.push({index:e.index,left:(proj.x+1)*50,top:(1-proj.y)*50,side:e.side,visible:proj.z<1&&proj.z>-1&&growth>.60});
+    const center=branchOrigin.clone().project(camera),dx=(proj.x-center.x)*width,dy=(proj.y-center.y)*height;
+    // Keep the original four-way orientation with a small dead band.
+    // Near a boundary, keep the prior side until the camera crosses it
+    // decisively instead of oscillating between adjacent directions.
+    const horizontal=e.side==='left'||e.side==='right';
+    const ax=Math.abs(dx),ay=Math.abs(dy),threshold=10;
+    if(horizontal){
+      if(ay>ax*1.12+threshold)e.side=dy>0?'top':'bottom';
+      else if(ax>threshold)e.side=dx<0?'left':'right';
+    }else{
+      if(ax>ay*.98+threshold)e.side=dx<0?'left':'right';
+      else if(ay>threshold)e.side=dy>0?'top':'bottom';
+    }
+    labels.push({index:e.index,left:(proj.x+1)*50,top:(1-proj.y)*50,side:e.side,visible:proj.z<1&&proj.z>-1&&cloudGrowth>.55});
   }
   linesAttr.needsUpdate=true;pulses.needsUpdate=true;labelPositions.value=labels;
 }
@@ -372,6 +659,7 @@ function hitChild(x,y){
   const r=host.value.getBoundingClientRect(),nx=(x-r.left)/width*2-1,ny=1-(y-r.top)/height*2;
   let best=-1,dist=30;
   for(const e of branchNodes){
+    if(e.growth<.55)continue;
     const p=e.position.clone().project(camera),d=Math.hypot((p.x-nx)*width/2,(p.y-ny)*height/2);
     if(d<dist&&p.z<1){dist=d;best=e.index;}
   }
@@ -380,7 +668,7 @@ function hitChild(x,y){
 function activateChild(i){
   const child=childItems.value[i];if(!child)return;
   if(child.targetIndex!=null){expandBranch(child.targetIndex);return;}
-  if(child.children?.length){branchTrail.value.push({list:childItems.value,origin:branchOrigin.clone(),title:branchTitle.value,value:branchValue.value,unit:branchUnit.value});expandBranch(branchParent.value,{list:child.children,origin:branchNodes[i].position,title:child.label,value:child.value,unit:child.unit});return;}
+  if(child.children?.length){branchTrail.value.push({list:childItems.value,origin:branchOrigin.clone(),childOrigin:branchNodes[i].position.clone(),title:branchTitle.value,value:branchValue.value,unit:branchUnit.value});expandBranch(branchParent.value,{list:child.children,origin:branchNodes[i].position,title:child.label,value:child.value,unit:child.unit});return;}
   selectedChild.value=i;
 }
 function backBranch(){
@@ -390,23 +678,31 @@ function backBranch(){
 }
 function onEscape(event){
   if(props.recordDay)return;
-  if(event.key==='Escape'&&branchGroup&&!document.documentElement.classList.contains('nav-curtain-open')&&!document.querySelector('.nav-curtain.is-open')&&!document.body.classList.contains('no-scroll'))backBranch();
+  if(event.key==='Escape'&&!document.documentElement.classList.contains('nav-curtain-open')&&!document.querySelector('.nav-curtain.is-open')&&!document.body.classList.contains('no-scroll')){if(sphereMode.value){event.preventDefault();toggleSphere();}else if(branchGroup)backBranch();}
 }
 function hitAt(clientX,clientY){
   if(!host.value||!camera)return -1;
   const rect=host.value.getBoundingClientRect(),nx=(clientX-rect.left)/width*2-1,ny=1-(clientY-rect.top)/height*2;
   let best=-1,score=Infinity;
   for(const node of activeNodes.value){
-    if(node.emptySlot||(node.hub&&!uiVisible.value))continue;
-    projected.set(node.x,node.y,node.z).project(camera);
+    if(node.emptySlot||(node.hub&&(!uiVisible.value||(hubMeshes.find(h=>h.index===node.index)?.growth??0)<.55)))continue;
+    rootPosition(node,projected).project(camera);
     if(projected.z>1||projected.z< -1)continue;
     const distance=Math.hypot((projected.x-nx)*width/2,(projected.y-ny)*height/2);
-    const candidate=distance+projected.z*4;
+    const candidate=distance+projected.z*4-(node.main&&distance<22?12:0);
     if(distance<25&&candidate<score){score=candidate;best=node.index;}
   }
   return best;
 }
 function updatePointer(event){
+  if(event.pointerType==='touch'&&touchPointers.has(event.pointerId)){
+    touchPointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+    if(touchPointers.size>=2&&pinchDistance>0){
+      const [a,b]=[...touchPointers.values()],distance=Math.hypot(a.x-b.x,a.y-b.y);
+      if(distance>0)zoomAt((a.x+b.x)/2,(a.y+b.y)/2,clamp(distance/pinchDistance,.75,1.33));
+      pinchDistance=distance;moved=true;return;
+    }
+  }
   const rect=host.value.getBoundingClientRect();
   pointer.set((event.clientX-rect.left)/width*2-1,1-(event.clientY-rect.top)/height*2);pointerIn=true;
   if(!dragging.value){
@@ -423,28 +719,64 @@ function updatePointer(event){
 }
 function down(event){
   if(event.button!==0&&event.pointerType==='mouse')return;
+
+  if(event.pointerType==='touch'){
+    touchPointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+    if(touchPointers.size>=2){
+      const [a,b]=[...touchPointers.values()];pinchDistance=Math.hypot(a.x-b.x,a.y-b.y);
+      event.currentTarget.setPointerCapture?.(event.pointerId);moved=true;velYaw=velTilt=0;return;
+    }
+  }
   introCancelled=true;dragging.value=true;downId=event.pointerId;lastX=event.clientX;lastY=event.clientY;lastPointerTime=event.timeStamp;dragDistance=0;moved=false;velYaw=velTilt=0;
   hovered.value=-1;hoveredChild.value=-1;event.currentTarget.setPointerCapture?.(event.pointerId);
 }
 function up(event){
+  if(event.pointerType==='touch'){
+    const pinching=pinchDistance>0;touchPointers.delete(event.pointerId);
+    if(pinching){
+      pinchDistance=0;dragging.value=false;downId=-1;moved=true;velYaw=velTilt=0;
+      if(event.currentTarget.hasPointerCapture?.(event.pointerId))event.currentTarget.releasePointerCapture?.(event.pointerId);
+      return;
+    }
+  }
   if(!dragging.value||event.pointerId!==downId)return;
   dragging.value=false;
   if(event.timeStamp-lastPointerTime>100||event.type==='pointercancel')velYaw=velTilt=0;
   event.currentTarget.releasePointerCapture?.(event.pointerId);downId=-1;
   if(!moved&&event.type!=='pointercancel'){
+    const g=globalHit(event.clientX,event.clientY);if(g){selectSphereNode(g);return;}
     const c=hitChild(event.clientX,event.clientY);if(c>=0){activateChild(c);return;}
     const i=hitAt(event.clientX,event.clientY);
-    if(i>=0){expandBranch(i);if(props.recordDay)openRecord(activeNodes.value[i]);}else if(branchGroup&&!props.recordDay)clearBranch();
+    if(i>=0){expandBranch(i);if(props.recordDay)openRecord(nodeAt(i));}else if(branchGroup&&!props.recordDay)clearBranch();
   }
 }
 function leave(){if(!dragging.value){pointerIn=false;hovered.value=-1;hoveredChild.value=-1;}}
-function wheel(event){introCancelled=true;zoomTarget=clamp(zoomTarget*Math.exp(-event.deltaY*.001),.75,2.05);}
+function zoomAt(clientX,clientY,factor){
+  if(!camera||!host.value)return;
+  const old=zoomTarget,next=clamp(old*factor,MIN_ZOOM,MAX_ZOOM);
+  if(Math.abs(next-old)<1e-6)return;
+  const rect=host.value.getBoundingClientRect(),nx=(clientX-rect.left)/Math.max(1,width)*2-1,ny=1-(clientY-rect.top)/Math.max(1,height)*2;
+  const right=new THREE.Vector3(1,0,0).applyQuaternion(camera.quaternion),up=new THREE.Vector3(0,1,0).applyQuaternion(camera.quaternion);
+  const shift=1/old-1/next;
+  focusGoal.addScaledVector(right,nx*(camera.right-camera.left)*.5*shift);
+  focusGoal.addScaledVector(up,ny*(camera.top-camera.bottom)*.5*shift);
+  // At overview scale the whole object is centered again; at close range the
+  // pointer's world position stays under the cursor rather than vanishing.
+  if(next<=1&&next<old)focusGoal.set(0,0,0);
+  else if(focusGoal.length()>8)focusGoal.setLength(8);
+  zoomTarget=next;
+}
+function wheel(event){introCancelled=true;zoomAt(event.clientX,event.clientY,Math.exp(-event.deltaY*.0016));}
 function key(event){introCancelled=true;
-  const n=dataRows.value.length*metrics.length;if(!n)return;
+  const nodes=availableLattice.value;if(!nodes.length)return;
   const move={ArrowLeft:-metrics.length,ArrowRight:metrics.length,ArrowUp:-1,ArrowDown:1};
-  if(event.key in move){event.preventDefault();selected.value=clamp(selected.value+move[event.key],0,n-1);hovered.value=-1;}
+  if(event.key in move){
+    event.preventDefault();const step=move[event.key],goal=selected.value+step;
+    const options=nodes.filter(n=>step>0?n.index>selected.value:n.index<selected.value);
+    selected.value=options.sort((a,b)=>Math.abs(a.index-goal)-Math.abs(b.index-goal))[0]?.index??selected.value;hovered.value=-1;
+  }
   else if(event.key==='Enter'&&(active.value?.hasRecord||active.value?.hub)){event.preventDefault();expandBranch(selected.value);}
-  else if(event.key==='+'||event.key==='-'){event.preventDefault();zoomTarget=clamp(zoomTarget*(event.key==='+'?1.12:.89),.75,2.05);}
+  else if(event.key==='+'||event.key==='-'){event.preventDefault();const r=host.value?.getBoundingClientRect();if(r)zoomAt(r.left+r.width/2,r.top+r.height/2,event.key==='+'?1.22:1/1.22);}
 }
 function openRecord(n=active.value,event=null){
   if(!n?.hasRecord)return;
@@ -456,7 +788,7 @@ function updateBoard(dt){
   if(!uiVisible.value&&!props.recordDay)return;
   const recordNode=props.recordDay?(activeNodes.value.find(n=>n.index===selected.value&&n.day===props.recordDay)||activeNodes.value.find(n=>n.day===props.recordDay)):active.value;
   if(!recordNode||!camera)return;
-  const point=branchGroup&&!props.recordDay?branchOrigin.clone():new THREE.Vector3(recordNode.x,recordNode.y,recordNode.z);
+  const point=sphereMode.value&&sphereSelected.value?sphereSelected.value.target.clone():branchGroup&&!props.recordDay?branchOrigin.clone():rootPosition(recordNode);
   if(!props.recordDay&&branchGroup&&chosenChild.value){
     const child=branchNodes[selectedChild.value];
     if(child)point.copy(child.position);
@@ -501,50 +833,88 @@ function render(time){
         yawTarget=mix(Math.PI/4,.36,e);tiltTarget=mix(ISO_TILT,.29,e);
       }
     }
-    yaw=damp(yaw,yawTarget,9,dt);tilt=damp(tilt,tiltTarget,9,dt);zoom=damp(zoom,zoomTarget,9,dt);
+    updateSphere(dt);
+    yaw=damp(yaw,yawTarget,9,dt);tilt=damp(tilt,tiltTarget,9,dt);zoom=damp(zoom,zoomTarget,9,dt);uniforms.detailZoom.value=zoom;
     uniforms.focusStrength.value=damp(uniforms.focusStrength.value,branchGroup?1:0,6,dt);
-    focusPosition.lerp(focusGoal,1-Math.exp(-dt*5));orbit();updateBranch(dt,elapsed);updateHubs(dt);updateBoard(dt);
+    focusPosition.lerp(focusGoal,1-Math.exp(-dt*8));orbit();updateBranch(dt,elapsed);updateHubs(dt);updateBoard(dt);
     brush=damp(brush,pointerIn&&!dragging.value&&!reduced?1:0,7,dt);
     brushPointer.lerp(pointer,1-Math.exp(-dt*8));
-    uniforms.brush.value=brush;uniforms.progress.value=reduced||introCancelled?1.25:1.25*clamp((elapsed-INTRO.skeleton)/1.5,0,1);
+    uniforms.brush.value=brush;uniforms.progress.value=reduced||introCancelled?1.25:1.25*clamp((elapsed-INTRO.skeleton)/(INTRO.overlap-INTRO.skeleton),0,1);
     uniforms.selectedNode.value=branchParent.value>=0?branchParent.value:hovered.value;
-    if(lines){const skeleton=clamp(elapsed/INTRO.skeleton,0,1),fade=clamp((elapsed-INTRO.skeleton)/1.2,0,1);lines.material.opacity=mix(.16,.075,fade)*(reduced||introCancelled?1:skeleton)*mix(1,.3,uniforms.focusStrength.value);}
-    if(selectionLine)selectionLine.visible=uiVisible.value&&(hovered.value>=0||branchParent.value>=0)&&!(activeNodes.value[branchParent.value>=0?branchParent.value:hovered.value]?.hub);
+    if(lines){const skeleton=clamp(elapsed/INTRO.skeleton,0,1),fade=clamp((elapsed-INTRO.skeleton)/1.2,0,1);lines.material.opacity=mix(.16,.075,fade)*(reduced||introCancelled?1:skeleton)*mix(1,.3,uniforms.focusStrength.value)*mix(1,.82,sphereBlend());}
+    if(selectionLine)selectionLine.visible=sphereProgress===0&&uiVisible.value&&(hovered.value>=0||branchParent.value>=0)&&!(nodeAt(branchParent.value>=0?branchParent.value:hovered.value)?.hub);
     if(selectionLine&&active.value){
-      const p=activeNodes.value[branchParent.value>=0?branchParent.value:hovered.value]||active.value,attr=selectionLine.geometry.attributes.position;
+      const p=nodeAt(branchParent.value>=0?branchParent.value:hovered.value)||active.value,attr=selectionLine.geometry.attributes.position;
       if(Math.abs(attr.getX(0)-p.x)>1e-5||Math.abs(attr.getZ(0)-p.z)>1e-5||Math.abs(attr.getY(0)+3.45)>1e-5){attr.setXYZ(0,p.x,-3.45,p.z);attr.setXYZ(1,p.x,3.45,p.z);attr.needsUpdate=true;}
     }
-    if(debug&&stage.value){stage.value.dataset.yaw=yaw.toFixed(4);stage.value.dataset.zoom=zoom.toFixed(3);stage.value.dataset.node=String(active.value?.index??-1);stage.value.dataset.branch=String(branchParent.value);stage.value.dataset.children=String(branchNodes.length);stage.value.dataset.intro=introPhase();stage.value.dataset.ui=String(uiVisible.value);stage.value.dataset.nodeReveal=uniforms.progress.value.toFixed(3);stage.value.dataset.wind=windVector.length().toFixed(3);stage.value.dataset.anchor=boardAnchor?boardAnchor.dx.toFixed(2)+","+boardAnchor.dy.toFixed(2):"";stage.value.dataset.board=props.recordDay?"record":"readout";}
+    if(debug&&stage.value){stage.value.dataset.yaw=yaw.toFixed(4);stage.value.dataset.zoom=zoom.toFixed(3);stage.value.dataset.node=String(active.value?.index??-1);stage.value.dataset.branch=String(branchParent.value);stage.value.dataset.children=String(branchNodes.length);stage.value.dataset.sphere=String(sphereMode.value);stage.value.dataset.sphereProgress=sphereProgress.toFixed(3);stage.value.dataset.sphereDuration=sphereDuration.toFixed(2);stage.value.dataset.focus=focusPosition.toArray().map(v=>v.toFixed(3)).join(',');stage.value.dataset.branchProgress=branchProgress.toFixed(3);stage.value.dataset.hubGrowth=hubMeshes.map(h=>(h.growth||0).toFixed(2)).join(",");stage.value.dataset.mainLinks=String(mainRepresentatives.length);stage.value.dataset.hubs=String(availableHubs.value.length);stage.value.dataset.sphereNodes=String(sphereCount.value);stage.value.dataset.sphereDepth=String(sphereNodes.reduce((max,n)=>Math.max(max,n.depth),0));stage.value.dataset.intro=introPhase();stage.value.dataset.ui=String(uiVisible.value);stage.value.dataset.nodeReveal=uniforms.progress.value.toFixed(3);stage.value.dataset.wind=windVector.length().toFixed(3);stage.value.dataset.anchor=boardAnchor?boardAnchor.dx.toFixed(2)+","+boardAnchor.dy.toFixed(2):"";stage.value.dataset.board=props.recordDay?"record":"readout";}
   }
   renderer.render(scene,camera);frame=requestAnimationFrame(render);
 }
+function buildMainLinks(){
+  if(!hubGroup)return;
+  if(mainLinks){hubGroup.remove(mainLinks);mainLinks.geometry.dispose();mainLinks.material.dispose();}
+  const spokes=[[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
+  mainRepresentatives=metrics.flatMap((metric,i)=>{
+    const candidates=availableLattice.value.filter(n=>n.metric.key===metric.key);
+    if(!candidates.length)return [];
+    const [x,y,z]=spokes[i],score=n=>{const radius=Math.hypot(n.x,n.y,n.z)||1;return (n.x*x+n.y*y+n.z*z)/radius*10-Math.abs(radius-2.75)*.48;};
+    const target=candidates.reduce((a,b)=>score(b)>score(a)?b:a);
+    return [{target:new THREE.Vector3(target.x,target.y,target.z),color:new THREE.Color(metric.color)}];
+  });
+  const geo=new THREE.BufferGeometry(),colors=[];
+  for(const entry of mainRepresentatives)colors.push(...entry.color.toArray(),...entry.color.toArray());
+  geo.setAttribute('position',new THREE.Float32BufferAttribute(new Float32Array(mainRepresentatives.length*6),3));
+  geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  mainLinks=new THREE.LineSegments(geo,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.34,depthWrite:false}));
+  mainLinks.frustumCulled=false;hubGroup.add(mainLinks);
+}
 function buildHubs(){
   if(hubGroup)return;
-  hubGroup=new THREE.Group();hubGroup.visible=false;root.add(hubGroup);
+  hubGroup=new THREE.Group();hubGroup.visible=true;root.add(hubGroup);
   for(const n of hubs.value){
-    const cloud=cloudFor(n.metric.key,n.metric.color);
-    const origin=new THREE.Vector3(n.metric.key==="insights"?n.x:Math.sign(n.x)*3.45,n.metric.key==="insights"?-3.45:n.y,n.z);
-    const endpoint=new THREE.Vector3(n.x,n.y,n.z);cloud.position.copy(origin);cloud.scale.setScalar(.001);hubGroup.add(cloud);
+    const cloud=cloudFor(n.metric.key,n.metric.color,!!n.main);
+    const endpoint=new THREE.Vector3(n.x,n.y,n.z),origin=new THREE.Vector3();
+    cloud.position.copy(endpoint);cloud.scale.setScalar(.001);cloud.visible=false;hubGroup.add(cloud);
     const g=new THREE.BufferGeometry().setFromPoints([origin,origin]);
     const line=new THREE.Line(g,new THREE.LineBasicMaterial({color:ink,transparent:true,opacity:.25,depthWrite:false}));hubGroup.add(line);
-    hubMeshes.push({cloud,line,index:n.index,origin,endpoint});
+    hubMeshes.push({cloud,line,index:n.index,origin,endpoint,born:null,growth:0});
   }
+  buildMainLinks();
 }
 function updateHubs(dt){
   if(!hubGroup)return;
-  const visible=elapsed>INTRO.unfold||introCancelled||reduced;
-  hubGroup.visible=visible;
-  hubLabels.value=hubMeshes.map(({cloud,line,index,origin,endpoint},i)=>{
-    const n=activeNodes.value[index],isActive=branchParent.value===index;
+  hubGroup.visible=true;
+  const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
+  hubLabels.value=hubMeshes.map((hub,i)=>{
+    const {cloud,line,index,origin,endpoint}=hub,n=nodeAt(index),isActive=branchParent.value===index;
+    if(!n){hub.born=null;hub.growth=0;cloud.visible=false;line.visible=false;return {index,label:'',left:0,top:0,visible:false};}
+    const start=n.main?INTRO.skeleton:INTRO.unfold+i*.17;
+    const visible=elapsed>=start||introCancelled||reduced;
+    if(hub.born===null)hub.born=Math.max(elapsed,introCancelled?elapsed:start);
+    if(introCancelled&&hub.born>elapsed)hub.born=elapsed;
+    const t=reduced?1:clamp((elapsed-hub.born)/(n.main?1.15:1.4),0,1);
+    const lineGrowth=n.main?0:smooth(t/.60),cloudGrowth=n.main?smooth(t):smooth((t-.60)/.40);
+    hub.growth=cloudGrowth;
     const pulse=n.metric.key==='live'&&liveSignal.value?1+.09*Math.sin(elapsed*3):1;
-    const t=introCancelled||reduced?1:clamp((elapsed-INTRO.unfold-i*.15)/.84,0,1),growth=1-Math.pow(1-t,3);
-    cloud.position.lerpVectors(origin,endpoint,growth);
-    cloud.scale.setScalar(damp(cloud.scale.x,visible?growth*(isActive?1.65:1.35)*pulse:0,6,dt));
-    const attr=line.geometry.attributes.position;attr.setXYZ(1,cloud.position.x,cloud.position.y,cloud.position.z);attr.needsUpdate=true;
-    line.material.opacity=growth*(branchParent.value>=0&&!isActive?.06:.22);
-    const p=cloud.position.clone().project(camera);
-    return {index,label:n.metric.key==='live'?'LIVE SIGNALS':n.metric.key==='traffic'?'SITE TRAFFIC':'INSIGHTS',left:(p.x+1)*50,top:(1-p.y)*50,visible:uiVisible.value&&p.z>-1&&p.z<1&&(!branchGroup||isActive)};
+    cloud.visible=visible&&cloudGrowth>0;line.visible=visible&&!n.main&&lineGrowth>0;
+    const scale=cloudGrowth*(n.main?(isActive?2.85:2.45):(isActive?1.65:1.35))*pulse;
+    cloud.scale.setScalar(Math.max(.001,damp(cloud.scale.x,scale,11,dt)));
+    const tip=origin.clone().lerp(endpoint,lineGrowth),attr=line.geometry.attributes.position;
+    attr.setXYZ(0,origin.x,origin.y,origin.z);attr.setXYZ(1,tip.x,tip.y,tip.z);attr.needsUpdate=true;
+    line.material.opacity=lineGrowth*(branchParent.value>=0&&!isActive?.08:.24)*mix(1,.82,sphereBlend());
+    const p=endpoint.clone().project(camera);
+    return {index,label:n.main?'MAIN NODE':n.metric.key==='live'?'LIVE SIGNALS':'SITE TRAFFIC',main:!!n.main,left:(p.x+1)*50,top:(1-p.y)*50,visible:sphereProgress<.05&&uiVisible.value&&cloudGrowth>.65&&p.z>-1&&p.z<1&&(!branchGroup||isActive)};
   });
+  if(mainLinks){
+    const main=hubMeshes.find(h=>h.index===218);
+    const t=smooth((main?.growth??0)*1.4-.4);
+    const attr=mainLinks.geometry.attributes.position;
+    for(const [i,entry] of mainRepresentatives.entries()){
+      attr.setXYZ(i*2,0,0,0);attr.setXYZ(i*2+1,entry.target.x*t,entry.target.y*t,entry.target.z*t);
+    }
+    attr.needsUpdate=true;mainLinks.material.opacity=.38*t*mix(1,.70,sphereBlend());
+  }
 }
 async function loadSignal(path,target){
   if(!signalController||document.hidden)return;
@@ -577,14 +947,14 @@ function resume(){if(!initialized||running)return;if(!uiVisible.value)document.d
 function pause(){document.documentElement.classList.remove("matrix-boot");stopSignals();running=false;if(frame)cancelAnimationFrame(frame);frame=0;}
 function dispose(){
   pause();window.removeEventListener('keydown',onEscape,true);resizeObserver?.disconnect();themeObserver?.disconnect();
-  clearBranch(false);freeObject(points);freeObject(lines);freeObject(selectionLine);
-  if(hubGroup){root?.remove(hubGroup);hubGroup.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});hubGroup=null;hubMeshes=[];}
+  resetSphere();clearBranch(false);freeObject(points);freeObject(lines);freeObject(selectionLine);
+  if(hubGroup){root?.remove(hubGroup);hubGroup.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});hubGroup=null;hubMeshes=[];mainLinks=null;mainRepresentatives=[];}
   renderer?.forceContextLoss();renderer?.dispose();renderer?.domElement.remove();
   renderer=scene=camera=root=points=lines=selectionLine=null;initialized=false;
 }
-watch(()=>latticeNodes.value.map(n=>n.day+':'+n.missing).join('|'),()=>{if(initialized)build();});
+watch(()=>availableLattice.value.map(n=>n.index+':'+n.day).join('|'),()=>{if(initialized)build();});
 function refreshBranchData(){
-  const n=activeNodes.value[branchParent.value];if(!n?.hub)return;
+  const n=nodeAt(branchParent.value);if(!n?.hub)return;
   let list=childrenFor(n),path=[...branchTrail.value.map(p=>p.title).filter(Boolean),branchTitle.value].filter(Boolean);
   for(const label of path){const current=list.find(c=>c.label===label);if(!current)return;branchValue.value=current.value;branchUnit.value=current.unit||'';list=current.children||[];}
   if(list.length!==childItems.value.length||list.some((c,i)=>c.label!==childItems.value[i]?.label))return;
@@ -617,7 +987,7 @@ function matrixAnchor(){
 function activateSharedMatrix(){if(initialized)resume();else init();if(!releaseSharedAnchor)releaseSharedAnchor=registerPageAnchor('life',matrixAnchor);}
 function releaseMatrixAnchor(){releaseSharedAnchor?.();releaseSharedAnchor=null;}
 onMounted(activateSharedMatrix);onActivated(activateSharedMatrix);
-onDeactivated(()=>{releaseMatrixAnchor();pause();});onBeforeUnmount(()=>{releaseMatrixAnchor();dispose();});
+onDeactivated(()=>{releaseMatrixAnchor();if(sphereMode.value||sphereProgress>0)resetSphere();pause();});onBeforeUnmount(()=>{releaseMatrixAnchor();dispose();});
 </script>
 
 <template>
@@ -632,21 +1002,21 @@ onDeactivated(()=>{releaseMatrixAnchor();pause();});onBeforeUnmount(()=>{release
           :aria-label="n.day+' '+n.metric.label+' '+fmt(n.value,n.metric.unit)" @click="openRecord(n)"><span>{{ n.day.slice(5) }}</span><i :style="{background:n.metric.color,opacity:n.missing?.45:1}"></i></button>
       </div>
       <div class="lm-hub-labels" :class="{'is-revealed':uiVisible||fallback}">
-        <button v-for="h in hubLabels" :key="h.index" v-show="h.visible" :style="{left:h.left+'%',top:h.top+'%'}" class="lm-hub-label" @click="expandBranch(h.index)">{{h.label}}</button>
+        <button v-for="h in hubLabels" :key="h.index" v-show="h.visible" :style="{left:h.left+'%',top:h.top+'%'}" class="lm-hub-label" :class="{'is-main':h.main}" @click="expandBranch(h.index)">{{h.label}}</button>
       </div>
       <div class="lm-node-labels" :class="{'is-revealed':uiVisible||fallback}" aria-label="Branch data">
         <button type="button" v-for="l in labelPositions" :key="l.index" v-show="l.visible" class="lm-node-label"
           :class="[l.side,{'is-active':hoveredChild===l.index||selectedChild===l.index,'is-promoted-label':selectedChild===l.index,'is-numeric':typeof childItems[l.index]?.value==='number','is-long':String(childItems[l.index]?.value??'').length>18}]" @click.stop="activateChild(l.index)"
-          :style="{left:l.left+'%',top:l.top+'%'}">
+          :data-index="l.index" :style="{left:l.left+'%',top:l.top+'%'}">
           <span>{{ childItems[l.index]?.label }}</span>
           <b :class="{'is-promoted':selectedChild===l.index}">{{ fmt(childItems[l.index]?.value,childItems[l.index]?.unit) }} <small>{{ childItems[l.index]?.unit }}</small></b>
         </button>
       </div>
-      <svg v-if="!fallback&&active&&board.visible" class="lm-tether" aria-hidden="true">
+      <svg v-if="!fallback&&active&&board.visible&&(!sphereMode||sphereSelected)" class="lm-tether" aria-hidden="true">
         <path :d="'M '+board.x+' '+board.y+' L '+board.endX+' '+board.endY" :stroke="active.metric.color" />
         <circle :cx="board.x" :cy="board.y" r="3" :stroke="active.metric.color" />
       </svg>
-      <div v-if="active&&!recordDay&&(uiVisible||fallback)" class="lm-reading lm-spatial-readout" :class="{'is-fallback':fallback}" :style="fallback?{}:boardStyle" aria-live="polite">
+      <div v-if="active&&!recordDay&&(uiVisible||fallback)&&(!sphereMode||sphereSelected)" class="lm-reading lm-spatial-readout" :class="{'is-fallback':fallback}" :style="fallback?{}:boardStyle" aria-live="polite">
         <span>{{ active.day }} / {{ displayLabel }}</span>
         <div :key="valueIdentity" class="lm-floating-value" :class="valueSize"><b>{{ displayFormatted }}<small v-if="displayValue!=null && displayUnit"> {{ displayUnit }}</small></b></div>
         <p v-if="displayNote" class="lm-value-note">{{displayNote}}</p>
@@ -655,8 +1025,11 @@ onDeactivated(()=>{releaseMatrixAnchor();pause();});onBeforeUnmount(()=>{release
       </div>
       <div id="life-matrix-record" class="lm-record-dock" :class="{'is-fallback':fallback,'is-open':recordDay}" :style="fallback?{}:boardStyle"></div>
             <div class="lm-controls lm-intro-chrome" :class="{'is-revealed':uiVisible||fallback}">
-        <span class="lm-view-index">216 NODES · 6 DIMENSIONS</span>
-        <span class="lm-hint"><template v-if="branchParent>=0">ESC TO RETURN <i>·</i> SELECT A BRANCH</template><template v-else>DRAG TO ROTATE <i>·</i> SELECT A NODE</template></span>
+        <div class="lm-mode-controls">
+          <span class="lm-view-index">{{sphereMode?sphereCount+' NODES · SPHERE':latticeCount+' NODES · 6 DIMENSIONS'}}</span>
+          <button v-if="!fallback&&!recordDay" class="lm-sphere-toggle" type="button" :disabled="!sphereMode&&!canExpandSphere" :aria-pressed="sphereMode" @click.stop="toggleSphere"><span aria-hidden="true">{{sphereMode?'−':'+'}}</span> {{sphereMode?'COLLAPSE ALL':'EXPAND ALL'}}</button>
+        </div>
+        <span class="lm-hint"><template v-if="sphereMode">DRAG TO ORBIT <i>·</i> SELECT ANY NODE</template><template v-else-if="branchParent>=0">ESC TO RETURN <i>·</i> SELECT A BRANCH</template><template v-else>DRAG TO ROTATE <i>·</i> SELECT A NODE</template></span>
         <span class="lm-time">{{ clock }} <i>UTC+8</i></span>
       </div>
       <div class="lm-legend lm-intro-chrome" :class="{'is-revealed':uiVisible||fallback}" aria-label="Six data layers">
@@ -716,7 +1089,7 @@ onDeactivated(()=>{releaseMatrixAnchor();pause();});onBeforeUnmount(()=>{release
 
 .lm-hub-labels{position:absolute;inset:0;pointer-events:none;z-index:3}
 .lm-hub-label{position:absolute;transform:translate(-50%,16px);border:0;background:transparent;color:var(--text-secondary);padding:5px;font:9px/1.2 'JetBrains Mono',monospace;letter-spacing:.07em;white-space:nowrap;pointer-events:auto}
-.lm-hub-label:hover{color:var(--text-primary)}
+.lm-hub-label:hover{color:var(--text-primary)}.lm-hub-label.is-main{color:var(--text-primary);letter-spacing:.14em;font-weight:600;transform:translate(-50%,26px)}
 .lm-spatial-readout{border:0;background:color-mix(in srgb,var(--bg) 92%,transparent);padding:12px 14px;gap:7px}
 .lm-spatial-readout span{color:var(--lm-muted);letter-spacing:.12em;white-space:normal;overflow-wrap:anywhere}
 .lm-spatial-readout b{font-size:30px;max-width:100%;overflow-wrap:anywhere}
@@ -727,6 +1100,11 @@ onDeactivated(()=>{releaseMatrixAnchor();pause();});onBeforeUnmount(()=>{release
 
 
 .lm-view-index{color:var(--lm-muted)}
+.lm-mode-controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;position:relative;z-index:6}
+.lm-sphere-toggle{border:1px solid color-mix(in srgb,var(--text-primary) 40%,transparent);color:var(--text-primary);background:var(--bg);font:9px/1.2 'JetBrains Mono',monospace;letter-spacing:.10em;padding:7px 10px;white-space:nowrap;cursor:pointer;transition:background .3s,color .3s}
+.lm-sphere-toggle:hover,.lm-sphere-toggle[aria-pressed=true]{background:var(--text-primary);color:var(--bg)}
+.lm-sphere-toggle:disabled{opacity:.35;cursor:default}.lm-sphere-toggle span{font-size:12px}
+@media(max-width:700px){.lm-mode-controls{justify-content:center}.lm-sphere-toggle{font-size:9px;padding:8px 12px}}
 @media(max-width:700px){.lm-view-index{display:none}.lm-hub-label{font-size:8px}}
 
 :global(body:has(.lm-stage.is-intro) #header),:global(body:has(.matrix-page.matrix-loading) #header){visibility:hidden!important;opacity:0!important;pointer-events:none!important}
@@ -762,6 +1140,11 @@ onDeactivated(()=>{releaseMatrixAnchor();pause();});onBeforeUnmount(()=>{release
 @media(max-width:700px){.lm-node-label{font-size:7px;max-width:100px;gap:3px;padding:3px}.lm-node-label span{max-width:100px}.lm-node-label b{font-size:15px}.lm-node-label.is-numeric b{font-size:23px}.lm-node-label.is-long b{font-size:9px;max-width:95px}.lm-node-label.left{transform:translate(calc(-100% - 7px),-50%)}.lm-node-label.right{transform:translate(7px,-50%)}.lm-node-label.top{transform:translate(-50%,calc(-100% - 7px))}.lm-node-label.bottom{transform:translate(-50%,7px)}}
 
 .lm-node-label.is-promoted-label{opacity:0;pointer-events:none}
+/* Only the existing four-way offset is eased; projected left/top and all
+   Three.js connection geometry remain attached to the real node. */
+.lm-node-label{width:max-content;transition:transform .36s cubic-bezier(.22,.61,.36,1),color .2s;will-change:transform}
+.lm-node-label.is-numeric b{justify-self:center;text-align:center;font-variant-numeric:tabular-nums}
+@media(prefers-reduced-motion:reduce){.lm-node-label{transition:none}}
 
 .life-matrix{position:relative;height:100%;overflow:hidden}
 .lm-notes{position:absolute;z-index:8;top:65px;right:clamp(18px,4vw,64px);left:auto;width:min(310px,calc(100% - 36px));margin:0;padding:0 10px;max-height:min(38dvh,300px);overflow:auto;overscroll-behavior:contain;background:var(--bg)}

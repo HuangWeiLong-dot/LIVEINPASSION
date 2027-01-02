@@ -86,7 +86,7 @@ const memoryParallax={x:0,y:0};
 let beam = 0;
 
 function focusBoard(open) {
-  if (workspaceActive.value || boardClosing || poiItem.value || failed.value || focused.value===open) return;
+  if (!ready.value || !introReady.value || workspaceActive.value || boardClosing || poiItem.value || failed.value || focused.value===open) return;
   const start={closeUp:Math.max(.001,lens.closeUp),zoom:magnification,x:boardPan.x,y:boardPan.y,px:memoryParallax.x,py:memoryParallax.y};
   const restX=identityMesh?.position.x||0,restY=identityMesh?.position.y||0;
   boardTraveling=true;velocity.x=velocity.y=0;pointerDirty=false;updateHover(null);
@@ -203,6 +203,7 @@ const rootEl = ref(null);
 const stageEl = ref(null);
 const canvasEl = ref(null);
 const ready = ref(false);
+let boardDisposed=false;
 const failed = ref(false);
 const canvasEpoch=ref(0);
 let boardContextLost=false,boardRecovering=false,restoreTimer=0,environmentTarget=null;
@@ -337,11 +338,14 @@ function loadImage(url) {
     img.crossOrigin = 'anonymous';
     img.decoding = 'async';
     let done = false;
-    const fin = (v) => { if (!done) { done = true; resolve(v); } };
-    img.onload = () => fin(img);
+    let timer;
+    const fin = (v) => { if (!done) { done = true; clearTimeout(timer); img.onload=img.onerror=null; resolve(v); } };
+    img.onload = async () => {
+      try { await img.decode(); fin(img); } catch { fin(null); }
+    };
     img.onerror = () => fin(null);
+    timer=setTimeout(() => fin(null),12000);
     img.src = url;
-    setTimeout(() => fin(img && img.complete && img.naturalWidth ? img : null), 12000);
   });
   imgCache.set(url, p);
   return p;
@@ -1234,9 +1238,44 @@ function buildProceduralBoard() {
   return { foregroundMats: fgMats, foregroundMeshes: fgMeshes };
 }
 
-// 内容纹理异步补齐（先占位，图片回来原地换 map）
-async function patchContent() {
-  try { await document.fonts?.ready; } catch (err) { /* noop */ }
+// Start decoding the exact randomized selection as soon as this scene mounts.
+function prepareMemoryMedia(){
+  const resolveMedia=async spec=>{
+    const [img,...extra]=await Promise.all([loadImage(spec.image),...(spec.images||[]).map(loadImage)]);
+    return {img,extra};
+  };
+  const matches=(spec,result)=>spec.kind==='contact'
+    ?result.extra.length>0&&result.extra.every(Boolean):!!result.img;
+  let timer;
+  const deadline=new Promise(resolve=>{timer=setTimeout(()=>resolve(null),2500);});
+  const identity=loadImage(IDENTITY.image);
+  const tiles=Promise.all(boardItems.value.map(async item=>{
+    if(item.kind==='type'||item.kind==='essay')return {item,img:null,extra:[]};
+    // Fixed portraits are local and never replaced by a different person.
+    if(item.kind==='persona'){
+      const result=await resolveMedia(item);
+      if(!matches(item,result))throw new Error('Missing archive portrait: '+item.id);
+      return {item,...result};
+    }
+    const backup=item.fallback;
+    const local=backup?resolveMedia(backup):Promise.resolve(null);
+    const result=await Promise.race([resolveMedia(item),deadline]);
+    if(result&&matches(item,result))return {item,...result};
+    const fallback=await local;
+    if(fallback&&matches(backup,fallback))return {item:backup,...fallback};
+    // No empty photo placeholders on a failed network request: retain the
+    // actual selected title/link as an aligned text tile.
+    return {item:{...item,kind:'type',lines:[]},img:null,extra:[]};
+  }));
+  return Promise.all([identity,tiles]).then(([img,entries])=>{
+    if(!img)throw new Error('Missing archive identity portrait');
+    return {identity:img,entries:new Map(entries.map(entry=>[entry.item.id,entry]))};
+  }).finally(()=>clearTimeout(timer));
+}
+
+async function patchContent(media) {
+  try { await document.fonts?.load('400 40px Poppins'); } catch { /* fallback font */ }
+  if(boardDisposed)return;
   const setMap = (entry, canvas, srgb = true) => {
     if (!T || !canvas) return null;
     const t = canvasTex(canvas, srgb, true);
@@ -1303,44 +1342,26 @@ async function patchContent() {
   }
 
   // 海报
-  for (const entry of posts.filter((p) => p.kind !== 'persona')) {
-    jobs.push((async () => {
-      const item=entry.item;
-      const resolveMedia=async spec=>({
-        img:spec.image?await loadImage(spec.image):null,
-        extra:await Promise.all((spec.images||[]).map(loadImage)),
-      });
-      if(item.kind==='type'||item.kind==='essay'){
-        setMap(entry,makeMemoryCanvas(item));return;
-      }
-      const requested=resolveMedia(item);
-      // Local original images serve as the immediate fallback if the CMS
-      // is slow/offline. Link and displayed content always agree.
-      const backup=item.fallback?{...item.fallback,ratio:item.ratio,alignBottom:item.alignBottom}:null;
-      const matches=(spec,result)=>spec.kind==='contact'?result.extra.length>0&&result.extra.every(Boolean):!!result.img;
-      if(backup&&backup.kind!=='type'&&backup.kind!=='essay'){
-        const cached=await resolveMedia(backup);
-        if(matches(backup,cached)){
-          setMap(entry,makeMemoryCanvas(backup,cached.img,cached.extra));
-          entry.item=backup;
-        }
-      }
-      const result=await requested;
-      if(matches(item,result)){
-        setMap(entry,makeMemoryCanvas(item,result.img,result.extra));entry.item=item;
-      }
-      const slotIndex=boardItems.value.findIndex(p=>p.id===item.id);
-      if(slotIndex>=0)boardItems.value[slotIndex]=entry.item;
-
-    })());
+  for (const entry of posts.filter(p=>p.kind!=='persona')) {
+    const prepared=media.entries.get(entry.item.id);
+    if(!prepared)continue;
+    const item={...prepared.item,ratio:entry.item.ratio,alignBottom:entry.item.alignBottom};
+    const isText=item.kind==='type'||item.kind==='essay';
+    entry.mat.userData.archiveText=isText;
+    entry.mat.color.set(isText?(isDark.value?0xffffff:0x171717):0xffffff);
+    setMap(entry,makeMemoryCanvas(item,prepared.img,prepared.extra));
+    entry.item=item;
+    const slotIndex=boardItems.value.findIndex(p=>p.id===item.id);
+    if(slotIndex>=0)boardItems.value[slotIndex]=item;
   }
 
   // 身份
   jobs.push((async () => {
-    const idImg = await loadImage(IDENTITY.image);
+    const idImg = media.identity;
     if (idImg && identityMesh) {
       const c = makeIdentityCanvas(idImg,identityMesh.geometry.parameters.height/identityMesh.geometry.parameters.width);
       const t = canvasTex(c, true, true);
+      identityMesh.material.map?.dispose();
       identityMesh.material.map = t;
       if(identityMesh.material.isMeshStandardMaterial) identityMesh.material.emissiveMap = t;
       identityMesh.material.needsUpdate = true;
@@ -2442,9 +2463,12 @@ function onKey(e) {
 
 async function boot() {
   if (T) return;
-  loadImage(IDENTITY.image);
+  const pendingMedia=prepareMemoryMedia();
+  // Attach a rejection handler immediately while the renderer initializes.
+  pendingMedia.catch(()=>{});
   T = await import('three');
   tex = await loadStyleTextures();
+  if(boardDisposed)return;
   preparePaperCanvases();
   refreshPaperTextures();
   initScene();
@@ -2455,13 +2479,24 @@ async function boot() {
   foregroundMats = fg.foregroundMats;
   foregroundMeshes = fg.foregroundMeshes;
   applyThemeColors();
-  // 占位纹理由 buildProceduralBoard 已设置；真图异步补
   resize();
   setIntroState();
+  const media=await pendingMedia;
+  if(boardDisposed)return;
+  await patchContent(media);
+  if(boardDisposed)return;
+  // Upload final textures even if the entrance animation has hidden the tiles.
+  for(const mesh of [identityMesh,...posts.map(p=>p.mesh),...scatterPapers.map(p=>p.mesh)]){
+    if(mesh?.material?.map)renderer.initTexture(mesh.material.map);
+  }
+  // The first exposed frame already has its decoded textures.
+  // Keep the existing card reveal, but never expose a loading placeholder.
+  resize();
+  applyThemeColors();
+  render();
   ready.value = true;
-  startLoop();
+  if(homeActive)startLoop();
   if (pendingIntro || introReady.value) { pendingIntro = false; playIntro(); }
-  patchContent().catch((err) => console.warn('[ClueBoard3D] content patch failed', err));
   if (new URLSearchParams(window.location.search).has('debug')) {
     const screenPoint = (v) => {
       const rect = canvasEl.value.getBoundingClientRect();
@@ -2561,7 +2596,7 @@ function boardRestored(){
   });
 }
 function requestBoardRecovery(){
-  if(!homeActive||boardRecovering||!scene||!camera)return;
+  if(!ready.value||!homeActive||boardRecovering||!scene||!camera)return;
   clearTimeout(restoreTimer);
   if(renderer&&!boardContextLost&&!renderer.getContext()?.isContextLost()){
     failed.value=false;startLoop();return;
@@ -2606,13 +2641,13 @@ onMounted(() => {
   const vis = () => { if (document.hidden) stopLoop(); else if(homeActive)requestBoardRecovery(); };
   document.addEventListener('visibilitychange', vis);
   onUnmountedCleanup.push(() => document.removeEventListener('visibilitychange', vis));
-  boot().catch((err) => { console.error('[ClueBoard3D] boot failed', err); failed.value = true; });
+  boot().catch((err) => { if(!boardDisposed){console.error('[ClueBoard3D] boot failed', err); failed.value = true;} });
 });
 
 onActivated(() => {
   homeActive = true;
   document.documentElement.classList.add('home-board');
-  if(T){if(boardContextLost||!renderer||renderer.getContext()?.isContextLost())requestBoardRecovery();else if(!raf)startLoop();}
+  if(ready.value&&T){if(boardContextLost||!renderer||renderer.getContext()?.isContextLost())requestBoardRecovery();else if(!raf){resize();render();startLoop();}}
 });
 
 onDeactivated(() => {
@@ -2626,6 +2661,7 @@ onDeactivated(() => {
 
 const onUnmountedCleanup = [];
 onBeforeUnmount(() => {
+  boardDisposed=true;
   gsap.killTweensOf(lens);
   gsap.killTweensOf(workspaceLens);
   homeActive = false;
@@ -2654,7 +2690,7 @@ function reloadPage() { window.location.reload(); }
     ref="rootEl"
     class="cb3"
     :class="{
-      'is-ready': ready,
+      'is-ready': ready && introReady,
       'is-focused': focused,
       'is-workstation': workspaceActive,
       'is-failed': failed,
@@ -2666,7 +2702,7 @@ function reloadPage() { window.location.reload(); }
     <RoomSurfaces ref="surfaces" />
     <DeskRoom :inert="focused" :workspace-active="workspaceActive" :workspace-ready="workspaceReady" @open-workspace="openWorkspace" @close-workspace="closeWorkspace" />
     <button v-if="focused" type="button" class="board-exit-layer" tabindex="-1" aria-label="Return to room" @click.stop="exitArchive" />
-    <div class="wall-frame" :inert="workspaceActive">
+    <div class="wall-frame" :inert="workspaceActive || !ready || !introReady">
       <div class="archive-frame-trim" aria-hidden="true" />
       <div ref="stageEl" class="cb3-stage">
         <canvas :key="canvasEpoch" ref="canvasEl" class="cb3-canvas" @wheel.prevent="onWheel" @pointerenter="hovering = true" tabindex="0" aria-label="Interactive archive. Enter to zoom, Escape to return." @keydown.enter.prevent="focusBoard(!focused)" />
@@ -2766,7 +2802,10 @@ function reloadPage() { window.location.reload(); }
   position:fixed;inset:0;z-index:3;pointer-events:none;transform:var(--wall-view);will-change:transform;backface-visibility:hidden;
   --board-top:8%;--board-side:max(23%,50vw - 39svh);--board-bottom:52%;
   --frame-depth:clamp(5px,.65vw,11px);
+  opacity:0;visibility:hidden;
 }
+.cb3.is-ready .wall-frame {opacity:1;visibility:visible;transition:opacity .54s ease;}
+@media(prefers-reduced-motion:reduce){.cb3.is-ready .wall-frame{transition:none;}}
 .archive-frame-trim {
   position:absolute;
   inset:calc(var(--board-top) - var(--frame-depth)) calc(var(--board-side) - var(--frame-depth)) calc(var(--board-bottom) - var(--frame-depth));

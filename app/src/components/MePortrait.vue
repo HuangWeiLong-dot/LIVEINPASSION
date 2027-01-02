@@ -7,7 +7,7 @@ import {registerPageAnchor} from '../composables/usePageTransition.js';
 
 
 const props=defineProps({visible:Boolean});
-const emit=defineEmits(['ready']);
+const emit=defineEmits(['ready','unavailable']);
 const host=ref(null),loaded=ref(false);
 let renderer,scene,camera,rig,model,resizeObserver,frame=0,active=false,disposed=false,started=false;
 let last=0,nod=-10000,releaseAnchor=null;
@@ -79,10 +79,10 @@ async function init(){
     model.position.copy(center).multiplyScalar(-fit);
     camera.position.z=2.05;camera.lookAt(0,.015,0);
     loaded.value=true;size();emit('ready');
-  }catch(err){console.warn('Portrait asset unavailable',err);emit('ready');}
+  }catch(err){console.warn('Portrait asset unavailable',err);if(!disposed)emit('unavailable');}
 }
 function actualPortraitAnchor(){
-  if(!active||!loaded.value||!props.visible||!renderer||!host.value)return null;
+  if(!active||!loaded.value||!props.visible||!renderer||!host.value||Number(getComputedStyle(host.value).opacity)<.98)return null;
   // The portrait is intentionally rendered at low resolution. Reading its
   // alpha once for a handoff is tiny and gives the real silhouette rather than
   // the padded host rectangle, in CSS pixels at any DPR or viewport size.

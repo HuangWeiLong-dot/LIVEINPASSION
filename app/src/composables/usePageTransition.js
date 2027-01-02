@@ -40,53 +40,92 @@ function canvasAnchor(selectors,w=.28,h=.28){
   const rect=firstRect(selectors);
   return rect?centerRect(rect,Math.min(rect.width*w,innerWidth*.7),Math.min(rect.height*h,innerHeight*.7)):null;
 }
+let echoFocalId=0,echoFocalEngine=null,echoFocalSlug=null;
 function echoAnchor(prepare=false){
   const engine=echoEngineRef.value,base=visibleRect(engine?.canvas);
-  if(!base||!engine?.planes?.length)return null;
-  const W=base.width,H=base.height;
+  if(!base||!engine?.planes?.length||engine.mode!=='layout')return null;
+  const W=base.width,H=base.height,metrics=prepare?engine.metrics():null;
   const candidates=engine.planes.flatMap(p=>{
-    if(!p.active||!p.baseTex||p.rect?.w<=20||p.rect?.h<=20)return [];
+    if(!p.active||!p.work?.slug||!p.textureUrl)return [];
     const u=p.material?.uniforms;
-    if(!prepare&&(!p.mesh?.visible||u?.uAlpha?.value<=.05||u?.uReveal?.value<=.05))return [];
-    if(prepare&&engine.layout==='L'&&u?.uAlpha?.value<.05)return [];
-    const r=p.rect,x=r.x+(prepare?0:p.offsetX),y=r.y+(prepare?0:p.offsetY);
+    if(!prepare&&(!p.baseTex||!p.mesh?.visible||u?.uAlpha?.value<=.05||u?.uReveal?.value<=.05))return [];
+    const r=prepare?engine.layoutRect(p.index,engine.scroll.current,metrics):p.rect;
+    if(!r||r.w<=20||r.h<=20)return [];
+    const x=r.x+(prepare?0:p.offsetX),y=r.y+(prepare?0:p.offsetY);
     const coverage=Math.max(0,Math.min(W,x+r.w/2)-Math.max(0,x-r.w/2))*Math.max(0,Math.min(H,y+r.h/2)-Math.max(0,y-r.h/2))/(r.w*r.h);
-    // A partially visible edge card is never a suitable destination window.
     if(coverage<.88||Math.abs(x-W/2)>W*.32)return [];
     const score=Math.hypot((x-W/2)/W,(y-H/2)/H)+(1-coverage)*2;
-    return [{p,x,y,r,score}];
+    const failed=engine.cache?.map?.get(p.textureUrl)?.status==='error';
+    return [{p,x,y,r,score,failed}];
   }).sort((a,b)=>a.score-b.score);
-  const focus=candidates[0];if(!focus)return null;
-  if(prepare&&!engine.pinPageFocal(focus.p))return null;
-  const {x,y,r}=focus;
-  return {x:base.x+x-r.w/2,y:base.y+y-r.h/2,width:r.w,height:r.h,photo:focus.p.work?.slug};
+  let focus=candidates[0];
+  if(prepare){
+    const id=sharedFlight.value?.id;
+    if(echoFocalId!==id||echoFocalEngine!==engine){
+      echoFocalId=id;echoFocalEngine=engine;echoFocalSlug=null;
+    }
+    // Choose once from real central layout geometry, even if its texture
+    // has not arrived. Do not switch to whichever edge card downloaded first.
+    focus=candidates.find(c=>c.p.work.slug===echoFocalSlug&&!c.failed)||candidates.find(c=>!c.failed);
+    if(!focus)return null;
+    echoFocalSlug=focus.p.work.slug;
+  }
+  if(!focus)return null;
+  const painted=!prepare||engine.pinPageFocal(focus.p);
+  const r=painted&&prepare?focus.p.rect:focus.r;
+  const x=painted&&prepare?r.x:focus.x,y=painted&&prepare?r.y:focus.y;
+  return {x:base.x+x-r.w/2,y:base.y+y-r.h/2,width:r.w,height:r.h,photo:focus.p.work.slug,kind:painted?'echoes-card':'echoes-card-pending'};
 }
+const detailDecode=new WeakMap();
 function echoDetailAnchor() {
-  const narrow = firstRect(['.bd-narrow-wrap .bd-media__inner img','.bd-narrow-wrap .bd-media']);
-  if(narrow)return {...narrow,kind:'echo-detail-cover'};
+  const img=document.querySelector('.bd-narrow-wrap .bd-media__inner img');
+  if(img){
+    const r=visibleRect(img);
+    if(r){
+      let state=detailDecode.get(img);
+      if(!state||state.src!==img.currentSrc){
+        state={src:img.currentSrc,ready:false};detailDecode.set(img,state);
+        img.decode().then(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{state.ready=img.naturalWidth>0;}))).catch(()=>{});
+      }
+      return {...r,kind:state.ready?'echo-detail-cover':'echo-detail-cover-pending'};
+    }
+  }
   const engine=echoEngineRef.value,base=visibleRect(engine?.canvas),hero=engine?.heroPlane;
   if(!base||engine?.mode!=='single'||!hero?.work)return null;
   const slug=decodeURIComponent(location.pathname.split('/').filter(Boolean).at(-1)||'');
   if(hero.work.slug!==slug)return null;
-  const r=engine.heroRect();
-  const ready=hero.baseTex&&(!hero.textureUrl||engine.cache?.map?.get(hero.textureUrl)?.status==='ready');
-  return {x:base.x+r.x-r.w/2,y:base.y+r.y-r.h/2,width:r.w,height:r.h,
-    kind:ready?'echo-detail-cover':'echo-detail-cover-pending'};
+  const r=engine.heroRect(),ready=engine.heroPageReady(hero);
+  return {x:base.x+r.x-r.w/2,y:base.y+r.y-r.h/2,width:r.w,height:r.h,photo:slug,kind:ready?'echo-detail-cover':'echo-detail-cover-pending'};
 }
-function unionRect(a,b){
-  if(!a)return b;if(!b)return a;
-  const x=Math.min(a.x,b.x),y=Math.min(a.y,b.y);
-  return {x,y,width:Math.max(a.x+a.width,b.x+b.width)-x,height:Math.max(a.y+a.height,b.y+b.height)-y};
-}
-function homeAnchor(){
+let homeFocalFlight=0,homeFocalKind=null;
+function homeAnchor(prepare=false){
+  const wall=document.querySelector('.cb3.is-ready .wall-frame');
   const candidates=[
-    {kind:'home-lamp',rect:firstRect(['.props .lamp'])},
-    {kind:'home-board',rect:firstRect(['.archive-frame-trim','.cb3-stage'])},
-    {kind:'home-computer',rect:unionRect(firstRect(['.props .screen-anchor']),firstRect(['.props .laptop-hit']))},
-    {kind:'home-turntable',rect:firstRect(['.props .deck'])},
-  ].filter(x=>x.rect);
-  const choice=candidates[Math.floor(Math.random()*candidates.length)];
-  return choice?{...choice.rect,kind:choice.kind}:null;
+    {kind:'home-lamp',rect:firstRect(['.props .hardware-ready .lamp-focal'])},
+    {kind:'home-board',rect:wall&&Number(getComputedStyle(wall).opacity)>.95?firstRect(['.cb3.is-ready .archive-frame-trim']):null},
+    {kind:'home-computer',rect:firstRect(['.screen-layer.hardware-ready .screen'])},
+    {kind:'home-turntable',rect:firstRect(['.props .hardware-ready .deck-focal'])},
+  ];
+  const flight=sharedFlight.value;
+  let choice;
+  if(prepare&&flight?.name==='home'&&!flight.boot){
+    if(homeFocalFlight!==flight.id){
+      homeFocalFlight=flight.id;homeFocalKind=candidates[Math.floor(Math.random()*candidates.length)].kind;
+    }
+    choice=candidates.find(c=>c.kind===homeFocalKind);
+    if(!choice?.rect&&document.querySelector('.cb3.is-failed')&&homeFocalKind==='home-board'){
+      choice=candidates.find(c=>c.rect);if(choice)homeFocalKind=choice.kind;
+    }
+  }else{
+    const ready=candidates.filter(c=>c.rect);
+    choice=ready[Math.floor(Math.random()*ready.length)];
+  }
+  if(!choice?.rect)return null;
+  const r=choice.rect;
+  // A few CSS pixels of breathing room around projected silhouettes, never
+  // a percentage of an unrelated viewport. The screen itself is exact.
+  const pad=choice.kind==='home-computer'?0:Math.max(2,Math.min(5,Math.min(r.width,r.height)*.015));
+  return {x:r.x-pad,y:r.y-pad,width:r.width+pad*2,height:r.height+pad*2,kind:choice.kind};
 }
 // Components with 3D scenes may provide the actual projected object bounds.
 export function registerPageAnchor(name,getRect){
@@ -94,12 +133,12 @@ export function registerPageAnchor(name,getRect){
   return ()=>{if(pageAnchors.get(name)===getRect)pageAnchors.delete(name);};
 }
 function resolveAnchor(name,prepare=false){
-  try{const raw=pageAnchors.get(name)?.();const custom=asRect(raw);if(custom)return {...custom,kind:raw.kind||name+'-projected',shape:raw.shape,points:raw.points,word:raw.word,photo:raw.photo};}catch{}
+  try{const raw=pageAnchors.get(name)?.(prepare);const custom=asRect(raw);if(custom)return {...custom,kind:raw.kind||name+'-projected',shape:raw.shape,points:raw.points,word:raw.word,photo:raw.photo};}catch{}
   let rect=null,kind=name;
-  if(name==='home'){return homeAnchor();}
-  else if(name==='me'){rect=firstRect(['.me-portrait.is-visible','.me-planar-portrait.is-visible']);kind='me-portrait-pending';}
+  if(name==='home'){return homeAnchor(prepare);}
+  else if(name==='me'){return null;}
   else if(name==='echo-detail'){return echoDetailAnchor();}
-  else if(name==='echoes'){rect=echoAnchor(prepare);kind='echoes-card';if(!rect){rect=canvasAnchor(['.echo-gl'],.24,.32)||firstRect(['.echo-nav__layouts .lay.is-active .lay__name']);kind='echoes-index';}}
+  else if(name==='echoes'){return echoAnchor(prepare);}
   else if(name==='reverie'){rect=canvasAnchor(['.reverie-gl'],.34,.36)||firstRect(['.reverie-static h1']);kind='reverie-fragment';}
   else if(name==='life'||name==='life-archive'){
     const base=firstRect(['.lm-canvas','.matrix-boot-surface','.matrix-page']);
@@ -109,6 +148,7 @@ function resolveAnchor(name,prepare=false){
       return {...rect,kind:'life-hexagon-fallback',shape:'hexagon',points:[{x:.5,y:0},{x:1,y:.25},{x:1,y:.75},{x:.5,y:1},{x:0,y:.75},{x:0,y:.25}]};
     }
   }
+  else if(name==='photography'){return null;}
   else if(name?.startsWith('photography')){rect=canvasAnchor(['.ph-grid-box','.ph-grid-canvas','.ph-atlas-layer','.ph-catalog'],.23,.30);kind='photography-window';}
   else if(name==='me-gallery'){rect=firstRect(['.memory-tile'])||canvasAnchor(['.memory-space'],.13,.17);kind='gallery-photo';}
   else if(name==='gallery'){rect=firstRect(['.win--filled'])||canvasAnchor(['.win-wall'],.20,.20);kind='gallery-photo';}
@@ -242,10 +282,42 @@ function initialAnchor(name){
   if(name==='me'&&!document.querySelector('.me-portrait.is-visible,.me-planar-portrait.is-visible'))return null;
   return resolveAnchor(name,true);
 }
+const strictFocals={me:'me-portrait',photography:'photography-photo','me-gallery':'gallery-selfie',reverie:'reverie-word',life:'life-hexagon',echoes:'echoes-card','echo-detail':'echo-detail-cover'};
+async function waitForActualFocal(id,name){
+  const kind=strictFocals[name];
+  // Keep the existing closed aperture alive while the page downloads.
+  // In the exceptional case of a failed asset, reveal the real page without
+  // inventing a small center crop or leaving a permanent black screen.
+  const until=performance.now()+45000;
+  while(sharedFlight.value?.id===id){
+    const rect=resolveAnchor(name,true);
+    if((name==='home'&&rect?.kind?.startsWith('home-'))||(kind&&rect?.kind===kind))return rect;
+    if((name==='echoes'||name==='echo-detail')&&rect?.kind===kind+'-pending'){
+      const target=normalizeTarget(rect),previous=sharedFlight.value.target;
+      if(sharedFlight.value.phase!=='focus-wait'||previous?.photo!==target.photo||Math.abs(previous.x-target.x)>4||Math.abs(previous.y-target.y)>4||Math.abs(previous.width-target.width)>4||Math.abs(previous.height-target.height)>4){
+        sharedFlight.value={...sharedFlight.value,phase:'focus-wait',target};
+      }
+    }
+    if(rect?.kind==='photography-unavailable')return null;
+    if((name==='me'&&document.querySelector('.me-particle-page[data-portrait-unavailable="true"]'))||(name==='photography'&&document.querySelector('.ph-empty'))||performance.now()>=until)return null;
+    await wait(100);
+  }
+  return null;
+}
+function arriveAtFocal(id,phase,rect){
+  if(sharedFlight.value?.id!==id)return;
+  sharedFlight.value={...sharedFlight.value,phase:rect?phase:'reveal-page',target:rect?normalizeTarget(rect):null};
+}
 export async function revealInitialPage(id,name){
   if(!id)return;
   await nextTick();await frame();await frame();
   const expected={home:'home-wordmark',echoes:'echoes-card','echo-detail':'echo-detail-cover',life:'life-hexagon',photography:'photography-photo',reverie:'reverie-word','me-gallery':'gallery-selfie',me:'me-portrait'}[name];
+  if(strictFocals[name]){
+    const rect=await waitForActualFocal(id,name);
+    arriveAtFocal(id,'boot-arrive',rect);
+    while(sharedFlight.value?.id===id)await wait(50);
+    return;
+  }
   let rect=null;
   for(let i=0;i<24;i++){
     if(sharedFlight.value?.id!==id)return;
@@ -254,7 +326,7 @@ export async function revealInitialPage(id,name){
     await wait(50);
   }
   if(sharedFlight.value?.id!==id)return;
-  sharedFlight.value={...sharedFlight.value,phase:'boot-arrive',target:normalizeTarget(rect)};
+  arriveAtFocal(id,'boot-arrive',rect);
   for(let i=0;i<70&&sharedFlight.value?.id===id;i++)await wait(40);
   if(sharedFlight.value?.id===id)completeSharedFlight(id);
 }
@@ -295,6 +367,7 @@ export function installPageTransition(router){
         try{Promise.resolve(load()).catch(()=>{});}catch{}
       }
     }
+    if(sharedFlight.value?.name==='echoes')echoEngineRef.value?.releasePageFocal?.();
     const id=++sequence,source=sourceFor(from);
     sharedFlight.value={id,phase:'depart',source,destination:to.fullPath,name:to.name,target:null};
     // Capture and depart while the old page is still mounted.
@@ -309,54 +382,15 @@ export function installPageTransition(router){
     if(failure){completeSharedFlight(flight.id);return;}
     await nextTick();await frame();await frame();
     if(sharedFlight.value?.id!==flight.id)return;
+    if(strictFocals[to.name]||to.name==='home'){
+      const rect=await waitForActualFocal(flight.id,to.name);
+      arriveAtFocal(flight.id,'arrive',rect);
+      return;
+    }
     let rect=resolveAnchor(to.name,true);
-    if(to.name==='echoes'&&rect?.kind!=='echoes-card'){
-      for(let i=0;i<24;i++){
-        await wait(50);if(sharedFlight.value?.id!==flight.id)return;
-        const actual=resolveAnchor(to.name,true);if(actual?.kind==='echoes-card'){rect=actual;break;}
-      }
-    }
-    if(to.name==='echo-detail'&&rect?.kind!=='echo-detail-cover'){
-      for(let i=0;i<20;i++){
-        await wait(45);if(sharedFlight.value?.id!==flight.id)return;
-        const actual=echoDetailAnchor();
-        if(actual)rect=actual;
-        if(actual?.kind==='echo-detail-cover')break;
-      }
-      if(!rect){const title=firstRect(['.bd-work .work__title','.bd-narrow-wrap h1']);if(title)rect={...title,kind:'echo-detail-title'};}
-    }
-    if(to.name==='life'&&rect?.kind!=='life-hexagon'){
-      // Allow a quick first matrix frame, without waiting for slow network data.
-      for(let i=0;i<5;i++){
-        await wait(48);if(sharedFlight.value?.id!==flight.id)return;
-        const actual=resolveAnchor(to.name,true);if(actual?.kind==='life-hexagon'){rect=actual;break;}
-      }
-    }
-    if((to.name==='photography'&&rect?.kind!=='photography-photo')||(to.name==='reverie'&&rect?.kind!=='reverie-word')){
-      for(let i=0;i<6;i++){
-        await wait(48);if(sharedFlight.value?.id!==flight.id)return;
-        const actual=resolveAnchor(to.name,true);
-        if(actual?.kind==='photography-photo'||actual?.kind==='reverie-word'){rect=actual;break;}
-      }
-    }
-    if(to.name==='me'&&rect?.kind!=='me-portrait'){
-      for(let i=0;i<24;i++){
-        await wait(50);if(sharedFlight.value?.id!==flight.id)return;
-        const actual=resolveAnchor('me');if(actual)rect=actual;
-        if(actual?.kind==='me-portrait')break;
-      }
-    }
-    if(to.name==='me-gallery'&&rect?.kind!=='gallery-selfie'){
-      for(let i=0;i<24;i++){
-        await wait(50);if(sharedFlight.value?.id!==flight.id)return;
-        const actual=resolveAnchor(to.name,true);
-        if(actual?.kind==='gallery-selfie'){rect=actual;break;}
-        if(actual?.kind==='gallery-selfie-pending')rect=actual;
-      }
-    }
     // WebGL entry may need its first frame; bound waiting, never lock routing.
     if(!rect){for(let i=0;i<4&&!rect;i++){await frame();rect=resolveAnchor(to.name,true);}}
     if(sharedFlight.value?.id!==flight.id)return;
-    sharedFlight.value={...flight,phase:'arrive',target:normalizeTarget(rect)};
+    arriveAtFocal(flight.id,'arrive',rect);
   });
 }

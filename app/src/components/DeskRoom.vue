@@ -193,8 +193,10 @@ watch(isPlaying, playing => { if (playing) started.value = true; });
         <DeskHardware3D :dark="isDark" :playing="isPlaying" :focused="workspaceActive" :pull="pullAmount" :pull-side="pullSide" :pulling="pulling" :volume="volume"
           @layout="hardwareLayout=$event" @ready="hardwareReady=$event" />
       </div>
-      <div class="plate controls-plate">
+      <div class="plate controls-plate" :class="{'hardware-ready':hardwareReady && hardwareLayout}" :inert="!hardwareReady || !hardwareLayout">
         <span class="screen-anchor" :style="rectStyle(hardwareLayout?.screen)" aria-hidden="true"></span>
+        <span v-if="hardwareLayout?.focalLamp" class="prop-focal lamp-focal" :style="rectStyle(hardwareLayout.focalLamp)" aria-hidden="true"></span>
+        <span v-if="hardwareLayout?.focalDeck" class="prop-focal deck-focal" :style="rectStyle(hardwareLayout.focalDeck)" aria-hidden="true"></span>
         <button v-if="!workspaceActive" class="screen-hit" data-cursor-contrast="light" :style="rectStyle(hardwareLayout?.screen)" type="button" aria-label="Open personal workstation from screen" @click.stop="emit('open-workspace')"></button>
         <button ref="laptopHit" class="laptop-hit" :style="rectStyle(hardwareLayout?.keyboard)" type="button" aria-label="Open personal workstation" :aria-expanded="workspaceActive" @click.stop="emit('open-workspace')"></button>
         <span class="lamp" :style="rectStyle(hardwareLayout?.lamp)" aria-hidden="true"></span>
@@ -206,7 +208,7 @@ watch(isPlaying, playing => { if (playing) started.value = true; });
         <button class="tonearm-hit" :style="rectStyle(hardwareLayout?.arm)" type="button" data-playback-control :aria-label="isPlaying?'Pause record':'Play record'" :aria-pressed="isPlaying" @click.stop="togglePlay"></button>
       </div>
     </div>
-    <div class="plate screen-layer">
+    <div class="plate screen-layer" :class="{'hardware-ready':hardwareReady && hardwareLayout}" :inert="!hardwareReady || !hardwareLayout">
         <div ref="workspaceScreen" class="screen" data-cursor-contrast="light" :style="rectStyle(hardwareLayout?.screen)" :class="{'screen-workstation':workspaceActive,'screen-terminal':workspaceEntered&&workspaceReady,'screen-booting':workspaceBooting}" :aria-hidden="!workspaceActive" :tabindex="workspaceReady?0:-1" @keydown="handleWorkspaceKey" @click.stop="workspaceReady&&!workspaceEntered&&enterWorkspace()">
           <span class="screen-wordmark">LIVEINPASSION</span>
           <button v-if="workspaceReady&&!workspaceEntered" type="button" class="workspace-enter" @click.stop="enterWorkspace">ENTER</button>
@@ -297,6 +299,8 @@ img { display: block; width: 100%; max-width: none; user-select: none; }
 .intro .plate { --plate-width: min(74vw, 104svh); }
 .physical-objects{z-index:1;pointer-events:none;}
 .controls-plate{z-index:2;}
+.prop-focal{position:absolute;pointer-events:none;}
+.controls-plate:not(.hardware-ready),.screen-layer:not(.hardware-ready){visibility:hidden;pointer-events:none;}
 /* Native layout size follows the same optical projection as the WebGL desk. No scaled raster text layer. */
 .screen-layer{z-index:3;pointer-events:none;visibility:var(--desk-visible);left:calc(50% + var(--desk-x,0px));top:calc(50% + (var(--plate-top) - 50%) * var(--desk-scale,1) + var(--desk-y,0px));width:calc(var(--plate-width) * var(--desk-scale,1));}
 .screen,.screen-anchor {

@@ -489,6 +489,7 @@ class Engine {
   zoom = 1; targetZoom = 1;
   gather = 0; gatherFrom = 0; gatherStart = 0; gatherDuration = 0;
   gatherFocus = null;
+  pageFocalRequest = null;
   focusPaintRequest = null;
   focusRevealRequest = null;
   focusMasked = false;
@@ -516,6 +517,9 @@ class Engine {
         if (msg.slug) this.applyFocus(true);
         else { this.lastFocusedSlug = null; this.focusEntry = null; }
         return;
+      case 'page-focal':
+        this.pageFocalRequest={id:msg.id,chosen:null,started:performance.now()};
+        return this.invalidate();
       case 'reveal-focus':
         this.focusMasked=false;
         this.focusRevealRequest=msg.id;
@@ -792,7 +796,7 @@ class Engine {
       for (const { image } of this.uploadQueue) image.close();
       this.uploadQueue.length = 0;
       let layer = 0;
-      for (const entry of this.textures.values()) { entry.layer = layer++; entry.loaded = 0; entry.alpha = 0; entry.requested = false; }
+      for (const entry of this.textures.values()) { entry.layer = layer++; entry.loaded = 0; entry.alpha = 0; entry.requested = false; entry.failed=false; }
     } else {
       let layer = 0;
       for (const entry of this.textures.values()) layer = Math.max(layer, entry.layer + 1);
@@ -909,6 +913,8 @@ class Engine {
   async loadTexture(entry, priority) {
     entry.requested = true;
     const generation = this.textureGeneration;
+    entry.failed=false;
+    const fail=()=>{if(!entry.disposed&&generation===this.textureGeneration){entry.failed=true;this.invalidate();}};
     let blob = null;
     // 先查 Cache Storage：硬刷新（绕过 HTTP 缓存）时这里还能命中上次的纹理
     try {
@@ -921,7 +927,7 @@ class Engine {
     if (!blob) {
       try {
         const res = await fetch(entry.src, { priority });
-        if (!res.ok) return;
+        if (!res.ok) {fail();return;}
         if (typeof caches !== 'undefined') {
           // ⚠ clone 必须**先**做：等 blob() 读完再 clone 会因 body 已 disturbed 而抛错。
           const copy = res.clone();
@@ -931,7 +937,7 @@ class Engine {
         }
         blob = await res.blob();
       } catch {
-        return;
+        fail();return;
       }
     }
     let bitmap = null;
@@ -944,7 +950,7 @@ class Engine {
         bitmap = await createImageBitmap(blob);
       }
     } catch {
-      return;
+      fail();return;
     }
     if (entry.disposed || generation !== this.textureGeneration) { bitmap?.close(); return; }
     // Preserve the exact compressed bytes underlying the visible GPU layer.
@@ -1026,6 +1032,44 @@ class Engine {
     this.zoom = next;
   }
 
+  reportPageFocal(now) {
+    const request=this.pageFocalRequest;
+    if(!request||!this.pattern||this.gather||this.filterPhase)return;
+    const {width,height}=this.viewport,{tileW,tileH,pitchX,pitchY}=this.layout;
+    const w=tileW*this.zoom,h=tileH*this.zoom,px=pitchX*this.zoom,py=pitchY*this.zoom;
+    if(!px||!py)return;
+    const cx=Math.round(-this.scroll.x/px),cy=Math.round(this.scroll.y/py);
+    const candidates=[];
+    for(let row=cy-Math.ceil(height/py);row<=cy+Math.ceil(height/py);row++){
+      for(let col=cx-Math.ceil(width/px);col<=cx+Math.ceil(width/px);col++){
+        const i=mod(row,this.pattern.rows)*this.pattern.columns+mod(col,this.pattern.columns);
+        const cell=this.pattern.cells[i],entry=this.cellEntries[i];
+        const center=this.cellCentre(col,row),left=center.x-w/2,top=center.y-h/2;
+        if(!cell||!entry||left<0||top<0||left+w>width||top+h>height)continue;
+        candidates.push({cell,entry,col,row,rect:{left,top,width:w,height:h}});
+      }
+    }
+    if(!candidates.length)return;
+    const healthy=candidates.filter(c=>!c.entry.failed);
+    if(!healthy.length){
+      this.pageFocalRequest=null;this.post({type:'page-focal',id:request.id,unavailable:true});return;
+    }
+    let chosen=candidates.find(c=>c.col===request.chosen?.col&&c.row===request.chosen?.row&&c.cell.slug===request.chosen?.slug);
+    if(!chosen||chosen.entry.failed){
+      chosen=healthy[Math.floor(Math.random()*healthy.length)];
+      request.chosen={col:chosen.col,row:chosen.row,slug:chosen.cell.slug};
+      // Give the randomly selected visible image priority over offscreen work.
+      this.textureQueue.sort((a,b)=>Number(b.entry===chosen.entry)-Number(a.entry===chosen.entry));
+    }
+    if((!chosen.entry.loaded||chosen.entry.alpha<.98)&&now-request.started>12000){
+      const available=candidates.filter(c=>c.entry.loaded&&c.entry.alpha>=.98);
+      if(available.length)chosen=available[Math.floor(Math.random()*available.length)];
+    }
+    if(!chosen.entry.loaded||chosen.entry.alpha<.98)return;
+    this.pageFocalRequest=null;
+    this.post({type:'page-focal',id:request.id,slug:chosen.cell.slug,rect:chosen.rect,width,height});
+  }
+
   update(now) {
     const renderer = this.renderer;
     if (!renderer || !this.pattern) { this.running = false; return; }
@@ -1077,6 +1121,7 @@ class Engine {
     const barAnimating = !!this.barVelocity && now - this.barAt < BAR_SETTLE + this.frameMs;
     if (requested || uploaded || resized || moving || fading || filtering || barAnimating) {
       this.render();
+      this.reportPageFocal(now);
       // Atlas return may expose the wall only after this exact centered
       // source is actually drawn, not merely after receiving a focus message.
       if (this.focusPaintRequest && this.focusEntry?.loaded && this.gather === 0 && !this.filterPhase) {

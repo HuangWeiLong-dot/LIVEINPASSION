@@ -10,7 +10,8 @@ import {sharedFlight} from '../composables/usePageTransition.js';
 
 const { visible: brandVisible } = useBrandOverlay();
 const route=useRoute();
-const pixelPortrait=computed(()=>route.query.portrait!=='plane');
+const portraitUnavailable=ref(false),modelUnavailable=ref(false);
+const pixelPortrait=computed(()=>route.query.portrait!=='plane'&&!modelUnavailable.value);
 const { isDark } = useTheme();
 const host = ref(null);
 const constellation = ref(null);
@@ -18,7 +19,7 @@ const rootDepth=.68;
 let driftX=0,driftY=0,goalX=0,goalY=0;
 const ready = ref(false);
 const portraitLoaded=ref(false);
-const contentVisible=computed(()=>ready.value&&portraitLoaded.value&&sharedFlight.value?.name!=='me');
+const contentVisible=computed(()=>ready.value&&(portraitLoaded.value||portraitUnavailable.value)&&sharedFlight.value?.name!=='me');
 const portraitMode = ref(false);
 const fallback = ref(false);
 const current = ref(1);
@@ -460,10 +461,10 @@ onMounted(activate);onActivated(activate);onDeactivated(deactivate);onBeforeUnmo
 </script>
 
 <template>
-  <main class="page active me-particle-page" :class="{ 'is-ready':ready }" @pointermove="onPointer" @pointerleave="leavePointer">
+  <main class="page active me-particle-page" :data-portrait-unavailable="portraitUnavailable" :class="{ 'is-ready':ready }" @pointermove="onPointer" @pointerleave="leavePointer">
     <div ref="constellation" class="me-constellation" :class="{'has-detail':current!==1&&current!==0}">
       <div ref="host" class="me-particle-canvas" :class="{'is-revealed':contentVisible}"></div>
-      <MePortrait v-if="pixelPortrait" :visible="portraitMode" @ready="portraitLoaded=true" /><MePlanarPortrait v-else :visible="portraitMode" @ready="portraitLoaded=true" />
+      <MePortrait v-if="pixelPortrait" :visible="portraitMode" @ready="portraitLoaded=true" @unavailable="modelUnavailable=true" /><MePlanarPortrait v-else :visible="portraitMode" @ready="portraitLoaded=true" @unavailable="portraitUnavailable=true" />
       <div v-if="fallback&&contentVisible" :class="{ 'is-caption':portraitMode }" class="me-particle-fallback">{{ identities[current].text }}</div>
       <h1 class="me-sr">{{ identities[current].text }}</h1>
       <div v-if="contentVisible" class="me-type-field" aria-label="Personal identity and projects">

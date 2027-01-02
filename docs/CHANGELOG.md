@@ -15,6 +15,13 @@
 
 > 2027-01-02：从旧 README 迁出的 153 条记录完整保留。下方补齐 123.3 至 124.9.1 的 Git 历史记录，并记录125 发布里程碑。日期以实际提交或本地工作完成日期为准。
 
+#### fix: 125.5 — 2027-01-02
+
+- Threshold: reveal the archive board only after the real portraits and tile textures are ready, with bounded fallback loading. Reveal the laptop screen and controls only after the hardware has actually rendered. Select one of the lamp, board, screen or record player as the responsive return focus, using real projected bounds.
+- Page transitions: wait for the selected target to decode and render before revealing the destination. Focus on the actual Individuation portrait, a random visible Afterimage photograph, and a centered Echoes cover or article image; retain the same target throughout the aperture animation. Preserve the existing Echoes four-grid choreography and allow a full-page reveal if the target is unavailable.
+- Continuum: distribute real records evenly across the matrix without fake placeholders; spread dimension colors irregularly while retaining balanced positions. Establish the central MAIN NODE and side hubs, with meaningful links to the six dimensions and live telemetry.
+- Grow parent and descendant particles from inside out into an organized spherical shell surrounding the original matrix. Expand All preserves the current camera; manual zoom and touch pinch allow closer inspection. Keep the existing data labels and connection lines, smoothing only child value direction changes with hysteresis.
+
 #### fix: 125.4 — 2027-01-02
 
 - Likeness: freeze the source billboard at click coordinates; animate one continuous image from its original position and size to the viewport center, then back on Escape or outside click. Keep the original monochrome loading effect tied to the real decode and prevent abrupt handoffs or jumps during interruption.

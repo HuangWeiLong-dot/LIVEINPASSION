@@ -2,7 +2,7 @@
 
 A personal website and publishing system for photography, writing, and life records.
 
-**Current iteration: 125.4** · 2027-01-02 · Release 125
+**Current iteration: 125.5** · 2027-01-02 · Release 125
 
 [Website](https://liveinpassion.me/) · [Full changelog](docs/CHANGELOG.md) · [Project archive](archive/README.md)
 
@@ -36,7 +36,8 @@ The project uses sequential iteration numbers rather than semantic versioning. E
 
 | Iteration | Date | Change |
 | --- | --- | --- |
-| **125.4** | 2027-01-02 | Seamless Likeness detail zoom, spatial theme transition and 79 new portraits. |
+| **125.5** | 2027-01-02 | Asset-ready local transitions, responsive desk focus, balanced Continuum matrix and hierarchical particle growth. |
+| 125.4 | 2027-01-02 | Seamless Likeness detail zoom, spatial theme transition and 79 new portraits. |
 | 125.3 | 2027-01-02 | Migrate existing media, update D1 and content snapshots, repair project destinations. |
 | 125.2 | 2027-01-02 | R2 audit, content-addressed media storage, web image upload policy, responsive desk and navigation fixes. |
 | 125.1 | 2027-01-02 | Restore SEO build dependency; no visual changes. |
@@ -127,6 +128,13 @@ Update [CHANGELOG.md](docs/CHANGELOG.md) in the same commit as a numbered change
 `docs: ...`（仅文档）；标题用中文、不加句号，CHANGELOG 条目与提交一一对应。
 
 > 2027-01-02：从旧 README 迁出的 153 条记录完整保留。下方补齐 123.3 至 124.9.1 的 Git 历史记录，并记录125 发布里程碑。日期以实际提交或本地工作完成日期为准。
+
+#### fix: 125.5 — 2027-01-02
+
+- Threshold: reveal the archive board only after the real portraits and tile textures are ready, with bounded fallback loading. Reveal the laptop screen and controls only after the hardware has actually rendered. Select one of the lamp, board, screen or record player as the responsive return focus, using real projected bounds.
+- Page transitions: wait for the selected target to decode and render before revealing the destination. Focus on the actual Individuation portrait, a random visible Afterimage photograph, and a centered Echoes cover or article image; retain the same target throughout the aperture animation. Preserve the existing Echoes four-grid choreography and allow a full-page reveal if the target is unavailable.
+- Continuum: distribute real records evenly across the matrix without fake placeholders; spread dimension colors irregularly while retaining balanced positions. Establish the central MAIN NODE and side hubs, with meaningful links to the six dimensions and live telemetry.
+- Grow parent and descendant particles from inside out into an organized spherical shell surrounding the original matrix. Expand All preserves the current camera; manual zoom and touch pinch allow closer inspection. Keep the existing data labels and connection lines, smoothing only child value direction changes with hysteresis.
 
 #### fix: 125.4 — 2027-01-02
 

@@ -1720,21 +1720,37 @@ export class EchoesGalleryEngine {
 
   // 首次进入 ECHOES 的丝带入场（原站 f.intro）
   pinPageFocal(plane) {
-    if (!plane?.active || !plane.baseTex || this.mode !== 'layout') return false;
-    if (this._pageFocal === plane) return true;
-    this._pageFocal = plane;
-    // The page veil is fully opaque. Plant this one real card at its final
-    // grid position rather than revealing a card still travelling from outside.
-    gsap.killTweensOf(plane, 'offsetX,offsetY');
-    plane.offsetX = 0; plane.offsetY = 0; plane.introFrom = 0;
-    const u=plane.material.uniforms;
-    gsap.killTweensOf(u.uReveal);gsap.killTweensOf(u.uAlpha);
-    u.uReveal.value=1.04;u.uAlpha.value=1;
-    u.uIntroAmp.value=0;u.uIntroBend.value=0;u.uIntroPar.value=0;
-    plane.mesh.visible=true;
-    return true;
+    if (!plane?.active || this.mode !== 'layout' || !plane.textureUrl) return false;
+    const entry=this.cache.map.get(plane.textureUrl);
+    if(this._pageFocal!==plane){
+      this._pageFocal=plane;this._pageFocalTexture=null;this._pageFocalRendered=false;
+      // During the covered page-entry only, freeze this card at its actual
+      // final grid coordinates. Leave the four layout animations untouched.
+      gsap.killTweensOf(this.scroll,'target');this.scroll.target=this.scroll.current;this.scroll.velocity=0;
+      gsap.killTweensOf(plane,'mix,offsetX,offsetY');plane.mix=1;
+      plane.offsetX=0;plane.offsetY=0;plane.introFrom=0;
+    }
+    if(entry?.status!=='ready'||!entry.texture)return false;
+    if(this._pageFocalTexture!==entry.texture){
+      this._pageFocalTexture=entry.texture;this._pageFocalRendered=false;
+      const u=plane.material.uniforms;
+      // A recycled plane can still be showing the previous article's
+      // texture. Force the exact decoded cover only while it is masked.
+      if(plane.baseTex!==entry.texture)plane.setTexture(entry);
+      gsap.killTweensOf(u.uMix);u.uMix.value=1;u.uFromMap.value=null;
+      gsap.killTweensOf(u.uReveal);gsap.killTweensOf(u.uAlpha);
+      u.uReveal.value=1.04;u.uAlpha.value=1;
+      u.uIntroAmp.value=0;u.uIntroBend.value=0;u.uIntroPar.value=0;
+      plane.mesh.visible=true;
+    }
+    return this._pageFocalRendered?.w===this.W()&&this._pageFocalRendered?.h===this.H();
   }
-  releasePageFocal() { this._pageFocal=null; }
+  releasePageFocal() { this._pageFocal=null;this._pageFocalTexture=null;this._pageFocalRendered=false; }
+
+  heroPageReady(hero){
+    const entry=this.cache.map.get(hero?.textureUrl);
+    return !!(hero&&entry?.status==='ready'&&entry.texture===hero.baseTex&&this._pageHeroPaint?.plane===hero&&this._pageHeroPaint.texture===entry.texture);
+  }
 
   intro() {
     const W = this.W(); const H = this.H();
@@ -2377,7 +2393,13 @@ export class EchoesGalleryEngine {
         singleHero ? (source?.disp ?? 0) * carry : this._dispCur,
         W, H, dt,
       );
-      if (p === this._pageFocal && this.mode === 'layout') { p.mesh.renderOrder=100; u.uWaveAmp.value=0; u.uIntroAmp.value=0; u.uIntroBend.value=0; u.uIntroPar.value=0; }
+      if (p === this._pageFocal && this.mode === 'layout') {
+        p.mesh.renderOrder=100;u.uWaveAmp.value=0;u.uIntroAmp.value=0;u.uIntroBend.value=0;u.uIntroPar.value=0;
+        if(this._pageFocalTexture===p.baseTex&&this._pageFocalTexture){
+          u.uReveal.value=1.04;u.uAlpha.value=1;u.uMix.value=1;u.uFromMap.value=null;u.uShift.value.set(0,0);u.uBend.value.set(0,0);u.uDisp.value=0;
+          p.mesh.visible=true;
+        }
+      }
       if (env > 0) u.uShift.value.x += Z.rgb * env;
     });
 
@@ -2415,6 +2437,14 @@ export class EchoesGalleryEngine {
 
     // 主渲染：水墨在最底层（renderOrder=-1），其余平面透明叠加
     this.renderer.render(this.scene, this.camera);
+    // A fulfilled cache request is not a paint receipt. The aperture may
+    // open only after a frame actually used the selected, uploaded texture.
+    if(!this.renderer.getContext().isContextLost()){
+      const focal=this._pageFocal;
+      if(focal?.mesh.visible&&this._pageFocalTexture&&focal.baseTex===this._pageFocalTexture&&focal.material.uniforms.uMap.value===this._pageFocalTexture)this._pageFocalRendered={w:W,h:H};
+      const hero=this.mode==='single'?this.heroPlane:null,u=hero?.material.uniforms;
+      this._pageHeroPaint=hero?.mesh.visible&&hero.mix>=.99&&u?.uAlpha.value>.95&&u?.uReveal.value>.98&&u?.uMix.value>.98?{plane:hero,texture:hero.baseTex}:null;
+    }
     this._frameSize = null;
   }
 
