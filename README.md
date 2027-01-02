@@ -2,7 +2,7 @@
 
 A personal website and publishing system for photography, writing, and life records.
 
-**Current iteration: 125.2** · 2027-01-02 · Release 125
+**Current iteration: 125.3** · 2027-01-02 · Release 125
 
 [Website](https://liveinpassion.me/) · [Full changelog](docs/CHANGELOG.md) · [Project archive](archive/README.md)
 
@@ -36,7 +36,8 @@ The project uses sequential iteration numbers rather than semantic versioning. E
 
 | Iteration | Date | Change |
 | --- | --- | --- |
-| **125.2** | 2027-01-02 | R2 audit, content-addressed media storage, web image upload policy, responsive desk and navigation fixes. |
+| **125.3** | 2027-01-02 | Migrate existing media, update D1 and content snapshots, repair project destinations. |
+| 125.2 | 2027-01-02 | R2 audit, content-addressed media storage, web image upload policy, responsive desk and navigation fixes. |
 | 125.1 | 2027-01-02 | Restore SEO build dependency; no visual changes. |
 | 125 | 2027-01-02 | Public-site redesign, loading, navigation, error handling, and repository cleanup. Release milestone. |
 | 124.9.1 | 2026-12-30 | English labels for CMS album grouping |
@@ -53,7 +54,7 @@ The project uses sequential iteration numbers rather than semantic versioning. E
 | 123.3 | 2026-12-08 | Mobile image reveal geometry fix |
 | 1–123.2 | 2025–2026 | [Complete historical update and fix records](docs/CHANGELOG.md) |
 
-The full changelog preserves the 153 historical entries from the previous version-oriented README and includes the intervening numbered changes. Iteration 125 has not been committed, tagged, or deployed.
+The full changelog preserves the 153 historical entries from the previous version-oriented README and includes the intervening numbered changes. Release 125 is the site redesign milestone; subsequent fixes maintain the same design language.
 
 ## Architecture
 
@@ -125,6 +126,13 @@ Update [CHANGELOG.md](docs/CHANGELOG.md) in the same commit as a numbered change
 `docs: ...`（仅文档）；标题用中文、不加句号，CHANGELOG 条目与提交一一对应。
 
 > 2027-01-02：从旧 README 迁出的 153 条记录完整保留。下方补齐 123.3 至 124.9.1 的 Git 历史记录，并记录125 发布里程碑。日期以实际提交或本地工作完成日期为准。
+
+#### fix: 125.3 — 2027-01-02
+
+- Migrate 990 existing image objects to content-addressed media storage: WebP masters, compatible previews, exact-content deduplication, and locally verified original backups.
+- Rebuild one missing preview; verify 977 new R2 objects (780,205,976 bytes) against the prepared images before replacing D1 keys and image metadata. Preserve publication, album, and relationship records.
+- Refresh public content snapshots and use the actual InputA and Psyche GitHub Pages destinations; retain the Lumen Frame domain and LLS repository links.
+- Retire legacy image objects only after the updated site and remaining references are verified. Music, films, and life data remain unchanged.
 
 ### update: 125.2 — 2027-01-02
 

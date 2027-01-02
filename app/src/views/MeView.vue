@@ -79,9 +79,9 @@ function startTyping(){
 }
 watch(current,startTyping);
 const projects = [
-  { name: 'InputA', href: 'https://github.com/HuangWeiLong-dot/InputA' },
+  { name: 'InputA', href: 'https://huangweilong-dot.github.io/InputA/' },
   { name: 'Lumen Frame', href: 'https://lumenframe.cc/' },
-  { name: 'Psyche', href: 'https://github.com/HuangWeiLong-dot/Analysis' },
+  { name: 'Psyche', href: 'https://huangweilong-dot.github.io/Analysis/' },
   { name: 'LLS', href: 'https://github.com/HuangWeiLong-dot/LIFELOGGING-SYSTEM' },
 ];
 

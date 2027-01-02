@@ -15,6 +15,13 @@
 
 > 2027-01-02：从旧 README 迁出的 153 条记录完整保留。下方补齐 123.3 至 124.9.1 的 Git 历史记录，并记录125 发布里程碑。日期以实际提交或本地工作完成日期为准。
 
+#### fix: 125.3 — 2027-01-02
+
+- Migrate 990 existing image objects to content-addressed media storage: WebP masters, compatible previews, exact-content deduplication, and locally verified original backups.
+- Rebuild one missing preview; verify 977 new R2 objects (780,205,976 bytes) against the prepared images before replacing D1 keys and image metadata. Preserve publication, album, and relationship records.
+- Refresh public content snapshots and use the actual InputA and Psyche GitHub Pages destinations; retain the Lumen Frame domain and LLS repository links.
+- Retire legacy image objects only after the updated site and remaining references are verified. Music, films, and life data remain unchanged.
+
 ### update: 125.2 — 2027-01-02
 
 - R2 容量审计：1700 个对象；经 D1、源码引用复核及本地校验备份后清理 90 个历史对象（377 MB）。
