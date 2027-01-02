@@ -9,6 +9,7 @@
 //  2. 视图不按 fullPath 做 key —— 需要在同一个实例里切换内容的页面，
 //     由视图内部自己 watch 路由参数。
 import AppHeader from './components/AppHeader.vue';
+import ContextNavigation from './components/ContextNavigation.vue';
 import BrandOverlay from './components/BrandOverlay.vue';
 import PageTransitionOverlay from './components/PageTransitionOverlay.vue';
 import MusicPlayer from './components/MusicPlayer.vue';
@@ -33,6 +34,8 @@ import {
 // 头部／播放器／左下角那座 Ava 塔这批晚一步 —— 先把注意力留给画面。
 const {
   uiReady,
+  refreshMode: brandRefresh,
+  showEnter: brandReady,
   switchTheme,
   // 首屏那个 ENTER 也要吃键盘（见下面的 onKeydown）：
   // 按钮本身不自动聚焦，只靠它自己的 @click / @keyup.enter 的话，
@@ -48,19 +51,26 @@ const {
 //（头部、播放器、作者区、首页那个背景开关），一条全局规则最省事。
 // 哪些元素算"图标/按钮"写在 styles/main.css 里（.is-chrome-hidden 那段）。
 const chromeHidden = ref(false);
+// Keep the first-visit typography isolated from asynchronous 3D scene setup.
+const pageCanMount=computed(()=>brandRefresh.value||brandReady.value||uiReady.value);
 
 // 页脚是固定底部的"抽屉"，必须在页面内容之后全局挂一份：
 // 页面的 .page 背景盖住它，滚到页尾才从占位里露出来。
 // BLOGS 列表页现在也允许纵向滚到页尾（横向轨道滚到头之后继续下滑），
 // 所以同样挂这一份；文章详情仍是全屏阅读布局，用它自己的 compact 版。
 const route = useRoute();
+const desktopQuery=typeof window!=='undefined'?window.matchMedia('(min-width: 769px) and (not (pointer: coarse))'):null;
+const desktopContext=ref(desktopQuery?.matches||false);
+function onDesktopChange(event){desktopContext.value=event.matches;}
+onMounted(()=>desktopQuery?.addEventListener('change',onDesktopChange));
+onBeforeUnmount(()=>desktopQuery?.removeEventListener('change',onDesktopChange));
 // ME 页是一个独立的整屏滚动体验，固定页脚会和它的 sticky 舞台/滚动行程打架，
 // 所以那一页不挂全局页脚。
 // ORGANIZATION 现在是 ME 的子页，它不滚动（一屏一页），页脚那块"文档末尾占位"
 // 会凭空把文档撑高、让滚轮有东西可滚，翻页手势就废了 —— 这一页也不挂。
 // HOME 是整屏线索板（fix: 117.1），页脚抽屉会压住板面下缘，也不挂。
 const showGlobalFooter = computed(
-  () => !['home', 'echo-detail', 'me', 'me-organization'].includes(route.name)
+  () => !['home', 'echo-detail', 'me', 'me-gallery', 'life', 'marginalia', 'not-found'].includes(route.name)
 );
 
 // ECHOES 家族（列表 + 详情）单独渲染：详情打开时**列表保持挂载、不卸载**，
@@ -93,8 +103,12 @@ function onKeydown(event) {
   // 调了 enter()，不 preventDefault 就是同一次按键走两遍，靠 enter() 内部
   // phase 的守卫兜住而已）。
   if (k === 'enter' && brandVisible.value) {
+    if(event.target?.closest?.('.brand__actions'))return;
     event.preventDefault();
-    if (brandPhase.value === 'idle') brandEnter();
+    if (brandPhase.value === 'idle') {
+      if(brandRefresh.value)brandEnter(route.name);
+      else if(brandReady.value)document.querySelector('.brand__enter')?.click();
+    }
     return;
   }
 
@@ -137,7 +151,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
 <template>
   <!-- 这一层只负责那群固定定位的悬浮件的淡入，包一层是为了不碰它们各自的 transition -->
   <div class="shell" :class="{ 'is-ready': uiReady }">
-    <AppHeader />
+    <AppHeader v-if="!desktopContext" />
+    <ContextNavigation v-else />
     <MusicPlayer />
   </div>
 
@@ -151,13 +166,12 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
   <!-- 摄影 / 灯箱会飞的封面。整站唯一一份。 -->
   <CoverFlight />
 
-  <!-- ECHOES 家族：列表常驻且**保持可见**（不 v-show 藏起来 —— 详情打开后
-       它就垫在左半边，是"动画之后仍然留在那儿的那一页"）。右侧是详情正文面板
-       （二等分：左 50vw 列表 / 右 50vw 正文，见 BlogDetailView）；
-       窄屏详情整屏不透明，露不出来也无妨。 -->
-  <template v-if="echoFamily">
+  <!-- ECHOES 家族：列表的 WebGL 画布常驻（不销毁 engine）—— 详情打开后引擎进入
+       single 模式，左半边飞入 hero 大图、右半边由 BlogDetailView 排文字；返回时
+       同一张 hero 再飞回原位，保留原来的布局与人格筛选状态。 -->
+  <template v-if="pageCanMount && echoFamily">
     <keep-alive>
-      <BlogsView :class="{ 'is-under-split': route.name === 'echo-detail' }" />
+      <BlogsView />
     </keep-alive>
     <keep-alive>
       <BlogDetailView v-if="route.name === 'echo-detail'" />
@@ -167,20 +181,16 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
   <!-- 其它路由照旧走 router-view。⚠ 这一层 keep-alive 必须**一直挂着**：
        ECHOES 期间用 null 占位，让其它页面按组件类型缓存。
        这里用 v-if 会给所有页面生成同一个分支 key，导致缓存冲突。 -->
-  <router-view v-slot="{ Component }">
+  <router-view v-if="pageCanMount" v-slot="{ Component }">
     <keep-alive>
       <component :is="echoFamily ? null : Component" />
     </keep-alive>
   </router-view>
 
   <!-- 全局页脚：固定在底部，被页面内容盖住，滚到页尾才露出 -->
-  <AppFooter v-if="showGlobalFooter" />
+  <AppFooter v-if="pageCanMount && showGlobalFooter" />
 
   <Lightbox />
-
-  <!-- 方块光标。原来是首页 Hero 自己的东西（只在那一个 section 里跟着走），
-       现在提到这里、全站一份：它自己 Teleport 到 body，并且压在所有层之上
-       （含品牌遮罩和转场板子）。 -->
   <BlockCursor />
 
   <!-- 通用转场：一块板子从随机一侧划进来 + 正中那行板块名。

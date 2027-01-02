@@ -8,7 +8,8 @@
 // 两条**各记各的**，由组件取或。不要合成一个变量：全局那条每帧都在写，
 // 一旦共用，指针还压在主体上、只是从人格卡旁边划过时，就有一帧会被自动判定
 // 写回 false —— 方块在那一下会缩回去。
-import { ref } from 'vue';
+import { ref,shallowRef } from 'vue';
+export const blockCursorPortal=shallowRef(null);
 
 /** 有人举着旗吗。**必须是 ref**：光标的类名是模板绑上去的，
  *  光清掉内部那个 Set、不推一次状态，界面会一直停在放大态（踩过）。 */
@@ -64,3 +65,12 @@ export function clearBlockCursorHot() {
 export function readBlockCursorHot() {
   return sync();
 }
+
+
+// The intro's bright glyphs use the same cursor with an inverted ink color.
+// Geometry is supplied by the already-rendered brand glyph atlas.
+let brandInkTest=null,brandInkObserver=null;
+export function setBrandInkHitTest(test){brandInkTest=test;brandInkObserver?.();}
+export function readBrandInkHit(x,y){return Boolean(brandInkTest?.(x,y));}
+export function setBrandInkObserver(observer){brandInkObserver=observer;}
+export function notifyBrandInkChanged(){brandInkObserver?.();}

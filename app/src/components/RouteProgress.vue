@@ -6,13 +6,14 @@
 // 颜色跟着主题走：深色主题 --text-primary 是 #FAFAFA、浅色是 #1A1A1A，
 // 轨道用同色 10% 透明度，在两种主题、以及转场板子（--bg）上都读得出来。
 import { routeProgress } from '../composables/useRouteProgress.js';
+import { sharedFlight } from '../composables/usePageTransition.js';
 </script>
 
 <template>
   <Teleport to="body">
     <div
       class="route-progress"
-      :class="{ 'is-visible': routeProgress.visible }"
+      :class="{ 'is-visible': routeProgress.visible && !sharedFlight }"
       :data-total="routeProgress.total"
       :data-done="routeProgress.done"
       aria-hidden="true"

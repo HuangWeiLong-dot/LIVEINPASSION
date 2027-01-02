@@ -1,6 +1,8 @@
 function validPoint(photo) {
-  const lat = Number(photo?.locationLatitude);
-  const lon = Number(photo?.locationLongitude);
+  if (photo?.locationLatitude == null || photo?.locationLatitude === ''
+      || photo?.locationLongitude == null || photo?.locationLongitude === '') return null;
+  const lat = Number(photo.locationLatitude);
+  const lon = Number(photo.locationLongitude);
   return Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180
     ? { lat, lon }
     : null;
@@ -10,18 +12,20 @@ export function atlasPlaces(photos, level = 'city') {
   const groups = new Map();
   for (const photo of photos) {
     const point = validPoint(photo);
-    if (!point || !photo.locationCountry) continue;
+    if (!point) continue;
+    const country = photo.locationCountry || '';
+    const coordinateId = `coordinates:${point.lat.toFixed(4)}:${point.lon.toFixed(4)}`;
     const state = photo.locationState || '';
     const city = photo.locationCity || '';
     const district = photo.locationDistrict || '';
-    const id = level === 'country'
-      ? photo.locationCountry
-      : level === 'state' ? `${photo.locationCountry}:${state}` : `${photo.locationCountry}:${state}:${city}`;
+    const id = !country ? coordinateId : level === 'country'
+      ? country
+      : level === 'state' ? `${country}:${state}` : `${country}:${state}:${city}`;
     if (!groups.has(id)) {
       groups.set(id, {
         id,
         level,
-        country: photo.locationCountryName || photo.locationCountry,
+        country: photo.locationCountryName || country || `${point.lat.toFixed(2)}°, ${point.lon.toFixed(2)}°`,
         state: photo.locationStateName || state,
         city,
         district,

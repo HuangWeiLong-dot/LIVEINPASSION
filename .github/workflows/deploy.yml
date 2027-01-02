@@ -1,20 +1,7 @@
 name: Deploy site to GitHub Pages
 
-# 迁移后的发布方式：构建 app/ 并把 dist/ 发布到 Pages。
-# 切换生效需要**在仓库 Settings → Pages 把 Source 改成 "GitHub Actions"**（一次性手动操作）。
-# 在此之前，本工作流即使跑成功也不会改变线上站点（deploy-pages 会因为 Pages 源不是 Actions 而失败）。
-#
-# 回滚：把 Settings → Pages 的 Source 改回 "Deploy from a branch"（main / root），
-# 仓库根的旧 index.html 仍在，线上会立刻回到旧版。
-
-# 触发方式：
-#   1. 推送到 main
-#   2. 手动触发（workflow_dispatch）
-#   3. CMS 内容变更后由 Worker 通过 repository_dispatch 触发（event_type: cms-content-changed）
-# 注意：如果仓库 Settings → Pages 的 Source 还是 "Deploy from a branch"，
-# deploy 步骤会失败（不是代码问题，是 Pages 源没切成 Actions）。
-# 想避免这次失败，就先把 Source 改成 "GitHub Actions"，再推送；
-# 否则推送后到 Actions 页面点一次 Re-run 也可以。
+# Build the active Vue application and deploy app/dist via GitHub Pages.
+# The historical standalone site is retained under archive/legacy-site/.
 on:
   push:
     branches: [main]

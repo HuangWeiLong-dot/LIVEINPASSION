@@ -151,7 +151,7 @@ function revealIfNeeded() {
   // PHOTOGRAPHY 的详情/档案里不做故障揭示：逐张翻看时每次切图都抖一遍太吵。
   // 上一次（可能是其它画廊）留下的画布若还在舞台里，顺手摘掉，
   // 否则它会盖在当前这张照片上 —— 灯箱是全局单例，元素不会重建。
-  if (route.name === 'photography-person' || route.name === 'photography-archive-person') {
+  if (route.name === 'photography-person') {
     stageEl.value?.querySelectorAll('.fx-glitch').forEach((node) => node.remove());
     return;
   }

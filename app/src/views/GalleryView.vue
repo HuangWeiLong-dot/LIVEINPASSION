@@ -161,7 +161,7 @@ const mePool = mePhotos
       kind: 'me',
       kicker: 'ME',
       title: 'Personal archive',
-      to: '/me/gallery',
+      to: '/individuation/likeness',
       src: p.src,
       fullSrc: p.fullSrc,
       filename: name,
@@ -588,9 +588,9 @@ onBeforeUnmount(() => {
         <!-- 用 div 而不是 <header>：main.css 里有一条全局的 header{position:fixed}，
              是给站点页头写的，套在内页字标上会把它钉到视口顶部。 -->
         <div class="win-header">
-          <button class="win-header__side" type="button" @click="router.push('/me/gallery')">archive</button>
+          <button class="win-header__side" type="button" @click="router.push('/individuation/likeness')">likeness</button>
           <h1 class="win-header__title">MOMENTS</h1>
-          <button class="win-header__side win-header__side--end" type="button" @click="router.push('/me')">me ↗</button>
+          <button class="win-header__side win-header__side--end" type="button" @click="router.push('/individuation')">individuation ↗</button>
         </div>
 
         <div ref="wallRef" class="win-wall" @pointermove.passive="moveTip">

@@ -1,4 +1,5 @@
 <script setup>
+import { siteDarkBackground } from '../composables/useTheme.js';
 // 首页：Three.js 程序化软木板线索板。
 //
 // 板面、纸纹、图钉与细绳全部在运行时生成，不依赖外部 GLB：
@@ -18,6 +19,8 @@ import {
   computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch,
 } from 'vue';
 import gsap from 'gsap';
+import DeskRoom from './DeskRoom.vue';
+import RoomSurfaces from './RoomSurfaces.vue';
 import { useRouter } from 'vue-router';
 import { useBrandOverlay } from '../composables/useBrandOverlay.js';
 import { useBoardAudio } from '../composables/useBoardAudio.js';
@@ -25,14 +28,132 @@ import { useTheme } from '../composables/useTheme.js';
 import { setBlockCursorHot, clearBlockCursorHot } from '../composables/useBlockCursor.js';
 import { LOCAL_ASSETS } from '../data/assets.js';
 import { BRAND_QUESTIONS } from '../data/brandQuestions.js';
+import { createMemoryFragments, identityGrid } from '../data/boardFragments.js';
+import { prepareSharedGeometry } from '../composables/usePageTransition.js';
 import {
   PERSONAS, shuffled, makeClues, IDENTITY, ARCHIVE_POSTERS, ARCHIVE_BY_NODE, PAGE_FILES,
 } from '../data/homeBoard.js';
 
+const boardItems=ref(createMemoryFragments());
 const router = useRouter();
 const { entered: brandEntered, visible: brandVisible } = useBrandOverlay();
 const audio = useBoardAudio();
 const { isDark } = useTheme();
+const focused = ref(false);
+const surfaces = ref(null);
+const workspaceActive = ref(false);
+const workspaceReady = ref(false);
+const workspaceLens = { progress: 0 };
+let workspaceClosing = false;
+function openWorkspace() {
+  if (workspaceActive.value || focused.value || lens.closeUp > .001 || fragmentFlight || poiItem.value) return;
+  workspaceActive.value = true;
+  workspaceClosing = false;
+  const px=memoryParallax.x,py=memoryParallax.y;velocity.x=velocity.y=0;hovering=false;lastPointer=null;pointerDirty=false;
+  clearBlockCursorHot();
+  updateHover(null);
+  gsap.to(workspaceLens, {
+    progress: 1, duration: REDUCED ? 0 : 1.28, ease: 'power2.inOut', overwrite: true,
+    onUpdate: () => {memoryParallax.x=lerp(px,0,workspaceLens.progress);memoryParallax.y=lerp(py,0,workspaceLens.progress);surfaces.value?.travelDesk(workspaceLens.progress);},
+    onComplete: () => { workspaceReady.value = true; },
+  });
+}
+function closeWorkspace() {
+  if (!workspaceActive.value || workspaceClosing) return;
+  workspaceClosing = true;
+  workspaceReady.value = false;
+  gsap.to(workspaceLens, {
+    progress: 0, duration: REDUCED ? 0 : 1.18, ease: 'power2.inOut', overwrite: true,
+    onUpdate: () => surfaces.value?.travelDesk(workspaceLens.progress),
+    onComplete: resetWorkspace,
+  });
+}
+function resetWorkspace() {
+  gsap.killTweensOf(workspaceLens);
+  workspaceLens.progress = 0;
+  workspaceActive.value = false;
+  workspaceReady.value = false;
+  workspaceClosing = false;
+  surfaces.value?.travelDesk(0);
+}
+const lens = { closeUp: 0 };
+let boardClosing = false;
+let boardTraveling = false;
+let magnification = 1;
+let hovering = false;
+let lastPointer;
+const memoryParallax={x:0,y:0};
+let beam = 0;
+
+function focusBoard(open) {
+  if (workspaceActive.value || boardClosing || poiItem.value || failed.value || focused.value===open) return;
+  const start={closeUp:Math.max(.001,lens.closeUp),zoom:magnification,x:boardPan.x,y:boardPan.y,px:memoryParallax.x,py:memoryParallax.y};
+  const restX=identityMesh?.position.x||0,restY=identityMesh?.position.y||0;
+  boardTraveling=true;velocity.x=velocity.y=0;pointerDirty=false;updateHover(null);
+  if(open){
+    focused.value = true;
+    canvasEl.value?.focus({preventScroll:true});
+  }
+  else{
+    boardClosing = true;
+    canvasEl.value?.blur();
+    pointerDown=null;dragActive=false;dragDelta.x=dragDelta.y=0;
+    document.body.classList.remove('is-dragging');
+    velocity.x=velocity.y=0;
+    lightHold=true;clearBlockCursorHot();updateHover(null);
+  }
+  gsap.to(lens, {
+    closeUp: open ? 1 : 0, duration: REDUCED ? 0 : 1.06,
+    ease: 'power2.inOut', overwrite: true,
+    onUpdate: () => {
+      if(open){const t=clamp(lens.closeUp,0,1);memoryParallax.x=lerp(start.px,0,t);memoryParallax.y=lerp(start.py,0,t);}
+      else{
+        const t=clamp(1-lens.closeUp/start.closeUp,0,1);
+        magnification=lerp(start.zoom,1,t);
+        boardPan.x=lerp(start.x,restX,t);boardPan.y=lerp(start.y,restY,t);
+        memoryParallax.x=lerp(start.px,0,t);memoryParallax.y=lerp(start.py,0,t);
+      }
+      surfaces.value?.travel(lens.closeUp);
+      updateLens();
+      // Do not feed changing projected rectangles back into mouse parallax.
+    },
+    onComplete:()=>{
+      if(!open){magnification=1;boardPan.x=restX;boardPan.y=restY;memoryParallax.x=memoryParallax.y=0;lens.closeUp=0;surfaces.value?.travel(0);focused.value=false;boardClosing=false;}
+      boardTraveling=false;hovering=false;lastPointer=null;pointerDirty=false;
+    },
+  });
+}
+function exitArchive(){
+  if(!focused.value||boardClosing||fragmentFlight||poiItem.value)return;
+  focusBoard(false);audio.boardClick();
+}
+
+function updateLens() {
+  if (!camera || !boardBox) return;
+  const height = 2 * Math.tan(FOV * Math.PI / 360) * camera.position.z;
+  const fit=Math.max(boardBox.max.y,boardBox.max.x/camera.aspect);
+  const wide=height/(2.015*fit*(1+.19*lens.closeUp));
+  camera.zoom = wide * magnification;
+  camera.updateProjectionMatrix();
+  computeView();
+  computeLimits();
+}
+
+function zoomBoard(factor, event) {
+  if(boardClosing || boardTraveling || workspaceActive.value)return;
+  if (!interactive || poiItem.value || cineCam) return;
+  updateNdc(event);
+  const old = viewSize;
+  magnification = clamp(magnification * factor, .92, 4.5);
+  updateLens();
+  velocity.x = velocity.y = 0;
+  boardPan.x = clamp(boardPan.x + ptr.x * (old.w - viewSize.w) / 2, dragLimits.min.x, dragLimits.max.x);
+  boardPan.y = clamp(boardPan.y + ptr.y * (old.h - viewSize.h) / 2, dragLimits.min.y, dragLimits.max.y);
+  pointerDirty = true;
+}
+function onWheel(e) {
+  zoomBoard(Math.exp(-clamp(e.deltaY * (e.deltaMode ? 16 : 1), -150, 150) * .0025), e);
+}
 
 const REDUCED = typeof window !== 'undefined'
   && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -45,13 +166,13 @@ const THEME = {
     pin: '#ffffff', rope: '#161616',
   },
   dark: {
-    bg: 0x000000, paper: '#000000', ink: '#ffffff',
+    get bg() { return siteDarkBackground(); }, paper: '#000000', ink: '#ffffff',
     pin: '#0b0b0b', rope: '#e8e8e8',
   },
 };
 const themeOf = () => (isDark.value ? THEME.dark : THEME.light);
 function paperInk(alpha = 1) {
-  return isDark.value ? `rgba(255,255,255,${alpha})` : `rgba(0,0,0,${alpha})`;
+  return `rgba(0,0,0,${alpha})`;
 }
 
 // ── 资产路径 ────────────────────────────────────────────────────────────────
@@ -83,6 +204,8 @@ const stageEl = ref(null);
 const canvasEl = ref(null);
 const ready = ref(false);
 const failed = ref(false);
+const canvasEpoch=ref(0);
+let boardContextLost=false,boardRecovering=false,restoreTimer=0,environmentTarget=null;
 const poiItem = ref(null);
 const posterUrls = reactive({});
 const introReady = computed(() => brandEntered.value && !brandVisible.value);
@@ -258,8 +381,7 @@ function drawPaper(ctx, w, h) {
     ctx.drawImage(themePaperCanvas, 0, 0, themePaperCanvas.width, themePaperCanvas.height, 0, 0, w, h);
     return;
   }
-  const dark = isDark.value;
-  ctx.fillStyle = dark ? '#060606' : '#fbfbfa';
+  ctx.fillStyle = '#fbfbfa';
   ctx.fillRect(0, 0, w, h);
 }
 function drawStamp(ctx, x, y, text) {
@@ -499,7 +621,8 @@ function makeProceduralPaperSurface(dark) {
 
 function refreshPaperTextures() {
   if (!T) return;
-  const surface = makePaperSurface(isDark.value);
+  // Bake the neutral stock once. The board material controls its exposure.
+  const surface = makePaperSurface(false);
   const normalCanvas = surface.normal || paperNormalCanvas;
   const roughCanvas = surface.rough || paperRoughCanvas;
   const nextMap = canvasTex(surface.map, true);
@@ -599,7 +722,7 @@ function wrapLines(ctx, text, maxWidth) {
   return lines;
 }
 function drawDocumentPaper(ctx, clue, W, H) {
-  const ink = (a) => (isDark.value ? `rgba(244,242,236,${a})` : `rgba(24,21,17,${a})`);
+  const ink = (a) => `rgba(24,21,17,${a})`;
   const m = 42;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
@@ -668,10 +791,9 @@ function makeQuestionCanvas(question) {
     const size = Math.max(19, Math.floor(34 * maxW / width));
     ctx.font = `500 ${size}px "Oswald", sans-serif`;
   }
-  const ink = (a) => (isDark.value ? `rgba(244,242,236,${a})` : `rgba(24,21,17,${a})`);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = ink(0.85);
+  ctx.fillStyle = "rgba(255,255,255,.85)";
   ctx.fillText(text, W / 2, H / 2, maxW);
   return canvas;
 }
@@ -682,7 +804,7 @@ function makePageFileCanvas(file) {
   const canvas = makeCanvas(W, H);
   const ctx = canvas.getContext('2d');
   drawPaper(ctx, W, H);
-  const ink = (a) => (isDark.value ? `rgba(244,242,236,${a})` : `rgba(24,21,17,${a})`);
+  const ink = (a) => `rgba(24,21,17,${a})`;
   const m = 30;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
@@ -714,7 +836,7 @@ function makeChildFileCanvas(file, img = null) {
   const canvas = makeCanvas(W, H);
   const ctx = canvas.getContext('2d');
   drawPaper(ctx, W, H);
-  const ink = (a) => (isDark.value ? `rgba(244,242,236,${a})` : `rgba(24,21,17,${a})`);
+  const ink = (a) => `rgba(24,21,17,${a})`;
   const photoH = img ? 286 : 0;
   if (img) {
     drawAgedPhoto(ctx, img, W, photoH, false);
@@ -844,17 +966,92 @@ function makePosterCanvas(item, img, altImg) {
   return c;
 }
 
-function makeIdentityCanvas(img) {
-  const W = 640; const H = 900;
-  const c = makeCanvas(W, H);
-  const ctx = c.getContext('2d');
-  drawPaper(ctx, W, H);
-  drawAgedPhoto(ctx, img, W, H);
-  drawPersonaLabel(ctx, 'I N D I V I D U A T I O N', W, H);
+function makeIdentityCanvas(img,ratio=1.42) {
+  const W=768,H=Math.round(W*ratio),c=makeCanvas(W,H),ctx=c.getContext('2d');
+  ctx.fillStyle='#111';ctx.fillRect(0,0,W,H);
+  if(img){ctx.save();ctx.filter='grayscale(1) contrast(1.04)';drawCover(ctx,img,0,0,W,H);ctx.restore();}
+  return c;
+}
+function drawLines(ctx,content,x,y,w,lineH,maxLines){
+  let count=0;
+  for(const paragraph of String(content||'').split(/\n/)){
+    const lines=paragraph.trim()?wrapLines(ctx,paragraph.trim(),w):[''];
+    for(const line of lines){if(count++>=maxLines)return y;ctx.fillText(line,x,y);y+=lineH;}
+  }
+  return y;
+}
+function drawContactImage(ctx,img,x,y,w,h,sx,sy,sw,sh){
+  if(!img||!sw||!sh)return;
+  const scale=Math.max(w/sw,h/sh);
+  const cw=w/scale,ch=h/scale;
+  ctx.drawImage(img,sx+(sw-cw)/2,sy+(sh-ch)/2,cw,ch,x,y,w,h);
+}
+function makeMemoryCanvas(item,img=null,extra=[]){
+  const W=768,H=Math.max(90,Math.round(W*item.ratio)),c=makeCanvas(W,H),ctx=c.getContext('2d');
+  // White glyphs on an alpha canvas, tinted by the theme on the Three.js
+  // material. Text has no card/background/border; photographic tiles bleed.
+  const pad=Math.max(10,Math.min(W,H)*.065);
+  ctx.textAlign='left';ctx.textBaseline='alphabetic';
+  const isText=item.kind==='type'||item.kind==='essay';
+  if(!isText){
+    ctx.fillStyle='#151515';ctx.fillRect(0,0,W,H);
+    ctx.save();ctx.filter='grayscale(1) contrast(1.04)';
+    if(item.kind==='film'&&img){
+      const iw=img.naturalWidth/3,ih=img.naturalHeight,gap=5,tile=(W-gap*2)/3;
+      for(let j=0;j<3;j++)drawContactImage(ctx,img,j*(tile+gap),0,tile,H,iw*j,0,iw,ih);
+    }else if(item.kind==='contact'){
+      const gap=5,n=Math.max(1,extra.length),tile=(W-gap*(n-1))/n;
+      extra.forEach((im,i)=>{if(im)drawCover(ctx,im,i*(tile+gap),0,tile,H);});
+    }else if(img){drawCover(ctx,img,0,0,W,H);}
+    ctx.restore();
+    if(item.kind==='persona'){
+      const h=Math.min(H*.23,170),grad=ctx.createLinearGradient(0,H-h,0,H);grad.addColorStop(0,'transparent');grad.addColorStop(1,'rgba(0,0,0,.78)');
+      ctx.fillStyle=grad;ctx.fillRect(0,H-h,W,h);
+      ctx.font='400 '+Math.min(48,H*.10)+'px "Poppins", sans-serif';ctx.fillStyle='rgba(255,255,255,.86)';
+      ctx.fillText(item.title,pad,H-pad*.65,W-pad*2);
+    }
+    return c;
+  }
+  ctx.fillStyle='#fff';
+  // Glyphs share the physical grid edges. Bottom-row labels align their
+  // last baseline to the lower edge; top-row labels align their first glyph
+  // to the upper edge, without an extra inset.
+  const x=0,textW=W;
+  if(item.kind==='type'){
+    const lines=item.lines||[],big=item.title==='BIG FIVE';
+    const titleSize=Math.min(big?72:135,H*(big?.23:.42));
+    const titleFont='400 '+titleSize+'px "Poppins", sans-serif';
+    ctx.font=titleFont;
+    const titleAscent=ctx.measureText(item.title).actualBoundingBoxAscent+1;
+    const lineH=Math.min(big?48:53,(H-titleAscent)/Math.max(1,lines.length+.15));
+    const bodySize=Math.max(14,Math.min(big?40:42,lineH*.77));
+    const bodyFont='400 '+bodySize+'px "Poppins", sans-serif';
+    ctx.font=bodyFont;
+    const lastDescent=ctx.measureText(lines.at(-1)||item.title).actualBoundingBoxDescent;
+    let y=item.alignBottom?Math.max(titleAscent,H-lastDescent-1-lineH*lines.length):titleAscent;
+    ctx.font=titleFont;ctx.fillText(item.title,x,y,textW);
+    ctx.font=bodyFont;
+    for(const line of lines){y+=lineH;ctx.fillText(line,x,y,textW);}
+  }else{
+    const titleSize=Math.min(66,H*.20),bodySize=Math.max(24,Math.min(36,H*.089));
+    const titleFont='400 '+titleSize+'px Georgia, serif',bodyFont='400 '+bodySize+'px Georgia, serif';
+    ctx.font=titleFont;
+    const titleAscent=ctx.measureText(item.title).actualBoundingBoxAscent+1;
+    const lineH=bodySize*1.21;
+    ctx.font=bodyFont;
+    const maxLines=Math.max(1,Math.floor((H-titleAscent-bodySize*1.40-bodySize*.25)/lineH)+1);
+    let actualLines=0;
+    for(const para of String(item.text||'').split(/\n/))actualLines+=para.trim()?wrapLines(ctx,para.trim(),textW).length:1;
+    const visibleLines=Math.min(maxLines,actualLines);
+    const bottom=titleAscent+bodySize*1.40+Math.max(0,visibleLines-1)*lineH+bodySize*.25;
+    let y=titleAscent+(item.alignBottom?Math.max(0,H-bottom-1):0);
+    ctx.font=titleFont;ctx.fillText(item.title,x,y,textW);
+    y+=bodySize*1.40;
+    ctx.font=bodyFont;drawLines(ctx,item.text,x,y,textW,lineH,maxLines);
+  }
   return c;
 }
 
-// ── 纹理加载（Paper 0002） ──────────────────────────────────────────────────
 async function loadStyleTextures() {
   const [paperColor, paperNormal, paperRough] = await Promise.all([
     loadImage(A.paperColor),
@@ -907,6 +1104,7 @@ function initLights() {
   spotLight.position.set(0, 0.6, 6);
   spotLight.target = spotTarget;
   spotLight.castShadow = false;
+  spotLight.visible = false;
   scene.add(spotLight);
 }
 
@@ -936,17 +1134,11 @@ function buildProceduralBoard() {
   boardGroup = new T.Group();
   scene.add(boardGroup);
 
-  const aspect = window.innerWidth / Math.max(1, window.innerHeight);
-  const vh = 2 * Math.tan((FOV * Math.PI) / 360) * camZ;
-  const vw = vh * aspect;
-  const portrait = aspect < 0.85;
-  const boardW = Math.min(vw * (portrait ? 1.14 : 1.24), vh * 2.45);
-  // 手机竖屏：压缩纵向跨度，避免整块板被拉得过长、卡片稀疏散落
-  const boardH = vh * (portrait ? 1.04 : 1.28);
-  const unit = boardW / 100;
-  const px = (p) => (p / 100 - 0.5) * boardW;
-  const py = (p) => (0.5 - p / 100) * boardH;
-  const fgMats = [];
+  const aspect=stageEl.value.clientWidth/Math.max(1,stageEl.value.clientHeight);
+  const vh=2*Math.tan((FOV*Math.PI)/360)*camZ;
+  const portrait=isMobile();
+  const boardH=vh*1.14,boardW=boardH*aspect;
+  const fgMats=[];
   const fgMeshes = [];
 
   // 纸面
@@ -985,509 +1177,60 @@ function buildProceduralBoard() {
   boardGroup.add(backdrop);
   backdropMesh = backdrop;
 
-  const makeCard = (node, wPct, ratio, xPct, yPct, rot, z, mapTex) => {
-    const w = unit * wPct;
-    const h = w * ratio;
-    const mesh = new T.Mesh(new T.PlaneGeometry(w, h), makePaperMaterial(mapTex || tex.paperBase));
-    mesh.name = node;
-    mesh.position.set(px(xPct), py(yPct), z);
-    mesh.rotation.z = (rot || 0) * (Math.PI / 180);
+  // Uniform grid gutters; irregular aspect ratios come from cell spans,
+  // not rotation, backing sheets, white borders or random offsets.
+  const columns=portrait?12:24,rows=portrait?16:12;
+  const margin=Math.min(boardW,boardH)*.025,gutter=Math.min(boardW,boardH)*.012;
+  const cellW=(boardW-margin*2+gutter)/columns,cellH=(boardH-margin*2+gutter)/rows;
+  const allocation=spec=>{
+    const [col,row,cw,rh]=portrait?spec.mobileGrid:spec.grid;
+    const w=cw*cellW-gutter,h=rh*cellH-gutter;
+    return {w,h,x:-boardW/2+margin+col*cellW+w/2,y:boardH/2-margin-row*cellH-h/2,ratio:h/w};
+  };
+  const makeTile=(id,shape,map,text=false)=>{
+    const mat=new T.MeshBasicMaterial({map,transparent:true,opacity:1,depthWrite:false,depthTest:false,toneMapped:false,color:text?(isDark.value?0xffffff:0x171717):0xffffff});
+    mat.userData.archiveText=text;
+    const mesh=new T.Mesh(new T.PlaneGeometry(shape.w,shape.h),mat);
+    mesh.name=id;mesh.position.set(shape.x,shape.y,.043);mesh.renderOrder=3;boardGroup.add(mesh);
+    return {mesh,mat,w:shape.w,h:shape.h};
+  };
+  const center=allocation(identityGrid),idCard=makeTile('identity',center,canvasTex(makeIdentityCanvas(null,center.ratio),true,true));
+  identityMesh=idCard.mesh;identityMesh.userData.identity=true;
+  pinPositions.clear();pinMeshes.clear();ropeMeshes.clear();
+  // Select the random content drawn for this instance. Portrait slots
+  // never participate in random placement.
+  for(const source of boardItems.value){
+    const placement={grid:source.grid,mobileGrid:source.mobileGrid};
+    const shape=allocation(placement);
+    const [,row,,rh]=portrait?source.mobileGrid:source.grid;
+    const item={...source,ratio:shape.ratio,alignBottom:row+rh===rows};
+    const text=item.kind==='type'||item.kind==='essay';
+    const map=canvasTex(makeMemoryCanvas(item),true,true);
+    const tile=makeTile(item.id,shape,map,text);
+    const entry={kind:'poster',node:item.id,item,mesh:tile.mesh,mat:tile.mat,w:tile.w,h:tile.h,
+      basePos:tile.mesh.position.clone(),baseRot:tile.mesh.rotation.clone()};
+    posts.push(entry);if(item.to)postByNode.set(item.id,entry);
+  }
+  // Restore the classic twelve prompts around the archive, not inside it.
+  const questions=shuffled(BRAND_QUESTIONS.slice(0,12));
+  const qh=Math.min(boardH*.072,boardW*.06),qw=qh*(380/110);
+  const questionSpots=[];
+  for(const n of [-.33,0,.33]){
+    questionSpots.push([n,.545,0],[n,-.545,0],[-.545,n,Math.PI/2],[.545,n,-Math.PI/2]);
+  }
+  questionSpots.forEach(([x,y,rot],i)=>{
+    const question=questions[i];
+    const mat=new T.MeshBasicMaterial({
+      map:canvasTex(makeQuestionCanvas(question),true,true),transparent:true,
+      depthWrite:false,depthTest:false,toneMapped:false,opacity:.92,
+    });
+    const mesh=new T.Mesh(new T.PlaneGeometry(qw,qh),mat);
+    mesh.name='question-'+i;mesh.renderOrder=3;
+    mesh.position.set(x*boardW,y*boardH,.04);mesh.rotation.z=rot;
     boardGroup.add(mesh);
-    return { w, h, mesh, mat: mesh.material };
-  };
-
-  // 按纸面宽度取景，限制横屏下的高度；避让计算与实际卡片共用尺寸。
-  const portraitWidth = Math.min(portrait ? 28 : 21, 30 * vh / boardW);
-  const personaWidth = Math.min(portrait ? 16 : 13, 16 * vh / boardW);
-  const center = IDENTITY;
-  const idCard = makeCard('identity', portraitWidth, 900 / 640, center.x, center.y, center.rot, 0.08);
-  identityMesh = idCard.mesh;
-  identityMesh.userData.identity = true;
-
-  // 每个象限保留一组线索，洗牌身份并在区域内随机落点。
-  const layout = shuffled(PERSONAS).map((p, i) => ({
-    p, width: personaWidth * (0.88 + Math.random() * 0.22),
-    x: (i % 2 ? 70 : 16) + Math.random() * 14,
-    y: (i < 2 ? 17 : 67) + Math.random() * 15,
-    rot: Math.random() * 16 - 8,
-  }));
-  for (const { p, width, x, y, rot } of layout) {
-    const c = makeCard(p.id, width, 1024 / 768, x, y, rot, 0.06);
-    const entry = {
-      kind: 'persona', node: p.id, persona: p, mesh: c.mesh, mat: c.mat,
-      basePos: c.mesh.position.clone(), baseRot: c.mesh.rotation.clone(),
-      w: c.w, h: c.h,
-    };
-    posts.push(entry);
-    personaByNode.set(p.id, entry);
-  }
-
-  // 12 条 echo：文字档案 / 实际图片 / 图片+档案；随机散开，避开彼此、人格和海报
-  const clueW = 7.3 * CARD_SCALE;
-  const GAP = 0.18; // 卡片之间的最小世界间距
-  const occupied = [];
-  const rectAt = (xPct, yPct, wPct, ratio, rot) => {
-    const w = (wPct / 100) * boardW;
-    const h = w * ratio;
-    const cx = (xPct / 100 - 0.5) * boardW;
-    const cy = (0.5 - yPct / 100) * boardH;
-    const a = Math.abs((rot || 0) * (Math.PI / 180));
-    return {
-      cx,
-      cy,
-      ex: Math.abs(Math.cos(a)) * w * 0.5 + Math.abs(Math.sin(a)) * h * 0.5,
-      ey: Math.abs(Math.sin(a)) * w * 0.5 + Math.abs(Math.cos(a)) * h * 0.5,
-    };
-  };
-  const hits = (r, list = occupied) => list.some((o) => (
-    Math.abs(r.cx - o.cx) < r.ex + o.ex + GAP
-    && Math.abs(r.cy - o.cy) < r.ey + o.ey + GAP
-  ));
-  const findSpot = (rnd, bx, by, brot, wPct, ratio, zoneX, zoneY) => {
-    // 先在原位置附近随机找一个完全不重叠的落点
-    for (let k = 0; k < 90; k += 1) {
-      const x = clamp(bx + (rnd() * 2 - 1) * zoneX, 4, 96);
-      const y = clamp(by + (rnd() * 2 - 1) * zoneY, 5, 95);
-      const rot = brot + (rnd() * 2 - 1) * 8;
-      if (!hits(rectAt(x, y, wPct, ratio, rot))) return { x, y, rot };
-    }
-    // 局部找不到就全板扫描，按离原位的距离由近到远，保证不重叠
-    const cells = [];
-    for (let x = 5; x <= 95; x += 2.5) {
-      for (let y = 6; y <= 94; y += 2.5) {
-        cells.push({ x, y, d: (x - bx) ** 2 + (y - by) ** 2 });
-      }
-    }
-    cells.sort((a, b) => a.d - b.d);
-    for (const cell of cells) {
-      const rot = brot + (rnd() * 2 - 1) * 8;
-      if (!hits(rectAt(cell.x, cell.y, wPct, ratio, rot))) {
-        return { x: cell.x, y: cell.y, rot };
-      }
-    }
-    return { x: bx, y: by, rot: brot };
-  };
-  occupied.push(rectAt(center.x, center.y, portraitWidth, 900 / 640, center.rot));
-  for (const p of layout) occupied.push(rectAt(p.x, p.y, p.width, 1024 / 768, p.rot));
-  for (const pl of POSTER_LAYOUT) occupied.push(rectAt(pl.x, pl.y, 6.8 * CARD_SCALE, 1024 / 768, pl.rot));
-
-  for (let i = 0; i < CLUES.length; i += 1) {
-    const c = CLUES[i];
-    const mode = i % 3; // 0 文字档案，1 实际图片，2 图片 + 档案
-    const clueZ = 0.04 + i * 0.0005;
-    const rnd = Math.random;
-    const group = layout.find(({ p }) => p.id === c.group);
-    const ratio = cluePaperHeight(c) / 512;
-    let docPos = null;
-    if (mode !== 1) {
-      docPos = findSpot(rnd, group.x, group.y, c.rot, clueW, ratio, 23, 21);
-      const map = canvasTex(makeClueDocCanvas(c), true, true);
-      const card = makeCard(`${c.node}-doc`, clueW, ratio, docPos.x, docPos.y, docPos.rot, clueZ, map);
-      occupied.push(rectAt(docPos.x, docPos.y, clueW, ratio, docPos.rot));
-      const entry = {
-        kind: 'clue', artifact: 'doc', node: `${c.node}-doc`, clue: c,
-        mesh: card.mesh, mat: card.mat,
-        basePos: card.mesh.position.clone(), baseRot: card.mesh.rotation.clone(),
-        isCentral: true, w: card.w, h: card.h, mapBW: map, mapColor: null,
-        link: true,
-      };
-      papers.push(entry);
-      paperByNode.set(entry.node, entry);
-    }
-    if (mode !== 0) {
-      let pos = null;
-      if (mode === 2) {
-        // 图片和档案是一组，但也不允许压住彼此，只尽量挨着
-        for (let k = 0; k < 60; k += 1) {
-          const ang = rnd() * Math.PI * 2;
-          const dist = 4.8 + rnd() * 3.2;
-          const x = clamp(docPos.x + Math.cos(ang) * dist, 4, 96);
-          const y = clamp(docPos.y + Math.sin(ang) * dist * 0.65, 5, 95);
-          const rot = docPos.rot + (rnd() * 2 - 1) * 10;
-          if (!hits(rectAt(x, y, clueW, ratio, rot))) {
-            pos = { x, y, rot };
-            break;
-          }
-        }
-        if (!pos) pos = findSpot(rnd, docPos.x, docPos.y, docPos.rot, clueW, ratio, 5, 4);
-      } else {
-        pos = findSpot(rnd, group.x, group.y, c.rot, clueW, ratio, 23, 21);
-      }
-      const map = canvasTex(makeCluePhotoCanvas(c, null), true, true);
-      const card = makeCard(`${c.node}-img`, clueW, ratio, pos.x, pos.y, pos.rot, clueZ + 0.002, map);
-      occupied.push(rectAt(pos.x, pos.y, clueW, ratio, pos.rot));
-      const entry = {
-        kind: 'clue', artifact: 'img', node: `${c.node}-img`, clue: c,
-        mesh: card.mesh, mat: card.mat,
-        basePos: card.mesh.position.clone(), baseRot: card.mesh.rotation.clone(),
-        isCentral: true, w: card.w, h: card.h, mapBW: map, mapColor: null,
-        link: mode === 1,
-      };
-      papers.push(entry);
-      paperByNode.set(entry.node, entry);
-    }
-  }
-
-  // 两张装饰海报
-  for (const pl of POSTER_LAYOUT) {
-    const item = ARCHIVE_BY_NODE[pl.node];
-    if (!item) continue;
-    const c = makeCard(pl.node, 6.8 * CARD_SCALE, 1024 / 768, pl.x, pl.y, pl.rot, 0.03);
-    const entry = {
-      kind: 'poster', node: pl.node, item, mesh: c.mesh, mat: c.mat,
-      basePos: c.mesh.position.clone(), baseRot: c.mesh.rotation.clone(),
-      w: c.w, h: c.h,
-    };
-    posts.push(entry);
-    postByNode.set(pl.node, entry);
-  }
-
-  // ── 画框上方的独立菜单区域：向上生长的树形档案板 ──
-  const phone = isMobile();
-  // 档案组按实际纸张高度分配空间，避免展开后压住相邻的组。
-  const PAGE_FILE_W = Math.min(17, 12 * boardH / boardW);
-  const PAGE_FILE_RATIO = 512 / 320;
-  const CHILD_FILE_W = PAGE_FILE_W * 0.62;
-  const CHILD_FILE_RATIO = 400 / 320;
-  const zoneGap = boardH * 0.3;
-  const zoneW = boardW;
-  const zoneH = boardH * 1.6;
-  const zoneBottom = boardH / 2 + zoneGap;
-  const zoneTop = zoneBottom + zoneH;
-  menuZoneBox = new T.Box3(
-    new T.Vector3(-zoneW / 2, zoneBottom, 0),
-    new T.Vector3(zoneW / 2, zoneTop, 0),
-  );
-  const hubWorldY = zoneBottom + boardH * 0.1;
-  menuHubPos = new T.Vector3(0, hubWorldY, 0.12);
-  const hubPctY = 50 - (hubWorldY / boardH) * 100;
-  const fileHeight = PAGE_FILE_W * PAGE_FILE_RATIO * boardW / boardH;
-  const childHeight = CHILD_FILE_W * CHILD_FILE_RATIO * boardW / boardH;
-  shuffled(PAGE_FILES).forEach((f, i) => {
-    const rowSize = Math.min(3, PAGE_FILES.length - i + i % 3);
-    const x = 50 + (i % 3 - (rowSize - 1) / 2) * 32 + Math.random() * 8 - 4;
-    const y = hubPctY - 14 - Math.floor(i / 3) * 70 - Math.random() * 12;
-    const rot = Math.random() * 12 - 6;
-    const map = canvasTex(makePageFileCanvas(f), true, true);
-    const card = makeCard(f.node, PAGE_FILE_W, PAGE_FILE_RATIO, x, y, rot, 0.055, map);
-    card.mesh.visible = false;
-    card.mat.opacity = 0;
-    const entry = {
-      kind: 'pagefile', node: f.node, file: f, parent: true, children: [],
-      mesh: card.mesh, mat: card.mat,
-      basePos: card.mesh.position.clone(), baseRot: card.mesh.rotation.clone(),
-      w: card.w, h: card.h, mapBW: map,
-      anchorId: `${f.node}-anchor`,
-      parentX: x,
-      parentY: y,
-    };
-    pageFiles.push(entry);
-    pageParents.push(entry);
-    pageFileByNode.set(f.node, entry);
+    scatterPapers.push({mesh,question,basePos:mesh.position.clone(),baseRot:mesh.rotation.clone()});
   });
-
-  pageParents.forEach((entry) => {
-    const ax = entry.parentX + Math.random() * 2 - 1;
-    const ay = entry.parentY - fileHeight / 2 - 3;
-    entry.anchorPct = { x: ax, y: ay };
-    entry.anchorPos = new T.Vector3((ax / 100 - 0.5) * boardW, (0.5 - ay / 100) * boardH, 0.12);
-  });
-
-  pageParents.forEach((parent) => {
-    const { x: ax, y: ay } = parent.anchorPct;
-    const kids = shuffled(parent.file.children || []);
-    kids.forEach((ch, ci) => {
-      const node = `${parent.node}-c${ci}`;
-      const childFile = {
-        node, title: ch.title, to: ch.to ?? null, img: ch.img || null, child: true,
-      };
-      const single = ci % 2 === 0 && ci === kids.length - 1;
-      const dx = single ? 0 : (ci % 2 ? 1 : -1) * CHILD_FILE_W * 0.61;
-      const x = ax + dx + Math.random() - 0.5;
-      const y = ay - 3 - childHeight / 2 - Math.floor(ci / 2) * (childHeight + 3) - Math.random();
-      const rot = Math.random() * 8 - 4;
-      const cmap = canvasTex(makeChildFileCanvas(childFile), true, true);
-      const ccard = makeCard(node, CHILD_FILE_W, CHILD_FILE_RATIO, x, y, rot, 0.05, cmap);
-      ccard.mesh.visible = false;
-      ccard.mat.opacity = 0;
-      const centry = {
-        kind: 'pagefile', node, file: childFile, parentNode: parent.node,
-        mesh: ccard.mesh, mat: ccard.mat,
-        basePos: ccard.mesh.position.clone(), baseRot: ccard.mesh.rotation.clone(),
-        w: ccard.w, h: ccard.h, mapBW: cmap,
-      };
-      pageFiles.push(centry);
-      pageFileByNode.set(node, centry);
-      parent.children.push(centry);
-    });
-  });
-
-  // 程序化图钉
-  const pinGeo = new T.SphereGeometry(0.045 * CARD_SCALE, 14, 12);
-  // 手机没有 hover，钉子热区放大到手指能稳定点中
-  const hitR = phone ? 0.16 : 0.1;
-  const pinMat = new T.MeshStandardMaterial({
-    color: themeOf().pin, metalness: 0.45, roughness: 0.32, transparent: true,
-  });
-  pinMats.push(pinMat);
-  fgMats.push(pinMat);
-  pinPositions.clear();
-  pinMeshes.clear();
-  ropeMeshes.clear();
-  const addPin = (id, x, y, z) => {
-    const pin = new T.Mesh(pinGeo, pinMat);
-    pin.position.set(x, y, z);
-    boardGroup.add(pin);
-    pinPositions.set(id, pin.position.clone());
-    pinMeshes.set(id, pin);
-    fgMeshes.push(pin);
-  };
-  addPin('identity', idCard.mesh.position.x, idCard.mesh.position.y + idCard.h / 2 - 0.02, 0.12);
-  for (const p of PERSONAS) {
-    const e = personaByNode.get(p.id);
-    addPin(p.id, e.mesh.position.x, e.mesh.position.y + e.h / 2 - 0.02, 0.1);
-  }
-  for (const pl of POSTER_LAYOUT) {
-    const e = postByNode.get(pl.node);
-    if (e) addPin(`poster-${pl.node}`, e.mesh.position.x, e.mesh.position.y + e.h / 2 - 0.02, 0.08);
-  }
-  // 每条线索纸片自己的一枚小图钉（避开撕掉的纸角）
-  for (const e of papers) {
-    if (e.kind !== 'clue') continue;
-    addPin(`clue-${e.node}`, e.mesh.position.x, e.mesh.position.y + e.h * 0.5 - e.h * 0.08, 0.09);
-  }
-  // 页面档案同样钉在板上（但属于画框上方的菜单区域，先隐藏）
-  for (const e of pageFiles) {
-    addPin(e.node, e.mesh.position.x, e.mesh.position.y + e.h * 0.5 - e.h * 0.08, 0.09);
-    const pin = pinMeshes.get(e.node);
-    if (pin) { pin.visible = false; pin.scale.setScalar(0.001); }
-    menuPinIds.add(e.node);
-  }
-  // 每块父档案在下方自己的子锚点（展开该父档案时才出现）
-  for (const parent of pageParents) {
-    if (!parent.anchorPos) continue;
-    addPin(parent.anchorId, parent.anchorPos.x, parent.anchorPos.y, 0.11);
-    const pin = pinMeshes.get(parent.anchorId);
-    if (pin) { pin.visible = false; pin.scale.setScalar(0.001); }
-    menuPinIds.add(parent.anchorId);
-  }
-  // 主档案钉子的悬浮热区与高亮圆环
-  parentPinHits.clear();
-  parentPinRings.clear();
-  for (const parent of pageParents) {
-    const pos = pinPositions.get(parent.node);
-    if (!pos) continue;
-    const hit = new T.Mesh(
-      new T.SphereGeometry(hitR, 12, 10),
-      new T.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
-    );
-    hit.position.copy(pos);
-    boardGroup.add(hit);
-    parentPinHits.set(hit, parent.node);
-    const ring = new T.Mesh(
-      new T.RingGeometry(0.062, 0.08, 32),
-      new T.MeshBasicMaterial({
-        color: isDark.value ? 0xffffff : 0x111111,
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-        side: T.DoubleSide,
-      }),
-    );
-    ring.position.copy(pos);
-    ring.position.z += 0.01;
-    boardGroup.add(ring);
-    parentPinRings.set(parent.node, ring);
-  }
-
-  // 程序化细绳
-  const addString = (a, b, radius = 0.006 * CARD_SCALE) => {
-    const s = pinPositions.get(a); const e = pinPositions.get(b);
-    if (!s || !e) return;
-    const mid = s.clone().add(e).multiplyScalar(0.5);
-    mid.y -= Math.abs(s.x - e.x) * (0.16 * CARD_SCALE) + 0.12 * CARD_SCALE;
-    // 竖幅下两根长线从肖像两侧绕开，避开眼睛。
-    if (portrait && a === 'identity' && e.y < s.y) {
-      mid.x += Math.sign(e.x - s.x) * idCard.w * 0.38;
-    }
-    mid.z = Math.max(s.z, e.z) + 0.005;
-    const curve = new T.QuadraticBezierCurve3(s, mid, e);
-    const mat = new T.MeshStandardMaterial({
-      color: themeOf().rope, roughness: 0.85, metalness: 0, transparent: true, opacity: 0.92,
-    });
-    ropeMats.push(mat);
-    fgMats.push(mat);
-    const rope = new T.Mesh(new T.TubeGeometry(curve, 24, radius, 5, false), mat);
-    boardGroup.add(rope);
-    fgMeshes.push(rope);
-    const count = rope.geometry.index?.count || 0;
-    rope.geometry.setDrawRange(0, count);
-    ropeMeshes.set(`${a}->${b}`, { mesh: rope, geo: rope.geometry, count });
-  };
-  ['romantics', 'idealist', 'advocate', 'observer'].forEach((g) => addString('identity', g));
-  // 根据本次落点连接同侧人格，避免长线横穿中央肖像。
-  for (const poster of POSTER_LAYOUT) {
-    poster.groups = layout.filter(({ x }) => (x < 50) === (poster.x < 50)).map(({ p }) => p.id);
-    for (const group of poster.groups) addString(`poster-${poster.node}`, group);
-  }
-  // 每篇 echo 有一根线：从人格钉头延伸到它的主档案（图片+档案时连档案那张）
-  for (const e of papers) {
-    if (e.kind === 'clue' && e.link) addString(e.clue.group, `clue-${e.node}`, 0.004 * CARD_SCALE);
-  }
-
-  // ── 菜单枢纽：主板与画框上方独立菜单区域的连接点 ──
-  const idPinPos = pinPositions.get('identity');
-  if (idPinPos && menuHubPos) {
-    const hubMat = new T.MeshStandardMaterial({
-      color: themeOf().pin, metalness: 0.45, roughness: 0.32,
-      emissive: 0xffffff, emissiveIntensity: 0.025,
-    });
-    pinMats.push(hubMat);
-    hubPin = new T.Mesh(pinGeo, hubMat);
-    hubPin.position.copy(menuHubPos);
-    hubPin.scale.setScalar(2);
-    hubPin.visible = false;
-    boardGroup.add(hubPin);
-
-    // 枢纽分支用的绳子：默认藏起来，等点击主人格钉子后再逐根长出来
-    const makeMenuRope = (from, to, radius) => {
-      const mid = from.clone().add(to).multiplyScalar(0.5);
-      mid.y -= Math.abs(from.x - to.x) * (0.16 * CARD_SCALE) + 0.12 * CARD_SCALE;
-      mid.z = Math.max(from.z, to.z) + 0.005;
-      const curve = new T.QuadraticBezierCurve3(from.clone(), mid, to.clone());
-      const mat = new T.MeshStandardMaterial({
-        color: themeOf().rope, roughness: 0.85, metalness: 0, transparent: true, opacity: 0.92,
-        emissive: 0xffffff, emissiveIntensity: 0.003,
-      });
-      ropeMats.push(mat);
-      fgMats.push(mat);
-      const rope = new T.Mesh(new T.TubeGeometry(curve, 32, radius, 5, false), mat);
-      // 档案压在线上，图钉仍落在纸面前方。
-      rope.renderOrder = -1;
-      mat.depthWrite = false;
-      boardGroup.add(rope);
-      fgMeshes.push(rope);
-      const count = rope.geometry.index?.count || 0;
-      rope.geometry.setDrawRange(0, 0);
-      rope.visible = false;
-      return { mesh: rope, geo: rope.geometry, count };
-    };
-
-    menuStem = makeMenuRope(idPinPos, menuHubPos, 0.004);
-    // 锚钉 → 父档案
-    for (const e of pageParents) {
-      const target = pinPositions.get(e.node);
-      if (target) {
-        const branch = makeMenuRope(menuHubPos, target, 0.0035);
-        branch.entry = e;
-        menuBranches.push(branch);
-      }
-    }
-    // 父档案 → 自己的子锚点 → 各自的子档案（默认隐藏，点击父档案后才展开）
-    for (const parent of pageParents) {
-      const from = pinPositions.get(parent.node);
-      const anchor = pinPositions.get(parent.anchorId);
-      if (!from || !anchor) continue;
-      const anchorRope = makeMenuRope(from, anchor, 0.0035);
-      anchorRope.entry = parent;
-      const childRopes = [];
-      for (const child of parent.children) {
-        const to = pinPositions.get(child.node);
-        if (!to) continue;
-        const rope = makeMenuRope(anchor, to, 0.003);
-        rope.entry = child;
-        childRopes.push(rope);
-      }
-      menuSubAnchors.set(parent.node, { anchorRope, childRopes });
-    }
-
-    // 钉子悬浮热区 + 高亮圆环
-    identityPinHit = new T.Mesh(
-      new T.SphereGeometry(hitR, 12, 10),
-      new T.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
-    );
-    identityPinHit.position.copy(idPinPos);
-    boardGroup.add(identityPinHit);
-
-    identityPinRing = new T.Mesh(
-      new T.RingGeometry(0.062, 0.08, 32),
-      new T.MeshBasicMaterial({
-        color: isDark.value ? 0xffffff : 0x111111,
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-        side: T.DoubleSide,
-      }),
-    );
-    identityPinRing.position.copy(idPinPos);
-    identityPinRing.position.z += 0.01;
-    boardGroup.add(identityPinRing);
-
-    // 菜单区域入口钉同样的悬浮热区与圆环
-    hubPinHit = new T.Mesh(
-      new T.SphereGeometry(phone ? 0.24 : 0.16, 12, 10),
-      new T.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
-    );
-    hubPinHit.position.copy(menuHubPos);
-    boardGroup.add(hubPinHit);
-
-    hubPinRing = new T.Mesh(
-      new T.RingGeometry(0.09, 0.115, 32),
-      new T.MeshBasicMaterial({
-        color: isDark.value ? 0xffffff : 0x111111,
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-        side: T.DoubleSide,
-      }),
-    );
-    hubPinRing.position.copy(menuHubPos);
-    hubPinRing.position.z += 0.01;
-    boardGroup.add(hubPinRing);
-  }
-
-  // 板外问题可从四个方向拖入光圈。
-  // 尺寸同时受板高与板宽约束：窄屏（竖屏）时按板宽收窄，避免四张并排互相压字
-  const qh = Math.min(boardH * 0.072, boardW * 0.06);
-  const qw = qh * (380 / 110);
-  const questionSpots = [
-    // 上、下各 4 条
-    [-0.38, 0.545, 0], [-0.13, 0.545, 0], [0.13, 0.545, 0], [0.38, 0.545, 0],
-    [-0.38, -0.545, 0], [-0.13, -0.545, 0], [0.13, -0.545, 0], [0.38, -0.545, 0],
-    // 左、右各 4 条竖排
-    [-0.545, 0.42, Math.PI / 2], [-0.545, 0.14, Math.PI / 2],
-    [-0.545, -0.14, Math.PI / 2], [-0.545, -0.42, Math.PI / 2],
-    [0.545, 0.42, -Math.PI / 2], [0.545, 0.14, -Math.PI / 2],
-    [0.545, -0.14, -Math.PI / 2], [0.545, -0.42, -Math.PI / 2],
-  ];
-  // 每次建板只洗牌一次，保留品牌遮罩与转场共用的原始顺序。
-  const questions = shuffled(BRAND_QUESTIONS);
-  questionSpots.forEach(([sx, sy, rot], i) => {
-    const q = questions[i % questions.length];
-    const mesh = new T.Mesh(
-      new T.PlaneGeometry(qw, qh),
-      // 和纸面一样受光：入场结束关灯后，问题文字也跟着沉进黑暗
-      new T.MeshStandardMaterial({
-        map: canvasTex(makeQuestionCanvas(q), true, true),
-        transparent: true,
-        depthWrite: false,
-        roughness: 1,
-        metalness: 0,
-      }),
-    );
-    mesh.name = `question-${i}`;
-    mesh.position.set(sx * boardW, sy * boardH, 0.02);
-    mesh.rotation.z = rot;
-    mesh.material.opacity = 0.92;
-    boardGroup.add(mesh);
-    scatterPapers.push({
-      mesh,
-      question: q,
-      basePos: mesh.position.clone(),
-      baseRot: mesh.rotation.clone(),
-    });
-  });
-
+  menuHubPos=null;menuZoneBox=null;
   return { foregroundMats: fgMats, foregroundMeshes: fgMeshes };
 }
 
@@ -1499,7 +1242,7 @@ async function patchContent() {
     const t = canvasTex(canvas, srgb, true);
     const old = entry.mat.map;
     entry.mat.map = t;
-    entry.mat.emissiveMap = t;
+    if(entry.mat.isMeshStandardMaterial) entry.mat.emissiveMap = t;
     entry.mat.needsUpdate = true;
     old?.dispose?.();
     return t;
@@ -1534,14 +1277,14 @@ async function patchContent() {
       entry.mapBW = bwTex;
       entry.mapColor = colorTex;
       entry.mat.map = bwTex;
-      entry.mat.emissiveMap = bwTex;
+      if(entry.mat.isMeshStandardMaterial) entry.mat.emissiveMap = bwTex;
       entry.mat.needsUpdate = true;
       if (oldBW) oldBW.dispose?.();
       if (oldColor && oldColor !== oldBW) oldColor.dispose?.();
     })());
   }
 
-  // 页面档案：主题切换时按当前纸色重画；子档案带照片
+  // 页面档案：子档案带照片
   for (const entry of pageFiles) {
     jobs.push((async () => {
       const isChild = !!entry.parentNode;
@@ -1553,7 +1296,7 @@ async function patchContent() {
       const old = entry.mapBW;
       entry.mapBW = t;
       entry.mat.map = t;
-      entry.mat.emissiveMap = t;
+      if(entry.mat.isMeshStandardMaterial) entry.mat.emissiveMap = t;
       entry.mat.needsUpdate = true;
       if (old) old.dispose?.();
     })());
@@ -1562,13 +1305,33 @@ async function patchContent() {
   // 海报
   for (const entry of posts.filter((p) => p.kind !== 'persona')) {
     jobs.push((async () => {
-      const item = entry.item;
-      const img = item.image ? await loadImage(item.image) : null;
-      const alt = item.altImage ? await loadImage(item.altImage) : null;
-      const canvas = makePosterCanvas(item, img, alt);
-      setMap(entry, canvas);
-      posterUrls[entry.node] = canvas.toDataURL('image/jpeg', 0.82);
-      entry.mat.needsUpdate = true;
+      const item=entry.item;
+      const resolveMedia=async spec=>({
+        img:spec.image?await loadImage(spec.image):null,
+        extra:await Promise.all((spec.images||[]).map(loadImage)),
+      });
+      if(item.kind==='type'||item.kind==='essay'){
+        setMap(entry,makeMemoryCanvas(item));return;
+      }
+      const requested=resolveMedia(item);
+      // Local original images serve as the immediate fallback if the CMS
+      // is slow/offline. Link and displayed content always agree.
+      const backup=item.fallback?{...item.fallback,ratio:item.ratio,alignBottom:item.alignBottom}:null;
+      const matches=(spec,result)=>spec.kind==='contact'?result.extra.length>0&&result.extra.every(Boolean):!!result.img;
+      if(backup&&backup.kind!=='type'&&backup.kind!=='essay'){
+        const cached=await resolveMedia(backup);
+        if(matches(backup,cached)){
+          setMap(entry,makeMemoryCanvas(backup,cached.img,cached.extra));
+          entry.item=backup;
+        }
+      }
+      const result=await requested;
+      if(matches(item,result)){
+        setMap(entry,makeMemoryCanvas(item,result.img,result.extra));entry.item=item;
+      }
+      const slotIndex=boardItems.value.findIndex(p=>p.id===item.id);
+      if(slotIndex>=0)boardItems.value[slotIndex]=entry.item;
+
     })());
   }
 
@@ -1576,15 +1339,15 @@ async function patchContent() {
   jobs.push((async () => {
     const idImg = await loadImage(IDENTITY.image);
     if (idImg && identityMesh) {
-      const c = makeIdentityCanvas(idImg);
+      const c = makeIdentityCanvas(idImg,identityMesh.geometry.parameters.height/identityMesh.geometry.parameters.width);
       const t = canvasTex(c, true, true);
       identityMesh.material.map = t;
-      identityMesh.material.emissiveMap = t;
+      if(identityMesh.material.isMeshStandardMaterial) identityMesh.material.emissiveMap = t;
       identityMesh.material.needsUpdate = true;
     }
   })());
 
-  // 板外问题文字跟随主题重画
+  // 字体就绪后生成一次白色字形，颜色由材质控制
   for (const s of scatterPapers) {
     const t = canvasTex(makeQuestionCanvas(s.question), true, true);
     const old = s.mesh.material.map;
@@ -1609,7 +1372,7 @@ function initRenderer() {
   renderer.outputColorSpace = T.SRGBColorSpace;
   renderer.toneMapping = T.NoToneMapping;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setClearColor(themeOf().bg, 1);
+  renderer.setClearColor(scene?.background ?? themeOf().bg, 1);
   renderer.shadowMap.enabled = false;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
@@ -1621,8 +1384,10 @@ async function initEnvironment() {
   try {
     const { RoomEnvironment } = await import('three/addons/environments/RoomEnvironment.js');
     const pmrem = new T.PMREMGenerator(renderer);
-    const rt = pmrem.fromScene(new RoomEnvironment(), 0.04);
-    scene.environment = rt.texture;
+    const environment=new RoomEnvironment();
+    const rt=pmrem.fromScene(environment,.04);environment.dispose();
+    environmentTarget?.dispose();environmentTarget=rt;
+    scene.environment=rt.texture;
     scene.environmentIntensity = 0.35;
     pmrem.dispose();
   } catch (err) {
@@ -1642,65 +1407,99 @@ function brightLightValues() {
 }
 function dimLightValues() {
   const dark = isDark.value;
-  return { ambient: 0.004, moon: 0.006, spot: dark ? 12 : 6, env: 0.002 };
+  return { ambient: dark?.27:.47, moon: .39, spot: dark?7:3.5, env: .26 };
 }
 function lightValues() {
   return lightsDim ? dimLightValues() : brightLightValues();
 }
 
+let exposure = Number(isDark.value);
+let fadeStart = exposure;
+let fadeTarget = exposure;
+let fadeTime = 0;
+
+function setExposure(t) {
+  exposure = t;
+  // The actual displayed exposure drives the matte frame and both shadow layers.
+  rootEl.value?.style.setProperty('--archive-day', String(1 - t));
+  // The same texture stays resident on the GPU in both lighting conditions.
+  const paper = lerp(1, .006, t);
+  boardMesh?.material.color.setScalar(paper);
+  backdropMesh?.material.color.setScalar(paper);
+  scene.background?.setScalar(1 - t);
+  const ink = lerp(.009, .91, t);
+  for(const e of posts)if(e.mat.userData.archiveText)e.mat.color.setScalar(ink);
+  for (const { mesh } of scatterPapers) mesh.material.color.setScalar(ink);
+  for (const m of pinMats) m.color?.setScalar(lerp(1, .0034, t));
+  for (const m of ropeMats) {
+    m.color.setScalar(lerp(.008, .807, t));
+    if (m.emissive?.getHex() === 0xffffff) m.emissiveIntensity = lerp(.003, .46, t);
+  }
+  const ringTone = lerp(.0056, 1, t);
+  identityPinRing?.material?.color.setScalar(ringTone);
+  hubPinRing?.material?.color.setScalar(ringTone);
+  for (const ring of parentPinRings.values()) ring.material?.color.setScalar(ringTone);
+  if (!lightsDim && !introRunning) {
+    ambientLight.intensity = lerp(.55, .23, t);
+    moonLight.intensity = lerp(.65, .48, t);
+    spotLight.intensity = lerp(1.4, 6, t);
+    scene.environmentIntensity = lerp(.42, .32, t);
+  }
+}
+
 function applyThemeColors() {
   if (!T || !scene) return;
-  const th = themeOf();
+  fadeTime = 0;
+  fadeTarget = Number(isDark.value);
+  setExposure(fadeTarget);
   const lv = lightValues();
-  scene.background?.set(th.bg);
-  renderer?.setClearColor(th.bg, 1);
   if (ambientLight) ambientLight.intensity = lv.ambient;
   if (moonLight) moonLight.intensity = lv.moon;
   if (spotLight) spotLight.intensity = lv.spot;
   scene.environmentIntensity = lv.env;
-  for (const m of pinMats) m.color?.set(th.pin);
-  for (const m of ropeMats) m.color?.set(th.rope);
-  if (identityPinRing?.material) {
-    identityPinRing.material.color.set(isDark.value ? 0xffffff : 0x111111);
-  }
-  if (hubPinRing?.material) {
-    hubPinRing.material.color.set(isDark.value ? 0xffffff : 0x111111);
-  }
-  for (const ring of parentPinRings.values()) {
-    ring.material?.color.set(isDark.value ? 0xffffff : 0x111111);
-  }
 }
-
+let lastBoardBuffer=null;
 function resize() {
-  if (!renderer) return;
-  const parent = stageEl.value?.parentElement || stageEl.value;
-  const w = Math.max(1, parent?.clientWidth || window.innerWidth);
-  const h = Math.max(1, parent?.clientHeight || window.innerHeight);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setSize(w, h, false);
-  camera.aspect = w / h;
-  camera.updateProjectionMatrix();
-  computeView();
-  computeLimits();
+  if(!renderer||!stageEl.value||boardContextLost)return;
+  const parent=stageEl.value;
+  const w=Math.max(1,parent.clientWidth),h=Math.max(1,parent.clientHeight);
+  const base=Math.max(1.5,window.devicePixelRatio||1);
+  const scale=Math.min(innerWidth*.9/w,innerHeight*.8/h);
+  const ratio=Math.min(3.5,Math.max(1,scale)*base);
+  const changed=!lastBoardBuffer||lastBoardBuffer.w!==w||lastBoardBuffer.h!==h||Math.abs(lastBoardBuffer.ratio-ratio)>.005;
+  if(changed){
+    // setPixelRatio + setSize used to clear the drawing buffer twice. One
+    // allocation plus synchronous rendering in this same callback prevents
+    // a blank frame at the close-up/room handoff.
+    renderer.setDrawingBufferSize(w,h,ratio);
+    lastBoardBuffer={w,h,ratio};
+  }
+  camera.aspect=w/h;
+  updateLens();
+  if(changed&&ready.value&&running){
+    rig.position.set(boardPan.x+shake.x+memoryParallax.x,boardPan.y+shake.y+memoryParallax.y,0);
+    camera.updateMatrixWorld();render();
+  }
 }
 
 function computeView() {
   const h = 2 * Math.tan((FOV * Math.PI) / 360) * camera.position.z;
-  viewSize = { h, w: h * camera.aspect };
+  viewSize = { h: h / camera.zoom, w: h * camera.aspect / camera.zoom };
 }
 
 function computeLimits() {
   const box = inMenuZone && menuZoneBox ? menuZoneBox : boardBox;
   if (!box) return;
-  // 限制的是镜头中心。主板可越过边缘，把四周的问句移到光束中央。
-  const padX = inMenuZone ? 0 : (box.max.x - box.min.x) * 0.085;
-  const padY = inMenuZone ? 0 : (box.max.y - box.min.y) * 0.085;
-  dragLimits = {
-    min: { x: box.min.x - padX, y: box.min.y - padY },
-    max: { x: box.max.x + padX, y: box.max.y + padY },
+  // Bound the visible rectangle, including the four question strips.
+  const axis = (lo, hi, span) => {
+    const center = (lo + hi) / 2;
+    const radius = Math.max(0, ((hi - lo) * (inMenuZone ? 1.06 : 1.19) - span) / 2);
+    return [center - radius, center + radius];
   };
+  const [left, right] = axis(box.min.x, box.max.x, viewSize.w);
+  const [bottom, top] = axis(box.min.y, box.max.y, viewSize.h);
+  dragLimits = { min: { x: left, y: bottom }, max: { x: right, y: top } };
 }
-
 function damp(pos, sign, min, max) {
   if (DRAG.edgeMargin <= 0 || sign === 0) return 1;
   const d = sign > 0 ? max - pos : pos - min;
@@ -1710,6 +1509,20 @@ function damp(pos, sign, min, max) {
 // ── 主循环 ─────────────────────────────────────────────────────────────────
 function update(dt) {
   if (!renderer) return;
+  if (fadeTime) {
+    const p = clamp((performance.now() - fadeTime) / 1500, 0, 1);
+    const eased = p * p * (3 - 2 * p);
+    setExposure(lerp(fadeStart, fadeTarget, eased));
+    if (p === 1) fadeTime = 0;
+  }
+  if (lightsDim && !introRunning) {
+    beam = 0;
+    ambientLight.intensity = lerp(lerp(.92, .51, exposure), .24, beam);
+    moonLight.intensity = lerp(.72, .21, beam);
+    spotLight.intensity = lerp(.9, lerp(5.6, 9, exposure), beam);
+    spotLight.angle = Math.atan(Math.min(viewSize.w, viewSize.h) * .52 / 6);
+    scene.environmentIntensity = lerp(.35, .17, beam);
+  }
   // 拖拽物理
   const lim = dragLimits;
   if (dragActive) {
@@ -1730,7 +1543,7 @@ function update(dt) {
     velocity.y *= Math.exp(-DRAG.friction * dt);
     if (velocity.x * velocity.x + velocity.y * velocity.y < 1e-6) { velocity.x = 0; velocity.y = 0; }
   }
-  if (!introCam && !cineCam) {
+  if (!introCam && !cineCam && !boardClosing && !boardTraveling && !workspaceActive.value) {
     boardPan.x = clamp(boardPan.x, lim.min.x, lim.max.x);
     boardPan.y = clamp(boardPan.y, lim.min.y, lim.max.y);
   }
@@ -1746,13 +1559,19 @@ function update(dt) {
     }
   }
 
-  rig.position.set(boardPan.x + shake.x, boardPan.y + shake.y, 0);
+  const drift=interactive&&hovering&&!cineCam&&!dragActive&&!pointerDown&&!REDUCED&&!boardTraveling&&!workspaceActive.value;
+  const pBlend=1-Math.exp(-6*dt);
+  if(!boardClosing&&!boardTraveling&&!workspaceActive.value){
+    memoryParallax.x=lerp(memoryParallax.x,drift?ptr.x*viewSize.w*.016:0,pBlend);
+    memoryParallax.y=lerp(memoryParallax.y,drift?ptr.y*viewSize.h*.018:0,pBlend);
+  }
+  rig.position.set(boardPan.x+shake.x+memoryParallax.x,boardPan.y+shake.y+memoryParallax.y,0);
   camera.updateMatrixWorld();
 
 
   // 聚光灯跟随镜头中心；入场结束后改为跟随鼠标
-  if (spotLight && spotTarget) {
-    const k = 1 - Math.exp(-7 * dt);
+  if (spotLight?.visible && spotTarget) {
+    const k = 1 - Math.exp(-24 * dt);
     let tx;
     let ty;
     if (interactive && (touchLight || lightHold || poiItem.value)) {
@@ -1777,43 +1596,39 @@ function update(dt) {
     spotLight.position.set(spotTarget.position.x - 1.1, spotTarget.position.y + 1.5, 6);
   }
 
-  if (interactive && pointerDirty && !dragActive && !pointerDown) {
+  if (interactive && pointerDirty && !dragActive && !pointerDown && !boardTraveling && !workspaceActive.value) {
     pointerDirty = false;
     updateHover(pick());
   }
 }
 
-function tick(now) {
-  raf = requestAnimationFrame(tick);
-  if (!running) return;
-  const dt = Math.min(50, Math.max(1, now - lastT || 16)) / 1000;
-  lastT = now;
+function tick(time,deltaMs) {
+  if (!running || (brandVisible.value && !brandEntered.value)) return;
+  const dt=Math.min(50,Math.max(1,deltaMs||16))/1000;
   update(dt);
+  // The shared GSAP ticker runs the camera timeline before this renderer.
   render();
 }
 
 function render() {
   if (!renderer || !camera) return;
   renderer.setRenderTarget(null);
-  renderer.setClearColor(themeOf().bg, 1);
+  renderer.setClearColor(scene?.background ?? themeOf().bg, 1);
   renderer.clear();
   renderer.render(scene, camera);
 }
 
 function startLoop() {
   if (raf) return;
-  running = true;
-  lastT = performance.now();
-  raf = requestAnimationFrame(tick);
+  running=true;raf=1;gsap.ticker.add(tick);
 }
 function stopLoop() {
-  running = false;
-  cancelAnimationFrame(raf);
-  raf = 0;
+  running=false;gsap.ticker.remove(tick);raf=0;
 }
 
 // ── 指针 / 拖拽 / 命中 ─────────────────────────────────────────────────────
 function updateNdc(e) {
+  lastPointer = { clientX: e.clientX, clientY: e.clientY };
   const r = canvasEl.value.getBoundingClientRect();
   ptr.x = ((e.clientX - r.left) / Math.max(1, r.width)) * 2 - 1;
   ptr.y = -((e.clientY - r.top) / Math.max(1, r.height)) * 2 + 1;
@@ -1828,6 +1643,7 @@ function pick() {
   const p = localNdc();
   raycaster.setFromCamera(p, camera);
   const targets = [
+    identityMesh,
     ...posts.map((p2) => p2.mesh),
     ...papers.filter((p2) => p2.mesh.visible).map((p2) => p2.mesh),
     ...pageFiles.filter((p2) => p2.mesh.visible).map((p2) => p2.mesh),
@@ -1839,6 +1655,7 @@ function pick() {
   for (const h of hits) {
     if (h.object === identityPinHit) return { type: 'pin', id: 'identity' };
     if (h.object === hubPinHit) return { type: 'pin', id: 'menu-hub' };
+    if (h.object === identityMesh) return { type: 'identity' };
     const parentNode = parentPinHits.get(h.object);
     if (parentNode) {
       if (pinMeshes.get(parentNode)?.visible) return { type: 'pin', id: `p:${parentNode}` };
@@ -1857,7 +1674,7 @@ function pick() {
 }
 
 function tweenGlow(entry, v, dur = 0.55) {
-  if (!entry?.mat) return;
+  if (!entry?.mat?.isMeshStandardMaterial) return;
   gsap.to(entry.mat, { emissiveIntensity: v, duration: dur, ease: 'power2.out', overwrite: 'auto' });
 }
 
@@ -1866,7 +1683,7 @@ function setClueColor(entry, on) {
   const next = on ? entry.mapColor : entry.mapBW;
   if (!next || entry.mat.map === next) return;
   entry.mat.map = next;
-  entry.mat.emissiveMap = next;
+  if(entry.mat.isMeshStandardMaterial) entry.mat.emissiveMap = next;
   entry.mat.needsUpdate = true;
 }
 
@@ -1938,8 +1755,14 @@ function updateHover(hit) {
     setClueColor(hit.entry, true);
   }
   if (canvasEl.value) {
-    canvasEl.value.style.cursor = hit ? 'pointer' : 'grab';
-    setBlockCursorHot(canvasEl.value, !!hit);
+    // Match handleTap: any point on the resting board opens it; once
+    // focused, only linked fragments (or the empty area to return) respond.
+    const actionable = hovering && interactive && !boardClosing && !pointerDown && !fragmentFlight
+      && (!focused.value ? lens.closeUp <= .001
+        : lens.closeUp >= .999 && (!hit || hit.type === 'identity'
+          || (hit.type === 'poster' && !!hit.entry.item.to)));
+    canvasEl.value.style.cursor = actionable ? 'pointer' : 'grab';
+    setBlockCursorHot(canvasEl.value, actionable);
   }
 }
 
@@ -1955,6 +1778,7 @@ function setFastForward(on) {
 }
 
 function onPointerDown(e) {
+  if(boardClosing || boardTraveling || workspaceActive.value)return;
   audio.unlock();
   if (e.button > 0) return;
   if (poiItem.value) return;
@@ -2002,6 +1826,18 @@ function onPointerDown(e) {
 let lastClient = { x: 0, y: 0 };
 
 function onPointerMove(e) {
+  if(boardTraveling||workspaceActive.value)return;
+  hovering=true;
+  if (touchPoints.has(e.pointerId) && touchPoints.size === 2) {
+    const other = [...touchPoints].find(([id]) => id !== e.pointerId)[1];
+    const prev = touchPoints.get(e.pointerId);
+    const distance = (x,y) => Math.max(1, Math.hypot(x-other.x,y-other.y));
+    zoomBoard(distance(e.clientX,e.clientY) / distance(prev.x,prev.y), {
+      clientX: (e.clientX+other.x)/2, clientY: (e.clientY+other.y)/2,
+    });
+    touchPoints.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    return;
+  }
   updateNdc(e);
   pointerDirty = true;
   lightHold = false;
@@ -2009,7 +1845,7 @@ function onPointerMove(e) {
   if (suppressTap) return;
   if (!pointerDown) return;
   const total = Math.hypot(e.clientX - pointerDown.x, e.clientY - pointerDown.y);
-  if (!dragActive && total > Math.min(window.innerWidth, window.innerHeight) * 0.02) {
+  if (!dragActive && total > 7) {
     dragActive = true;
     clearTimeout(longPressTimer);
     if (longPressActive) {
@@ -2019,8 +1855,8 @@ function onPointerMove(e) {
     document.body.classList.add('is-dragging');
   }
   if (!dragActive) return;
-  const dx = (e.clientX - lastClient.x) / Math.max(1, window.innerWidth);
-  const dy = (e.clientY - lastClient.y) / Math.max(1, window.innerHeight);
+  const dx = (e.clientX - lastClient.x) / Math.max(1, canvasEl.value.getBoundingClientRect().width);
+  const dy = (e.clientY - lastClient.y) / Math.max(1, canvasEl.value.getBoundingClientRect().height);
   dragDelta.x -= dx * viewSize.w;
   dragDelta.y += dy * viewSize.h;
   lastClient = { x: e.clientX, y: e.clientY };
@@ -2042,12 +1878,14 @@ function onPointerUp(e) {
   dragActive = false;
   document.body.classList.remove('is-dragging');
   canvasEl.value.style.cursor = 'grab';
-  if (wasDrag || wasLongPress) return;
+  if (wasDrag || wasLongPress || e.type === 'pointercancel') return;
   updateNdc(e);
   handleTap();
 }
 
 function onPointerLeave() {
+  hovering = false;
+  lastPointer = null;
   clearTimeout(longPressTimer);
   if (longPressActive) {
     longPressActive = false;
@@ -2058,46 +1896,53 @@ function onPointerLeave() {
   updateHover(null);
 }
 
-function handleTap() {
-  if (!interactive) return;
-  const hit = pick();
-  if (!hit) {
-    audio.boardClick();
-    return;
-  }
-  if (hit.type === 'pin') {
-    if (menuAnimating) return;
-    if (hit.id === 'identity') {
-      if (menuHubOpen) goToMenuZone();
-      else playMenuNetwork();
-    } else if (hit.id === 'menu-hub' && inMenuZone) {
-      goToBoard();
-    } else if (hit.id.startsWith('p:')) {
-      const node = hit.id.slice(2);
-      const entry = pageFileByNode.get(node);
-      if (entry) {
-        if (!openedParents.has(node)) expandParent(entry);
-        else if (entry.file.to) router.push(entry.file.to);
-      }
+let fragmentFlight=null;
+function projectedCardRect(mesh){
+  const r=canvasEl.value.getBoundingClientRect(),w=mesh.geometry.parameters.width,h=mesh.geometry.parameters.height;
+  mesh.updateWorldMatrix(true,false);camera.updateMatrixWorld();
+  const corners=[[-w/2,-h/2],[w/2,-h/2],[w/2,h/2],[-w/2,h/2]].map(([x,y])=>mesh.localToWorld(new T.Vector3(x,y,0)).project(camera));
+  const xs=corners.map(p=>r.left+(p.x+1)*r.width/2),ys=corners.map(p=>r.top+(1-p.y)*r.height/2);
+  return {x:Math.min(...xs),y:Math.min(...ys),width:Math.max(...xs)-Math.min(...xs),height:Math.max(...ys)-Math.min(...ys)};
+}
+function resetMemoryView(){
+  fragmentFlight=null;cineCam=false;interactive=true;boardClosing=false;boardTraveling=false;focused.value=false;magnification=1;lens.closeUp=0;
+  surfaces.value?.travel(0);boardPan.x=identityMesh?.position.x||0;boardPan.y=identityMesh?.position.y||0;
+  lightFocusOn=false;lightHold=true;velocity.x=velocity.y=0;updateLens();
+}
+function openMemoryFragment(mesh,to){
+  if(!mesh||!to||!interactive||fragmentFlight)return;
+  audio.paperClick();updateHover(null);
+  if(!/^https?:/i.test(to)){
+    for(const record of router.resolve(to).matched){
+      const load=record.components?.default;
+      if(typeof load==='function'&&!load.render&&!load.setup){try{Promise.resolve(load()).catch(()=>{});}catch{}}
     }
-    return;
   }
-  if (hit.type === 'clue') {
-    audio.paperClick();
-    router.push(`/echoes/${hit.entry.clue.slug}`);
-  } else if (hit.type === 'pagefile') {
-    const entry = hit.entry;
-    if (entry.parent && !openedParents.has(entry.node)) {
-      expandParent(entry);
-    } else {
-      audio.paperClick();
-      if (entry.file.to) router.push(entry.file.to);
-    }
-  } else if (hit.type === 'persona') {
-    openPoi({ kind: 'persona', entry: hit.entry });
-  } else if (hit.type === 'poster') {
-    openPoi({ kind: 'poster', entry: hit.entry });
-  }
+  if(!focused.value)focusBoard(true);
+  interactive=false;cineCam=true;velocity.x=velocity.y=0;
+  const target=mesh.getWorldPosition(new T.Vector3()),zoom={value:magnification};
+  focusLightAt(target.x,target.y);
+  fragmentFlight=gsap.timeline({onComplete:()=>{
+    const rect=projectedCardRect(mesh);
+    if(/^https?:/i.test(to)){window.location.assign(to);return;}
+    prepareSharedGeometry(rect);
+    router.push(to).finally(()=>resetMemoryView());
+  }});
+  trackCine(fragmentFlight);
+  fragmentFlight.to(boardPan,{x:target.x,y:target.y,duration:REDUCED?0:.78,ease:'power3.inOut'},0)
+    .to(zoom,{value:Math.min(3.2,Math.max(magnification,2.2)),duration:REDUCED?0:.78,ease:'power3.inOut',
+      onUpdate:()=>{magnification=zoom.value;updateLens();}},0);
+}
+function handleTap(){
+  if(!interactive||boardClosing||fragmentFlight)return;
+  // The room's first click opens the archive itself, regardless of which
+  // fragment was hit. Navigation is available only once the close-up settles.
+  if(!focused.value){if(lens.closeUp>.001)return;focusBoard(true);audio.boardClick();return;}
+  if(lens.closeUp<.999)return;
+  const hit=pick();
+  if(!hit){exitArchive();return;}
+  if(hit.type==='identity'){openMemoryFragment(identityMesh,'/individuation');return;}
+  if(hit.type==='poster'&&hit.entry.item.to){openMemoryFragment(hit.entry.mesh,hit.entry.item.to);}
 }
 
 // ── 前景 ───────────────────────────────────────────────────────────────────
@@ -2125,17 +1970,17 @@ function setIntroState() {
   for (const e of posts) {
     e.mesh.visible = false;
     e.mat.opacity = 0;
-    e.mat.emissiveIntensity = 0;
+    if (e.mat.isMeshStandardMaterial) e.mat.emissiveIntensity = 0;
   }
   for (const e of papers) {
     e.mesh.visible = false;
     e.mat.opacity = 0;
-    e.mat.emissiveIntensity = 0;
+    if (e.mat.isMeshStandardMaterial) e.mat.emissiveIntensity = 0;
   }
   for (const e of pageFiles) {
     e.mesh.visible = false;
     e.mat.opacity = 0;
-    e.mat.emissiveIntensity = 0;
+    if (e.mat.isMeshStandardMaterial) e.mat.emissiveIntensity = 0;
   }
   for (const r of ropeMeshes.values()) {
     r.mesh.visible = false;
@@ -2154,7 +1999,7 @@ function setIntroState() {
 }
 
 function applyFinalState() {
-  identityPinRing.material.opacity = 0.16;
+  if (identityPinRing) identityPinRing.material.opacity = 0.16;
   introRunning = false;
   introCam = false;
   interactive = true;
@@ -2168,12 +2013,12 @@ function applyFinalState() {
   for (const e of posts) {
     e.mesh.visible = true;
     e.mat.opacity = 1;
-    e.mat.emissiveIntensity = 0;
+    if (e.mat.isMeshStandardMaterial) e.mat.emissiveIntensity = 0;
   }
   for (const e of papers) {
     e.mesh.visible = true;
     e.mat.opacity = 1;
-    e.mat.emissiveIntensity = 0;
+    if (e.mat.isMeshStandardMaterial) e.mat.emissiveIntensity = 0;
     e.mesh.position.copy(e.basePos);
     e.mesh.rotation.copy(e.baseRot);
   }
@@ -2252,7 +2097,7 @@ function playMenuNetwork() {
       inMenuZone = true;
       menuAnimating = false;
       interactive = true;
-      lightHold = true;
+      lightHold = !hovering;
       computeLimits();
       boardPan.x = clamp(boardPan.x, dragLimits.min.x, dragLimits.max.x);
       boardPan.y = clamp(boardPan.y, dragLimits.min.y, dragLimits.max.y);
@@ -2260,10 +2105,11 @@ function playMenuNetwork() {
   });
   trackCine(tl);
 
-  tl.to(boardPan, { x: pin.x, y: pin.y, duration: 1.7, ease: 'power2.inOut' }, 0);
+  tl.timeScale(1.85);
+  tl.to(boardPan, { x: pin.x, y: pin.y, duration: .55, ease: 'power2.inOut' }, 0);
 
   // 2. 树干更长：镜头跟着绳头一路缓缓上升
-  tl.call(() => { menuStem.mesh.visible = true; }, null, 1.7);
+  tl.call(() => { menuStem.mesh.visible = true; }, null, .55);
   tl.to(stemState, {
     v: 1,
     duration: 3,
@@ -2278,7 +2124,7 @@ function playMenuNetwork() {
       boardPan.y = tipY - viewH * 0.12 * Math.sin(Math.PI * v);
       menuStem.geo.setDrawRange(0, Math.floor(menuStem.count * v));
     },
-  }, 1.7);
+  }, .55);
 
   // 3. 绳头抵达树干顶端，打下一枚锚钉
   tl.call(() => {
@@ -2288,16 +2134,16 @@ function playMenuNetwork() {
     gsap.to(hubPin.scale, { x: 2, y: 2, z: 2, duration: 0.45, ease: 'back.out(2)' });
     audio.paperClick();
     focusLightAt(menuHubPos.x, menuHubPos.y);
-  }, null, 4.75);
+  }, null, 3.6);
 
   // 停在分叉图钉，沿线拖动探索。
   pageParents.forEach((entry, i) => {
-    const at = 4.95 + i * 0.1;
+    const at = 3.8 + i * 0.1;
     revealCardOn(tl, entry, at, 0.4);
     revealPinOn(tl, entry.node, at + 0.05);
   });
   menuBranches.forEach((b, i) => {
-    const at = 5.2 + i * 0.1;
+    const at = 4.05 + i * 0.1;
     const st = { v: 0 };
     tl.call(() => { b.mesh.visible = true; }, null, at);
     tl.to(st, {
@@ -2350,7 +2196,7 @@ function expandParent(entry) {
       cineCam = false;
       menuAnimating = false;
       interactive = true;
-      lightHold = true;
+      lightHold = !hovering;
       computeLimits();
       boardPan.x = clamp(boardPan.x, dragLimits.min.x, dragLimits.max.x);
       boardPan.y = clamp(boardPan.y, dragLimits.min.y, dragLimits.max.y);
@@ -2437,7 +2283,7 @@ function travelCamera(target, zone, dur) {
       menuAnimating = false;
       interactive = true;
       inMenuZone = zone;
-      lightHold = true;
+      lightHold = !hovering;
       computeLimits();
       boardPan.x = clamp(boardPan.x, dragLimits.min.x, dragLimits.max.x);
       boardPan.y = clamp(boardPan.y, dragLimits.min.y, dragLimits.max.y);
@@ -2484,30 +2330,14 @@ function playIntro() {
   revealCardOn(tl, idEntry, 0, 0.38);
   revealPinOn(tl, 'identity', 0.18);
 
-  const revealGroup = (group, clue, at) => {
-    const primary = papers.find((e) => e.clue === clue && e.link);
-    if (primary) growRopeOn(tl, group, `clue-${primary.node}`, at, 0.55);
-    for (const e of papers.filter((x) => x.clue === clue)) {
-      revealCardOn(tl, e, at + 0.12, 0.4);
-      revealPinOn(tl, `clue-${e.node}`, at + 0.2);
-    }
-  };
-  PERSONAS.forEach((p, j) => {
-    const base = 0.42 + j * 0.19;
-    growRopeOn(tl, 'identity', p.id, base, 0.86);
-    revealCardOn(tl, personaByNode.get(p.id), base + 0.58, 0.48);
-    revealPinOn(tl, p.id, base + 0.72);
-    CLUES.filter((c) => c.group === p.id).forEach((clue, k) => {
-      revealGroup(p.id, clue, base + 0.96 + k * 0.18);
-    });
+  const revealOrder=[...posts].sort((a,b)=>a.basePos.distanceTo(identityMesh.position)-b.basePos.distanceTo(identityMesh.position));
+  revealOrder.forEach((entry,index)=>{
+    const at=.16+index*.075;
+    revealCardOn(tl,entry,at,.50);
+    revealPinOn(tl,'poster-'+entry.node,at+.15);
   });
 
-  POSTER_LAYOUT.forEach((pl, k) => {
-    const at = 2.18 + k * 0.14;
-    revealCardOn(tl, postByNode.get(pl.node), at, 0.5);
-    revealPinOn(tl, `poster-${pl.node}`, at + 0.08);
-    pl.groups.forEach((g, li) => growRopeOn(tl, `poster-${pl.node}`, g, at + 0.15 + li * 0.18, 0.6));
-  });
+  for(const [i,entry] of scatterPapers.entries()) tl.to(entry.mesh.material,{opacity:.92,duration:.4,ease:'sine.out'},.65+i*.035);
 
   const dimv = dimLightValues();
   const dimAt = 0.38;
@@ -2519,7 +2349,7 @@ function playIntro() {
   tl.call(() => { lightsDim = true; }, null, dimAt + dimDur);
 
   tl.call(() => audio.whoosh(), null, 0.55);
-  tl.timeScale(1.8);
+  tl.timeScale(1.15);
 }
 
 function tryPlayIntro() {
@@ -2527,11 +2357,16 @@ function tryPlayIntro() {
   if (introReady.value) playIntro();
 }
 watch(introReady, (v) => { if (v) tryPlayIntro(); }, { immediate: true });
-watch(isDark, () => {
-  if (!T || !scene) return;
-  refreshPaperTextures();
-  applyThemeColors();
-  patchContent().catch((err) => console.warn('[ClueBoard3D] theme content patch failed', err));
+watch(isDark, (dark) => {
+  if (!T || !scene || !boardMesh) return;
+  if (REDUCED || !running) {
+    applyThemeColors();
+    return;
+  }
+  // Reverse from the displayed shade if the lamp is clicked mid-fade.
+  fadeStart = exposure;
+  fadeTarget = Number(dark);
+  fadeTime = performance.now();
 });
 
 // ── POI ────────────────────────────────────────────────────────────────────
@@ -2596,7 +2431,13 @@ function closePoi() {
 
 // ── 键盘 / 生命周期 ────────────────────────────────────────────────────────
 function onKey(e) {
-  if (e.key === 'Escape' && poiItem.value) closePoi();
+  if(!homeActive||e.key!=='Escape'||document.documentElement.classList.contains('nav-curtain-open'))return;
+  if(workspaceActive.value){e.preventDefault();e.stopPropagation();closeWorkspace();return;}
+  if(!focused.value&&!fragmentFlight&&!poiItem.value)return;
+  e.preventDefault();e.stopPropagation();
+  if(fragmentFlight){fragmentFlight.kill();resetMemoryView();return;}
+  if(poiItem.value){closePoi();return;}
+  exitArchive();
 }
 
 async function boot() {
@@ -2622,10 +2463,19 @@ async function boot() {
   if (pendingIntro || introReady.value) { pendingIntro = false; playIntro(); }
   patchContent().catch((err) => console.warn('[ClueBoard3D] content patch failed', err));
   if (new URLSearchParams(window.location.search).has('debug')) {
+    const screenPoint = (v) => {
+      const rect = canvasEl.value.getBoundingClientRect();
+      return {
+        x: Math.round(rect.left + (v.x * .5 + .5) * rect.width),
+        y: Math.round(rect.top + (.5 - v.y * .5) * rect.height),
+      };
+    };
     window.__cb3debug = {
       state: () => ({
         pan: { x: +boardPan.x.toFixed(3), y: +boardPan.y.toFixed(3), z: 0 },
-        zoom: FIXED_DISTANCE,
+        zoom: camera.zoom,
+        questions:scatterPapers.map(e=>({text:e.question,opacity:e.mesh.material.opacity,...screenPoint(e.mesh.position.clone().project(camera))})),
+        tiles: posts.map(e=>({id:e.node,title:e.item.title,kind:e.item.kind,to:e.item.to,image:e.item.image,images:e.item.images,grid:e.item.grid,visible:e.mesh.visible,opacity:e.mat.opacity,material:e.mat.type,texture:!!e.mat.map})),
         hover: hovered ? {
           node: hovered.node,
           color: hovered.entry?.mat?.map === hovered.entry?.mapColor,
@@ -2656,10 +2506,7 @@ async function boot() {
       }])),
       screenOf: (x, y) => {
         const v = new T.Vector3(x, y, 0).project(camera);
-        return {
-          x: Math.round((v.x * 0.5 + 0.5) * window.innerWidth),
-          y: Math.round((-v.y * 0.5 + 0.5) * window.innerHeight),
-        };
+        return screenPoint(v);
       },
       setPan: (x, y) => {
         boardPan.x = x;
@@ -2668,18 +2515,71 @@ async function boot() {
         boardPan.x = clamp(boardPan.x, dragLimits.min.x, dragLimits.max.x);
         boardPan.y = clamp(boardPan.y, dragLimits.min.y, dragLimits.max.y);
       },
+      memories: () => posts.filter(e=>e.item.to).map(e=>({node:e.node,to:e.item.to,...screenPoint(e.mesh.getWorldPosition(new T.Vector3()).project(camera))})),
       files: () => pageFiles.map((e) => {
         const p = e.mesh.getWorldPosition(new T.Vector3()).project(camera);
         return {
           node: e.node,
-          x: Math.round((p.x * 0.5 + 0.5) * window.innerWidth),
-          y: Math.round((-p.y * 0.5 + 0.5) * window.innerHeight),
+          ...screenPoint(p),
         };
       }),
     };
   }
 }
 
+function bindBoardCanvas(cv){
+  if(!cv)return;
+  cv.addEventListener('pointerdown',onPointerDown);
+  cv.addEventListener('pointermove',onPointerMove);
+  cv.addEventListener('pointerup',onPointerUp);
+  cv.addEventListener('pointercancel',onPointerUp);
+  cv.addEventListener('pointerleave',onPointerLeave);
+  cv.addEventListener('webglcontextlost',boardLost);
+  cv.addEventListener('webglcontextrestored',boardRestored);
+}
+function unbindBoardCanvas(cv){
+  if(!cv)return;
+  cv.removeEventListener('pointerdown',onPointerDown);
+  cv.removeEventListener('pointermove',onPointerMove);
+  cv.removeEventListener('pointerup',onPointerUp);
+  cv.removeEventListener('pointercancel',onPointerUp);
+  cv.removeEventListener('pointerleave',onPointerLeave);
+  cv.removeEventListener('webglcontextlost',boardLost);
+  cv.removeEventListener('webglcontextrestored',boardRestored);
+}
+function boardLost(event){
+  event.preventDefault();boardContextLost=true;stopLoop();
+  if(homeActive)requestBoardRecovery();
+}
+function boardRestored(){
+  boardContextLost=false;clearTimeout(restoreTimer);
+  // Three's own restored handler must reinitialize its GL internals first.
+  requestAnimationFrame(async()=>{
+    if(!homeActive||boardContextLost||boardRecovering)return;
+    lastBoardBuffer=null;await initEnvironment();
+    if(homeActive&&!boardContextLost){failed.value=false;resize();startLoop();render();}
+  });
+}
+function requestBoardRecovery(){
+  if(!homeActive||boardRecovering||!scene||!camera)return;
+  clearTimeout(restoreTimer);
+  if(renderer&&!boardContextLost&&!renderer.getContext()?.isContextLost()){
+    failed.value=false;startLoop();return;
+  }
+  try{renderer?.forceContextRestore();}catch{}
+  restoreTimer=setTimeout(async()=>{
+    if(!homeActive||(!boardContextLost&&renderer)||boardRecovering)return;
+    boardRecovering=true;
+    try{
+      unbindBoardCanvas(canvasEl.value);renderer?.dispose();renderer=null;lastBoardBuffer=null;
+      canvasEpoch.value++;await nextTick();
+      if(!homeActive){boardRecovering=false;return;}
+      bindBoardCanvas(canvasEl.value);initRenderer();boardContextLost=false;
+      await initEnvironment();failed.value=false;resize();startLoop();render();
+    }catch(error){console.warn('Archive context recovery failed',error);failed.value=true;}
+    finally{boardRecovering=false;}
+  },700);
+}
 function onResize() {
   if (!renderer) return;
   resize();
@@ -2689,7 +2589,7 @@ onMounted(() => {
   rootEl.value.style.setProperty('--film-grain', `url(${makeGrainTile()})`);
   homeActive = true;
   document.documentElement.classList.add('home-board');
-  window.addEventListener('keydown', onKey);
+  window.addEventListener('keydown', onKey, true);
   // 品牌遮罩的 ENTER 不在画布上；在 document 上补一次解锁，
   // 这样入场音效不会因为没有首次手势而被静音。
   const unlockAudio = () => {
@@ -2699,17 +2599,11 @@ onMounted(() => {
   };
   window.addEventListener('pointerdown', unlockAudio, { once: true });
   window.addEventListener('keydown', unlockAudio, { once: true });
-  const cv = canvasEl.value;
-  cv.addEventListener('pointerdown', onPointerDown);
-  cv.addEventListener('pointermove', onPointerMove);
-  cv.addEventListener('pointerup', onPointerUp);
-  cv.addEventListener('pointercancel', onPointerUp);
-  cv.addEventListener('pointerleave', onPointerLeave);
-  cv.addEventListener('webglcontextlost', (e) => { e.preventDefault(); failed.value = true; stopLoop(); });
+  bindBoardCanvas(canvasEl.value);
   resizeObs = new ResizeObserver(onResize);
   if (stageEl.value) resizeObs.observe(stageEl.value);
   window.addEventListener('resize', onResize);
-  const vis = () => { if (document.hidden) stopLoop(); else if (homeActive) startLoop(); };
+  const vis = () => { if (document.hidden) stopLoop(); else if(homeActive)requestBoardRecovery(); };
   document.addEventListener('visibilitychange', vis);
   onUnmountedCleanup.push(() => document.removeEventListener('visibilitychange', vis));
   boot().catch((err) => { console.error('[ClueBoard3D] boot failed', err); failed.value = true; });
@@ -2718,32 +2612,30 @@ onMounted(() => {
 onActivated(() => {
   homeActive = true;
   document.documentElement.classList.add('home-board');
-  if (T && !raf) startLoop();
+  if(T){if(boardContextLost||!renderer||renderer.getContext()?.isContextLost())requestBoardRecovery();else if(!raf)startLoop();}
 });
 
 onDeactivated(() => {
+  if(workspaceActive.value) resetWorkspace();
   homeActive = false;
   document.documentElement.classList.remove('home-board');
-  stopLoop();
+  clearTimeout(restoreTimer);stopLoop();
   clearBlockCursorHot();
   document.body.classList.remove('is-dragging');
 });
 
 const onUnmountedCleanup = [];
 onBeforeUnmount(() => {
+  gsap.killTweensOf(lens);
+  gsap.killTweensOf(workspaceLens);
   homeActive = false;
   document.documentElement.classList.remove('home-board');
   stopLoop();
-  window.removeEventListener('keydown', onKey);
+  window.removeEventListener('keydown', onKey, true);
   window.removeEventListener('resize', onResize);
   resizeObs?.disconnect();
   for (const f of onUnmountedCleanup) f();
-  const cv = canvasEl.value;
-  cv?.removeEventListener('pointerdown', onPointerDown);
-  cv?.removeEventListener('pointermove', onPointerMove);
-  cv?.removeEventListener('pointerup', onPointerUp);
-  cv?.removeEventListener('pointercancel', onPointerUp);
-  cv?.removeEventListener('pointerleave', onPointerLeave);
+  clearTimeout(restoreTimer);unbindBoardCanvas(canvasEl.value);environmentTarget?.dispose();
   try {
     scene?.traverse((o) => {
       o.geometry?.dispose?.();
@@ -2763,15 +2655,23 @@ function reloadPage() { window.location.reload(); }
     class="cb3"
     :class="{
       'is-ready': ready,
+      'is-focused': focused,
+      'is-workstation': workspaceActive,
       'is-failed': failed,
       'is-poi': !!poiItem,
       'is-dark': isDark,
       'is-light': !isDark,
     }"
   >
-    <div ref="stageEl" class="cb3-stage">
-      <canvas ref="canvasEl" class="cb3-canvas" aria-label="Interactive evidence board" />
-      <div class="cb3-grain" aria-hidden="true"></div>
+    <RoomSurfaces ref="surfaces" />
+    <DeskRoom :inert="focused" :workspace-active="workspaceActive" :workspace-ready="workspaceReady" @open-workspace="openWorkspace" @close-workspace="closeWorkspace" />
+    <button v-if="focused" type="button" class="board-exit-layer" tabindex="-1" aria-label="Return to room" @click.stop="exitArchive" />
+    <div class="wall-frame" :inert="workspaceActive">
+      <div class="archive-frame-trim" aria-hidden="true" />
+      <div ref="stageEl" class="cb3-stage">
+        <canvas :key="canvasEpoch" ref="canvasEl" class="cb3-canvas" @wheel.prevent="onWheel" @pointerenter="hovering = true" tabindex="0" aria-label="Interactive archive. Enter to zoom, Escape to return." @keydown.enter.prevent="focusBoard(!focused)" />
+        <div class="cb3-grain" aria-hidden="true"></div>
+      </div>
     </div>
 
     <!-- POI：桌面纯文字右栏；手机图片 fixed 10svh -->
@@ -2803,14 +2703,12 @@ function reloadPage() { window.location.reload(); }
     </div>
 
     <!-- 键盘 / 读屏等价入口 -->
-    <nav class="cb3-sr" aria-label="Evidence board links">
-      <RouterLink v-for="p in PERSONAS" :key="p.id" :to="`/echoes/${p.fragment}`">
-        {{ p.name }} — read the fragment
-      </RouterLink>
-      <RouterLink v-for="c in CLUES" :key="c.id" :to="`/echoes/${c.slug}`">{{ c.title }}</RouterLink>
-      <RouterLink v-for="p in ARCHIVE_POSTERS" :key="p.node" :to="p.links?.[0]?.url || '/'">
-        {{ p.title }}
-      </RouterLink>
+    <nav class="cb3-sr" aria-label="Fragments of a Life">
+      <RouterLink to="/individuation">Vincent's portrait and identity</RouterLink>
+      <template v-for="item in boardItems" :key="item.id">
+        <a v-if="item.to?.startsWith('https://')" :href="item.to">{{ item.title }}</a>
+        <RouterLink v-else-if="item.to" :to="item.to">{{ item.title }}</RouterLink>
+      </template>
     </nav>
 
     <div v-if="failed" class="cb3-fallback">
@@ -2823,7 +2721,8 @@ function reloadPage() { window.location.reload(); }
 <style scoped>
 .cb3 {
   --u: 16px;
-  --c-black: #000000;
+  --room-fade:1.5s cubic-bezier(.45,0,.25,1);
+  --c-black: var(--site-dark-bg);
   --c-white: #ffffff;
   --c-white-50: #ffffff80;
   --c-white-40: #ffffff66;
@@ -2835,7 +2734,8 @@ function reloadPage() { window.location.reload(); }
   min-height: 100vh;
   min-height: 100svh;
   overflow: hidden;
-  background: var(--c-black);
+  /* The daylight surface itself fades over this constant dark ground. */
+  background: var(--site-dark-bg);
   color: var(--c-white);
   user-select: none;
   -webkit-user-select: none;
@@ -2854,7 +2754,59 @@ function reloadPage() { window.location.reload(); }
   .cb3 { --u: calc(clamp(1280px, 100vw, 1920px) / 120); }
 }
 
-.cb3-stage { position: fixed; inset: 0; z-index: 1; overflow: hidden; }
+/* A single matte frame, flush-mounted on the wall. Its thickness and
+   ambient contact shadow provide depth; no ornamental lines or textures. */
+.board-exit-layer{
+  position:fixed;inset:0;z-index:2;width:100%;height:100%;
+  border:0;padding:0;background:transparent;cursor:inherit;touch-action:manipulation;
+}
+.is-workstation .cb3-stage { pointer-events:none; }
+.cb3 :deep(.room .wall),.cb3 :deep(.room .props){will-change:transform;backface-visibility:hidden}
+.wall-frame {
+  position:fixed;inset:0;z-index:3;pointer-events:none;transform:var(--wall-view);will-change:transform;backface-visibility:hidden;
+  --board-top:8%;--board-side:max(23%,50vw - 39svh);--board-bottom:52%;
+  --frame-depth:clamp(5px,.65vw,11px);
+}
+.archive-frame-trim {
+  position:absolute;
+  inset:calc(var(--board-top) - var(--frame-depth)) calc(var(--board-side) - var(--frame-depth)) calc(var(--board-bottom) - var(--frame-depth));
+  border-radius:0;
+  background:#252525;
+  isolation:isolate;
+  --frame-light:var(--archive-day,0);
+}
+.is-light .archive-frame-trim { --frame-light:var(--archive-day,1); }
+/* Keep both shadow silhouettes resident. Fade only their opacity from the
+   same exposure used by the archive canvas, including interrupted fades. */
+.archive-frame-trim::before,.archive-frame-trim::after {
+  content:'';position:absolute;inset:0;pointer-events:none;
+}
+.archive-frame-trim::before {
+  opacity:calc(1 - var(--frame-light));
+  box-shadow:0 2px 2px #0009,0 5px 6px #0007,3px 12px 20px #0006,
+    inset 0 1px 0 #ffffff12,inset 0 -2px 1px #0004;
+}
+.archive-frame-trim::after {
+  opacity:var(--frame-light);background:#d1d1d1;
+  box-shadow:0 2px 2px #0003,0 5px 6px #0002,3px 12px 20px #0002,
+    inset 0 1px 0 #ffffff50,inset 0 -2px 1px #0002;
+}
+.cb3-stage {
+  position:absolute;pointer-events:auto;
+  inset:var(--board-top) var(--board-side) var(--board-bottom);
+  z-index:1;overflow:hidden;background:#28231e;border-radius:0;
+  filter:grayscale(1);
+}
+.cb3-stage::before {
+  content:'';position:absolute;inset:0;z-index:2;pointer-events:none;
+  box-shadow:inset 1px 2px 5px rgb(0 0 0 / calc(.44 - .19 * var(--archive-day,0)));
+}
+@media(max-aspect-ratio:1/1){.wall-frame{--board-top:12%;--board-side:14%;--board-bottom:55%;}}
+@media(max-height:550px){.wall-frame{--board-top:16%;}}
+.cb3-stage:focus-within:has(:focus-visible) { outline: 2px solid currentColor; outline-offset: 8px; }
+@media (prefers-reduced-motion: reduce) {
+  .cb3-stage,.archive-frame-trim { transition: none; }
+}
 .cb3-grain {
   position: absolute;
   inset: -64px;
@@ -2884,8 +2836,10 @@ function reloadPage() { window.location.reload(); }
   inset: 0;
   pointer-events: none;
   background: radial-gradient(ellipse 71% 75% at 48% 45%, transparent 34%, rgb(0 0 0 / 46%) 100%);
+  opacity:calc(1 - .68 * var(--archive-day,0));
 }
-.is-light .cb3-stage::after { opacity: 0.32; }
+/* Match the board exposure; only the pre-WebGL fallback differs by theme. */
+.is-light .cb3-stage::after { opacity:calc(1 - .68 * var(--archive-day,1)); }
 .cb3-canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; outline: none; }
 body.is-dragging .cb3-canvas { cursor: grabbing; }
 
@@ -3079,3 +3033,4 @@ body.is-dragging .cb3-canvas { cursor: grabbing; }
   .poi-modal { transition: none; }
 }
 </style>
+

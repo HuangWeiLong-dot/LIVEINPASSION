@@ -14,12 +14,9 @@
 import { ref } from 'vue';
 import { useTheme } from './useTheme.js';
 import { preloadSiteImages } from './useSitePreload.js';
-import { runPageTransition } from './usePageTransition.js';
+import { runPageTransition, beginInitialPageReveal, revealInitialPage } from './usePageTransition.js';
 import { pickBrandQuestion } from '../data/brandQuestions.js';
 
-const LIFT_MS = 820;  // 字：中间 → 上方
-const DROP_MS = 900;  // 字：上方 → 下方；主体与人格这时已经在播自己的动画
-const LEAVE_MS = 420;
 
 const visible = ref(true);    // 首屏默认就盖着
 const phase = ref('idle');    // 'idle' | 'lift' | 'drop' | 'leave'
@@ -28,7 +25,6 @@ const entered = ref(false);   // Hero 的内容开始它的入场（也用来放
 const wordmarkOn = ref(false);// Hero 底部那层背景字接手
 const uiReady = ref(false);   // 最后浮出来的那批 UI（头部、页脚、播放器等）
 const bg = ref('dark');       // 首屏遮罩的底色
-const runId = ref(0);         // 每次开演 +1，组件据此复位字的位移
 
 // 首屏那个小小的"LIVE IN PASSION / NOT LIVE IN PASSION"选择：
 // 前者点 ENTER 时预载**全站图片**（进度条画在首屏字上），后者不预载。
@@ -73,7 +69,8 @@ function markVisited() {
   } catch { /* ignore */ }
 }
 
-const wasVisited = readVisited();
+// A local design-review link can replay the first-visit gate without deleting preferences.
+const wasVisited = readVisited() && !(import.meta.env.DEV && new URLSearchParams(location.search).get('intro') === '1');
 const refreshMode = ref(wasVisited);
 
 /** 首屏那行大字：首次是 LIVEINPASSION；刷新是一个随机问题 */
@@ -93,7 +90,6 @@ function setPreloadScope(scope) {
   } catch { /* ignore */ }
 }
 
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function useBrandOverlay() {
   /** 应用挂载完、可以进入时调用 */
@@ -102,10 +98,9 @@ export function useBrandOverlay() {
   }
 
   /** 首屏的 Enter */
-  async function enter() {
+  async function enter(routeName,beforeReveal) {
     if (phase.value !== 'idle' || !showEnter.value) return;
-    bg.value = useTheme().isDark.value ? 'dark' : 'light';
-    runId.value++;
+    bg.value = 'dark';
 
     // 首次进站完成之后，之后刷新都走"随机问题"的自动过场
     if (!refreshMode.value) markVisited();
@@ -123,28 +118,20 @@ export function useBrandOverlay() {
       }
     }
 
-    // 1) 字滑到上方
-    phase.value = 'lift';
-    await wait(LIFT_MS);
-
-    // 2) 字再滑回**屏幕正中**（过冲回落），同时淡成背景字的浓度。
-    //    主体和人格从这一刻起照常播它们自己的动画 —— 那套不动。
-    entered.value = true;
-    phase.value = 'drop';
-    await wait(DROP_MS);
-    // 背景字必须等**落定之后**才亮：早亮的话，Hero 还在上滑，
-    // 那行淡字就提前卡在中间占着位置了（用户一眼就看出来）。
-    wordmarkOn.value = true;
-
-    // 3) 其余 UI 最后浮出来 —— 先把注意力留给画面
-    phase.value = 'leave';
-    uiReady.value = true;
+    // The destination is mounted behind a black veil before the old entry
+    // screen is removed. Its actual wordmark/element is already at its final
+    // coordinates when the aperture opens.
+    if(typeof beforeReveal==='function'){phase.value='closing';await beforeReveal();}
+    if(!refreshMode.value && routeName==='home')wordmarkText.value=pickBrandQuestion();
+    const id=beginInitialPageReveal(routeName);
+    phase.value='reveal';
+    entered.value=true;
+    wordmarkOn.value=true;
+    uiReady.value=true;
     document.body.classList.add('ui-ready');
-    await wait(LEAVE_MS);
-
-    visible.value = false;
-    phase.value = 'idle';
-    // 首屏遮罩挡住了滚动，揭开之后要放开（旧版是 useAppLoader 负责这件事）
+    visible.value=false;
+    await revealInitialPage(id,routeName);
+    phase.value='idle';
     document.body.classList.remove('no-scroll');
   }
 
@@ -160,11 +147,12 @@ export function useBrandOverlay() {
       return;
     }
     // 目标主题交给覆盖层 —— 它得用**新**底色把屏幕盖满，绽开时才接得上
+    if (/^\/(?:threshold|home)?\/?$/.test(location.pathname)) { toggle(); return; }
     await runPageTransition(() => toggle());
   }
 
   return {
-    visible, phase, showEnter, entered, wordmarkOn, uiReady, bg, runId,
+    visible, phase, showEnter, entered, wordmarkOn, uiReady, bg,
     refreshMode, wordmarkText,
     preloadOn, setPreload, preloadScope, setPreloadScope,
     markReady, enter, switchTheme,

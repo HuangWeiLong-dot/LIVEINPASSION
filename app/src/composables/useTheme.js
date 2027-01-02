@@ -21,3 +21,8 @@ export function useTheme() {
 
   return { isDark, toggle };
 }
+
+export function siteDarkBackground() {
+  return typeof document === 'undefined' ? '#0d0d0c'
+    : getComputedStyle(document.documentElement).getPropertyValue('--site-dark-bg').trim() || '#0d0d0c';
+}

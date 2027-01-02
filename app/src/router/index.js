@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router';
+import { blogBySlug } from '../data/blogPosts.js';
 
 // 路由表。左侧是旧版靠 navigateTo() 切换的"页面"，右侧是新的真实 URL。
 // 旧版 14 个 <main class="page"> 里的 friends-page（死页）、friend-videos-page（不可达）
@@ -9,63 +10,51 @@ import { createRouter, createWebHistory } from 'vue-router';
 import HomeView from '../views/HomeView.vue';
 import BlogsView from '../views/BlogsView.vue';
 import BlogDetailView from '../views/BlogDetailView.vue';
-import MeView from '../views/MeView.vue';
-import MeGalleryView from '../views/MeGalleryView.vue';
-import GalleryView from '../views/GalleryView.vue';
-import PhotographyView from '../views/PhotographyView.vue';
-import PhotographyArchiveView from '../views/PhotographyArchiveView.vue';
-import PhotographyUndevelopedView from '../views/PhotographyUndevelopedView.vue';
-import ReverieView from '../views/ReverieView.vue';
-import { PHOTO_OWNER } from '../data/photoUtils.js';
-import LifeView from '../views/LifeView.vue';
-import LifeArchiveView from '../views/LifeArchiveView.vue';
-import OrganizationView from '../views/OrganizationView.vue';
+const MeView = () => import('../views/MeView.vue');
+const MeGalleryView = () => import('../views/MeGalleryView.vue');
+const GalleryView = () => import('../views/GalleryView.vue');
+const PhotographyView = () => import('../views/PhotographyView.vue');
+const PhotographyUndevelopedView = () => import('../views/PhotographyUndevelopedView.vue');
+const ReverieView = () => import('../views/ReverieView.vue');
+const LifeView = () => import('../views/LifeView.vue');
+const LifeArchiveView = () => import('../views/LifeArchiveView.vue');
 import NotFoundView from '../views/NotFoundView.vue';
+const MarginaliaView = () => import('../views/MarginaliaView.vue');
 
+// Route names remain stable application identifiers; public paths now use
+// the site's editorial vocabulary. Every former path redirects by name.
+const legacy=(path,name)=>({path,redirect:to=>({name,params:to.params,query:to.query,hash:to.hash})});
 const routes = [
-  { path: '/', name: 'home', component: HomeView },
+  { path: '/threshold', name: 'home', component: HomeView },
   { path: '/echoes', name: 'echoes', component: BlogsView },
   { path: '/echoes/:slug', name: 'echo-detail', component: BlogDetailView },
-  // 旧路由 → 新地址重定向（保留 query / hash）
-  { path: '/blogs', redirect: (to) => ({ name: 'echoes', query: to.query, hash: to.hash }) },
-  { path: '/blogs/:slug', redirect: (to) => ({
-    name: 'echo-detail',
-    params: { slug: to.params.slug },
-    query: to.query,
-    hash: to.hash,
-  }) },
-  { path: '/me', name: 'me', component: MeView },
-  { path: '/me/gallery', name: 'me-gallery', component: MeGalleryView },
-  { path: '/gallery', name: 'gallery', component: GalleryView },
-  // 摄影作品：站主本人走沉浸式拼贴（/photography），其他摄影师走旧版窗户墙档案。
-  { path: '/photography', name: 'photography', component: PhotographyView },
-  // 隐藏暗房：只能从幕布里长按 PHOTO 打开，展示 CMS 收起的照片（模糊）
-  { path: '/photography/undeveloped', name: 'photography-undeveloped', component: PhotographyUndevelopedView },
-  // 暗房详情：复用同一个包裹层，里面的 PhotographyView 认这些参数进详情
-  { path: '/photography/undeveloped/:person/:photo?', name: 'photography-undeveloped-person', component: PhotographyUndevelopedView },
-  { path: '/photography/archive', name: 'photography-archive', component: PhotographyArchiveView },
-  { path: '/photography/archive/:person', name: 'photography-archive-person', component: PhotographyArchiveView },
-  {
-    path: '/photography/:person/:photo?',
-    name: 'photography-person',
-    component: PhotographyView,
-    // 老书签 /photography/HanYong 这类地址落到档案页，而不是站主页的 Not Found
-    beforeEnter: (to) => (to.params.person && to.params.person !== PHOTO_OWNER
-      ? { name: 'photography-archive-person', params: { person: to.params.person } }
-      : true),
-  },
-  // REVERIE：短篇随笔 / 诗文 / 思想的碎片集合，与 PHOTOGRAPHY·ARCHIVE 平行的入口。
   { path: '/reverie', name: 'reverie', component: ReverieView },
-  { path: '/life', name: 'life', component: LifeView },
-  { path: '/life/archive/:kind', name: 'life-archive', component: LifeArchiveView },
-  { path: '/me/organization', name: 'me-organization', component: OrganizationView },
-  // 旧地址保留：statistics 现在是 LIFE 的第三个视图，organization 现在挂在 ME 下
-  { path: '/stats', redirect: { name: 'life', query: { view: 'stats' } } },
-  { path: '/organization', redirect: { name: 'me-organization' } },
+  { path: '/individuation', name: 'me', component: MeView },
+  { path: '/individuation/likeness', name: 'me-gallery', component: MeGalleryView },
+  { path: '/afterimage/gallery', name: 'gallery', component: GalleryView },
+  { path: '/afterimage', name: 'photography', component: PhotographyView },
+  { path: '/afterimage/undeveloped', name: 'photography-undeveloped', component: PhotographyUndevelopedView },
+  { path: '/afterimage/undeveloped/:person/:photo?', name: 'photography-undeveloped-person', component: PhotographyUndevelopedView },
+  { path: '/afterimage/:person/:photo?', name: 'photography-person', component: PhotographyView },
+  { path: '/continuum', name: 'life', component: LifeView },
+  { path: '/marginalia', name: 'marginalia', component: MarginaliaView },
+  { path: '/continuum/archive/:kind', name: 'life-archive', component: LifeArchiveView },
+  legacy('/', 'home'),
+  legacy('/blogs', 'echoes'),legacy('/blogs/:slug','echo-detail'),
+  legacy('/me','me'),legacy('/me/gallery','me-gallery'),legacy('/likeness','me-gallery'),
+  legacy('/gallery','gallery'),
+  legacy('/photography','photography'),
+  legacy('/photography/undeveloped','photography-undeveloped'),
+  legacy('/photography/undeveloped/:person/:photo?','photography-undeveloped-person'),
+  legacy('/photography/archive','photography'),legacy('/photography/archive/:person','photography-person'),
+  legacy('/photography/:person/:photo?','photography-person'),
+  legacy('/life','life'),legacy('/life/archive/:kind','life-archive'),
+  legacy('/me/organization','me'),legacy('/organization','me'),
+  { path: '/stats', redirect: to=>({name:'life',query:{...to.query,view:'stats'},hash:to.hash}) },
   { path: '/:pathMatch(.*)*', name: 'not-found', component: NotFoundView },
 ];
 
-export default createRouter({
+const router = createRouter({
   history: createWebHistory(),
   routes,
   // 路由切换时立刻回到顶部（instant），避免 html 的 scroll-behavior: smooth
@@ -75,3 +64,19 @@ export default createRouter({
     return { top: 0, behavior: 'instant' };
   },
 });
+
+// Keep the requested URL while resolving missing articles to the same
+// actual not-found route as an unknown page, before mounting the Echoes engine.
+router.beforeEach(to => {
+  if (to.name === 'echo-detail' && !Object.hasOwn(blogBySlug, String(to.params.slug))) {
+    return {
+      name: 'not-found',
+      params: { pathMatch: ['echoes', String(to.params.slug)] },
+      query: to.query,
+      hash: to.hash,
+    };
+  }
+  return true;
+});
+
+export default router;

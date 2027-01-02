@@ -14,7 +14,6 @@ import { fileURLToPath } from 'node:url';
 import {
   AUTHOR,
   LIFE_ARCHIVE_KINDS,
-  PHOTO_OWNER,
   SITE,
   SITE_NAME,
   albumPerson,
@@ -25,37 +24,20 @@ import {
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const appDir = path.resolve(scriptDir, '..');
-const repoRoot = path.resolve(appDir, '..');
-const distDir = path.join(appDir, 'dist');
+const distDir = process.env.LIP_DIST_DIR ? path.resolve(process.env.LIP_DIST_DIR) : path.join(appDir, 'dist');
 
-// music 已迁到 Cloudflare R2 / CDN，仓库里不再保留音频文件
-const STATIC_DIRS = ['icons', 'avatar', 'me', 'logo'];
-const STATIC_FILES = ['favicon.png', 'CNAME'];
-
-if (!fs.existsSync(path.join(distDir, 'index.html'))) {
-  console.error('dist/index.html 不存在，先跑 vite build');
+// Vite copies app/public into dist. This post-build script only generates
+// route documents, SEO metadata, sitemap, RSS, and the shared 404 fallback.
+if (!fs.existsSync(path.join(distDir,'index.html'))) {
+  console.error('dist/index.html is missing; run vite build first.');
   process.exit(1);
 }
-
-for (const dir of STATIC_DIRS) {
-  const from = path.join(repoRoot, dir);
-  if (!fs.existsSync(from)) {
-    console.warn(`跳过缺失的目录: ${dir}/`);
-    continue;
+for (const file of ['CNAME','favicon.png']) {
+  if (!fs.existsSync(path.join(distDir,file))) {
+    throw new Error('Public asset not emitted by Vite: '+file);
   }
-  fs.cpSync(from, path.join(distDir, dir), { recursive: true });
 }
 
-for (const file of STATIC_FILES) {
-  const from = path.join(repoRoot, file);
-  if (!fs.existsSync(from)) {
-    console.warn(`跳过缺失的文件: ${file}`);
-    continue;
-  }
-  fs.copyFileSync(from, path.join(distDir, file));
-}
-
-// ── CMS 快照 ────────────────────────────────────────────────────────────
 function readSnapshot(file) {
   try {
     return JSON.parse(fs.readFileSync(path.join(appDir, 'src/data/content', file), 'utf8'));
@@ -76,10 +58,9 @@ const routes = [
   { name: 'me-gallery', params: {} },
   { name: 'gallery', params: {} },
   { name: 'photography', params: {} },
-  { name: 'photography-archive', params: {} },
   { name: 'reverie', params: {} },
+  { name: 'marginalia', params: {} },
   { name: 'life', params: {} },
-  { name: 'me-organization', params: {} },
   { name: 'projection', params: {} },
 ];
 
@@ -98,7 +79,7 @@ for (const album of albums) {
   if (!person || seenPersons.has(person)) continue;
   seenPersons.add(person);
   routes.push({
-    name: person === PHOTO_OWNER ? 'photography-person' : 'photography-archive-person',
+    name: 'photography-person',
     params: { person },
   });
 }
@@ -120,7 +101,7 @@ function setMeta(html, key, value, property = false) {
 
 function patchHtml(html, meta) {
   let out = html
-    .replace(/<title>[\s\S]*?<\/title>/, `<title>${escapeAttr(meta.title)}</title>`)
+    .replace(/<title>[\s\S]*?<\/title>/, `<title>${escapeAttr(SITE_NAME)}</title>`)
     .replace(
       /<link rel="canonical" href="[^"]*">/,
       `<link rel="canonical" href="${escapeAttr(meta.url)}">`
@@ -164,9 +145,9 @@ function patchHtml(html, meta) {
 // 站点导航 + 这一页的真实内容索引（博客正文、相册人名与照片数）。
 // 正常访客完全看不到，也不会额外请求图片。
 const NAV_LINKS = [
-  ['Home', '/'], ['Echoes', '/echoes'], ['Photography', '/photography'],
-  ['Archive', '/photography/archive'], ['Reverie', '/reverie'],
-  ['Gallery', '/gallery'], ['Life', '/life'], ['Me', '/me'],
+  ['Threshold', '/threshold'], ['Echoes', '/echoes'], ['Afterimage', '/afterimage'],
+  ['Reverie', '/reverie'], ['Marginalia', '/marginalia'],
+  ['Likeness', '/individuation/likeness'], ['Continuum', '/continuum'], ['Individuation', '/individuation'],
 ];
 
 const escapeHtml = (value) => String(value)
@@ -205,6 +186,10 @@ function noscriptHtml(route, meta) {
         + ` — ${escapeHtml(post.date || post.cardDate || '')}</li>`
       )).join('')
       + '</ul>';
+  } else if (route.name === 'not-found') {
+    body = '<p>404</p><h1>Beyond the frame.</h1><p><a href="/threshold">Return to Threshold</a></p>';
+  } else if (route.name === 'marginalia') {
+    body = '<p>Under construction</p><h1>Ideas are taking shape in the margins.</h1>';
   } else if (route.name === 'echo-detail') {
     const post = posts.find((p) => p.slug === route.params.slug);
     body = post
@@ -215,39 +200,25 @@ function noscriptHtml(route, meta) {
       : `<h1>${escapeHtml(meta.title)}</h1>`;
   } else if (route.name === 'photography') {
     const list = albums.filter((a) => (
-      a.kind === 'photography' && a.photos?.length && albumPerson(a) === PHOTO_OWNER
+      a.kind === 'photography' && a.photos?.length
     ));
-    body = '<h1>Photography</h1><ul>'
+    body = '<h1>Afterimage</h1><ul>'
       + list.map((album) => (
-        `<li><a href="/photography/${encodeURIComponent(albumPerson(album))}">`
-        + `${escapeHtml(album.name || albumPerson(album))}</a> — ${album.photos.length} photos</li>`
-      )).join('')
-      + '</ul>'
-      + '<p><a href="/photography/archive">Other photographers ↗</a></p>';
-  } else if (route.name === 'photography-archive') {
-    const list = albums.filter((a) => (
-      a.kind === 'photography' && a.photos?.length && albumPerson(a) !== PHOTO_OWNER
-    ));
-    body = '<h1>Photography · Archive</h1><ul>'
-      + list.map((album) => (
-        `<li><a href="/photography/archive/${encodeURIComponent(albumPerson(album))}">`
+        `<li><a href="/afterimage/${encodeURIComponent(albumPerson(album))}">`
         + `${escapeHtml(album.name || albumPerson(album))}</a> — ${album.photos.length} photos</li>`
       )).join('')
       + '</ul>';
-  } else if (route.name === 'photography-person' || route.name === 'photography-archive-person') {
+  } else if (route.name === 'photography-person') {
     const album = albums.find(
       (a) => a.kind === 'photography' && albumPerson(a) === route.params.person
     );
-    const archive = route.name === 'photography-archive-person';
-    const prefix = archive ? '/photography/archive' : '/photography';
+    const prefix = '/afterimage';
     if (album) {
-      const byline = archive
-        ? `${album.photos.length} photographs in the photography archive.`
-        : `${album.photos.length} photographs by ${escapeHtml(AUTHOR)}.`;
+      const byline = `${album.photos.length} photographs by ${escapeHtml(album.name || route.params.person)}.`;
       body = `<h1>${escapeHtml(album.name || route.params.person)}</h1>`
         + `<p>${byline}</p><ul>`
         + album.photos.map((p) => `<li>${escapeHtml(p.filename)}</li>`).join('')
-        + `</ul><p><a href="${prefix}">All photography</a></p>`;
+        + `</ul><p><a href="${prefix}">All afterimages</a></p>`;
     } else {
       body = `<h1>${escapeHtml(meta.title)}</h1>`;
     }
@@ -287,7 +258,6 @@ for (const route of routes) {
   if (route.name === 'home') {
     fs.writeFileSync(path.join(distDir, 'index.html'), html);
     written += 1;
-    continue;
   }
 
   const cleanPath = decodeURIComponent(meta.path).replace(/^\/+/, '');
@@ -312,11 +282,11 @@ function redirectHtml(fromPath, toPath) {
     '  <meta http-equiv="refresh" content="0;url=' + escapeAttr(toPath) + '">',
     '  <meta name="robots" content="noindex, follow">',
     '  <link rel="canonical" href="' + escapeAttr(toFull) + '">',
-    `  <title>Echoes — ${SITE_NAME}</title>`,
+    `  <title>${SITE_NAME}</title>`,
     '</head>',
     '<body style="margin:0;padding:0;background:#0b0b0c;color:#f5f5f5;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh">',
     '  <div style="text-align:center">',
-    `    <h1 style="font-size:18px;font-weight:500;letter-spacing:0.12em;text-transform:uppercase">Echoes has moved</h1>`,
+    `    <h1 style="font-size:18px;font-weight:500;letter-spacing:0.12em;text-transform:uppercase">This page has moved</h1>`,
     `    <p style="margin-top:12px;opacity:0.7">You are being redirected to <a href="${escapeAttr(toPath)}" style="color:#f5f5f5">${escapeAttr(toPath)}</a></p>`,
     '  </div>',
     '  <script>location.replace(' + JSON.stringify(toPath) + ' + window.location.search + window.location.hash);</script>',
@@ -342,9 +312,41 @@ for (const post of posts) {
 }
 
 // ── 404.html ────────────────────────────────────────────────────────────
+for (const oldPath of ['me/organization', 'organization']) {
+  const dir = path.join(distDir, oldPath);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'index.html'), redirectHtml('/' + oldPath, '/individuation'));
+}
+const oldArchiveDir = path.join(distDir, 'photography', 'archive');
+fs.mkdirSync(oldArchiveDir, { recursive: true });
+fs.writeFileSync(path.join(oldArchiveDir, 'index.html'), redirectHtml('/photography/archive', '/afterimage'));
+for (const person of seenPersons) {
+  const encoded = encodeURIComponent(person);
+  const dir = path.join(oldArchiveDir, encoded);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'index.html'), redirectHtml('/photography/archive/' + encoded, '/afterimage/' + encoded));
+}
+
+// Materialize redirects for all known legacy route addresses.
+for(const route of routes){
+  const meta=resolveSeo(route.name,route.params,posts,albums);
+  const dest=meta.path;
+  const previous=dest==='/individuation/likeness'?'/me/gallery':dest==='/afterimage/gallery'?'/gallery':
+    dest.startsWith('/individuation')?dest.replace('/individuation','/me'):
+    dest.startsWith('/afterimage')?dest.replace('/afterimage','/photography'):
+    dest.startsWith('/continuum')?dest.replace('/continuum','/life'):null;
+  if(!previous||previous===dest)continue;
+  const directory=path.join(distDir,...decodeURIComponent(previous).slice(1).split('/'));
+  fs.mkdirSync(directory,{recursive:true});fs.writeFileSync(path.join(directory,'index.html'),redirectHtml(previous,dest));
+}
+const likenessAlias=path.join(distDir,'likeness');fs.mkdirSync(likenessAlias,{recursive:true});
+fs.writeFileSync(path.join(likenessAlias,'index.html'),redirectHtml('/likeness','/individuation/likeness'));
+
 // Pages 对未知路径返回这份文件。它必须 noindex、并且不带 canonical ——
 // 否则任何深链接/死链被索引时都会被算成首页的副本。
-let html404 = fs.readFileSync(path.join(distDir, 'index.html'), 'utf8');
+const missingRoute = { name: 'not-found', params: {} };
+const missingMeta = resolveSeo(missingRoute.name, missingRoute.params, posts, albums);
+let html404 = injectSeo(patchHtml(template, missingMeta), missingRoute, missingMeta);
 html404 = html404
   .replace(
     /<meta name="robots" content="[^"]*">/,
@@ -377,7 +379,7 @@ const entries = routes.map((route) => {
   const post = route.name === 'blog-detail'
     ? posts.find((p) => p.slug === route.params.slug)
     : null;
-  const album = route.name === 'photography-person' || route.name === 'photography-archive-person'
+  const album = route.name === 'photography-person'
     ? albums.find((a) => a.kind === 'photography' && albumPerson(a) === route.params.person)
     : null;
 
@@ -507,4 +509,4 @@ const robots = [
 ].join('\n');
 fs.writeFileSync(path.join(distDir, 'robots.txt'), robots);
 
-console.log(`静态资源与 CNAME 已复制，生成 ${written} 个路由页，sitemap 收录 ${entries.length} 条，RSS ${posts.length} 条`);
+console.log(`Vite public assets ready; 生成 ${written} 个路由页，sitemap 收录 ${entries.length} 条，RSS ${posts.length} 条`);

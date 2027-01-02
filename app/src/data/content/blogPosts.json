@@ -1,6 +1,64 @@
 {
   "posts": [
     {
+      "slug": "histakes",
+      "cardTitle": "Histakes",
+      "cardDate": "JANUARY 1, 2027 · 9:46 PM",
+      "title": "Histakes",
+      "date": "January 1, 2027 · 9:46 PM",
+      "readTime": "1 min read",
+      "category": "OBSERVER",
+      "tags": [
+        "CHAPTER VII"
+      ],
+      "image": {
+        "src": "https://cms.liveinpassion.me/img/blog/202701/_compressed/65625ce6.jpg",
+        "fullSrc": "https://cms.liveinpassion.me/img/blog/202701/90efbacf.jpg"
+      },
+      "coverCredit": "",
+      "coverCreditUrl": "",
+      "body": "<p>History keeps retaliating.<br />The more I resist it, the louder it gets, until the voices drown out my own.<br />I end up curled on a small bed, crying, wondering how I could ever make it up.</p>\n<p>I keep punishing the old version of myself.<br />I do it constantly,<br />and I cannot let it go.<br />The old me becomes the accused,<br />and every memory becomes another trial.<br />He was weak, he was soft, he did not leave soon enough—so I sentence him again and again.</p>\n<p>What was once a wound becomes a recurring court.<br />The person I was is still lying on that bed, small and unable to protect himself.<br />Blaming him does not make the present safer. It only keeps the voice alive.</p>\n<p>The old self did what he could with what he had.<br />He does not need another executioner.<br />He needs to be allowed to stop being the defendant.<br />Only then can the history stop retaliating, and the voice finally fall quiet enough for my own to be heard.</p>\n",
+      "wordCount": 171,
+      "readingMinutes": 1,
+      "keywords": [
+        "becomes",
+        "old",
+        "retaliating",
+        "history",
+        "enough",
+        "keeps"
+      ]
+    },
+    {
+      "slug": "time",
+      "cardTitle": "Time",
+      "cardDate": "DECEMBER 31, 2026 · 8:06 PM",
+      "title": "Time",
+      "date": "December 31, 2026 · 8:06 PM",
+      "readTime": "1 min read",
+      "category": "UNFILED",
+      "tags": [
+        "2026"
+      ],
+      "image": {
+        "src": "https://cms.liveinpassion.me/img/blog/202612/_compressed/e592af00.jpg",
+        "fullSrc": "https://cms.liveinpassion.me/img/blog/202612/5f921c7d.jpg"
+      },
+      "coverCredit": "",
+      "coverCreditUrl": "",
+      "body": "<p>A human dream we fantasize<br />to fool ourselves<br />that we still have time left behind—<br />that the clock is not already bleeding out,<br />that the door is not already closing,<br />that there is still a road, still a name,<br />still some version of us waiting in the light.</p>\n<p>Oh, let it burn.<br />Let it burn—<br />before your passion is driven out,<br />before the fire in your chest turns into ash<br />that no one remembers carrying.</p>\n<p>Let it burn, and let it burn—<br />the hours, the echoes, the lies we use to stay upright,<br />the photographs, the lines we drew in the dark,<br />the promises we made to a future that never came.</p>\n<p>Let it burn<br />before we are too old to remember ourselves,<br />before our voices lose the shape of what they wanted,<br />before the mirror only shows a stranger<br />who learned how to survive by forgetting.</p>\n<p>Let it burn<br />until the smoke becomes a kind of prayer,<br />until what remains is not the time we lost,<br />but the pulse that refused to go quiet.</p>\n",
+      "wordCount": 175,
+      "readingMinutes": 1,
+      "keywords": [
+        "burn",
+        "let",
+        "ourselves",
+        "already",
+        "until",
+        "photographs"
+      ]
+    },
+    {
       "slug": "words",
       "cardTitle": "Words",
       "cardDate": "DECEMBER 30, 2026 · 5:50 PM",

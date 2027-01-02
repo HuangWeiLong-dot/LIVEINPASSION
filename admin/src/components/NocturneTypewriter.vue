@@ -41,7 +41,7 @@ onMounted(async () => {
     glowCanvasEl: glowCanvasEl.value,
     getView: props.getView,
   });
-  // 验收脚本（tools/verify-admin-nocturne.mjs）用它读打字头的实际位置
+  // 验收脚本（tools/admin/verify-admin-nocturne.mjs）用它读打字头的实际位置
   stageEl.value.__nocturne = stage;
   syncOptions();
   stage.setActive(props.active);

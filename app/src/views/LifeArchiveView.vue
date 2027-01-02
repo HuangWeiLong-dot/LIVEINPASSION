@@ -23,8 +23,7 @@ import {
   latestIdFor,
 } from '../data/lifeArchiveCache.js';
 
-const CMS_BASE =
-  import.meta.env.VITE_CMS_BASE || 'https://cms.liveinpassion.me';
+import { LIFE_CMS_BASE as CMS_BASE } from '../data/lifeApi.js';
 
 const KINDS = [
   { kind: 'journal', label: 'JOURNAL', blurb: 'Full daily entries' },
@@ -363,7 +362,7 @@ onActivated(() => {
         <router-link
           v-for="t in KINDS"
           :key="t.kind"
-          :to="`/life/archive/${t.kind}`"
+          :to="`/continuum/archive/${t.kind}`"
           class="life-archive-tab"
           :class="{ 'is-active': t.kind === kind }"
           @pointerenter="prefetchKind(t.kind)"

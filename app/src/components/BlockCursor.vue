@@ -12,19 +12,23 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useTheme } from '../composables/useTheme.js';
-import { blockCursorHot, clearBlockCursorHot, readBlockCursorHot } from '../composables/useBlockCursor.js';
+import { useBrandOverlay } from '../composables/useBrandOverlay.js';
+import { blockCursorPortal, blockCursorHot, clearBlockCursorHot, readBlockCursorHot, readBrandInkHit, setBrandInkObserver } from '../composables/useBlockCursor.js';
 
 // 跟着主题走。useTheme 里那个 ref 是模块级的，所以 Z 键 / 主题按钮切换时
 // 这里会自动跟着变，不需要另接一条监听。
 const { isDark } = useTheme();
+const { visible:brandVisible }=useBrandOverlay();
 
 const el = ref(null);
 const visible = ref(false);
 const autoHot = ref(false);
 const direction = ref('');
+const cursorContrast=ref(''),brandInkDark=ref(false);
 // 四向拖拽面（PHOTOGRAPHY 拼贴）：光标四边各出一枚箭头
 const move = ref(false);
 const finePointer = ref(false);
+const matrixMouse = ref(false);
 const reducedMotion = ref(false);
 
 let mql = null;
@@ -68,6 +72,8 @@ function flush() {
   // 命中判定放在这一帧里做一次，不是每个 pointermove 都做：
   // 一帧里可能来好几个 move，而 closest() 要走一遍整条祖先链。
   autoHot.value = !!(hit && hit.closest && hit.closest(HOT));
+  cursorContrast.value=hit?.closest?.('[data-cursor-contrast]')?.dataset.cursorContrast||'';
+  if(brandVisible.value)brandInkDark.value=readBrandInkHit(x,y);
   const directionZone = hit?.closest?.('[data-cursor-direction]');
   direction.value = directionZone?.dataset.cursorDirection || '';
   move.value = !!(hit && hit.closest && hit.closest('[data-cursor-move]'));
@@ -77,7 +83,10 @@ function flush() {
 }
 
 function onMove(event) {
-  if (!finePointer.value) return;
+  const isMatrix = route.name === "life";
+  if(isMatrix&&event.pointerType==="touch"){matrixMouse.value=false;hide();return;}
+  matrixMouse.value=isMatrix&&event.pointerType==="mouse";
+  if (!finePointer.value&&!matrixMouse.value) return;
   x = event.clientX;
   y = event.clientY;
   hit = event.target;
@@ -96,6 +105,7 @@ function hide() {
   visible.value = false;
   autoHot.value = false;
   direction.value = '';
+  cursorContrast.value='';brandInkDark.value=false;
   move.value = false;
   clearBlockCursorHot(); // 顺手把别人举的旗放下，否则会留一个放大的定格
   setHtmlClass(false);
@@ -117,13 +127,17 @@ function syncMotion(event) {
 // 清零之后指针一动就按新页面重算；不清的话会停在上一次的判定上。
 const route = useRoute();
 watch(() => route.fullPath, () => {
+  matrixMouse.value=false;
+  if(route.name==="life")document.documentElement.classList.remove("brain-pointer");
   autoHot.value = false;
   direction.value = '';
+  cursorContrast.value='';
   move.value = false;
   clearBlockCursorHot();
 });
 
 onMounted(() => {
+  setBrandInkObserver(()=>{if(brandVisible.value&&visible.value)brandInkDark.value=readBrandInkHit(x,y);});
   mql = window.matchMedia('(hover: hover) and (pointer: fine)');
   finePointer.value = mql.matches;
   mql.addEventListener('change', syncPointer);
@@ -133,17 +147,18 @@ onMounted(() => {
   motionMql.addEventListener('change', syncMotion);
 
   // passive：这一条绝对不拦事件的默认行为
-  document.addEventListener('pointermove', onMove, { passive: true });
+  document.addEventListener('pointermove', onMove, { passive: true, capture: true });
   // pointerleave 不冒泡，得挂在真正收到它的那个元素上（html）
   document.documentElement.addEventListener('pointerleave', hide);
   window.addEventListener('blur', hide);
 });
 
 onBeforeUnmount(() => {
+  setBrandInkObserver(null);
   if (raf) cancelAnimationFrame(raf);
   mql?.removeEventListener('change', syncPointer);
   motionMql?.removeEventListener('change', syncMotion);
-  document.removeEventListener('pointermove', onMove);
+  document.removeEventListener('pointermove', onMove, true);
   document.documentElement.removeEventListener('pointerleave', hide);
   window.removeEventListener('blur', hide);
   setHtmlClass(false);
@@ -156,13 +171,17 @@ onBeforeUnmount(() => {
        包含块换成它自己，translate3d(clientX, clientY) 就不再是视口坐标。
        首页 Hero 上踩过这个坑（滚到页脚时方块和指针差 116px），而转场层那一下
        整页是放大着走的 —— 留在这里才稳。 -->
-  <Teleport to="body">
+  <Teleport :to="blockCursorPortal || 'body'">
     <div
       ref="el"
       class="block-cursor"
       :class="{
         'is-visible': visible,
+        'is-matrix-mouse': matrixMouse,
         'is-active': blockCursorHot || autoHot,
+        'is-home': route.name === 'home',
+        'ink-light':brandVisible?!brandInkDark:cursorContrast==='light',
+        'ink-dark':brandVisible?brandInkDark:cursorContrast==='dark',
         'has-direction': Boolean(direction),
         'has-move': move,
         'is-dark': isDark,
@@ -211,6 +230,10 @@ onBeforeUnmount(() => {
   --block-cursor-arrow-halo: rgba(0, 0, 0, 0.9);
 }
 
+/* The physical laptop display stays dark in either room theme. Its active
+   bright selection rows deliberately invert the same cursor again. */
+.block-cursor.ink-light{--block-cursor-ink:#fff;--block-cursor-arrow:#fff;--block-cursor-arrow-halo:rgba(0,0,0,.9)}
+.block-cursor.ink-dark{--block-cursor-ink:#000;--block-cursor-arrow:#000;--block-cursor-arrow-halo:rgba(255,255,255,.9)}
 .block-cursor.is-visible {
   opacity: 1;
 }
@@ -225,11 +248,16 @@ onBeforeUnmount(() => {
      近黑的灰、而不是黑），明暗两个主题下都不干脆，还不如直接给死。 */
   background: var(--block-cursor-ink);
   transform: translate(-50%, -50%) scale(1);
-  transition: transform 0.28s cubic-bezier(0.4, 0, 0.2, 1), width 0.28s cubic-bezier(0.4, 0, 0.2, 1), height 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: transform 0.28s cubic-bezier(0.4, 0, 0.2, 1), width 0.28s cubic-bezier(0.4, 0, 0.2, 1), height 0.28s cubic-bezier(0.4, 0, 0.2, 1), background-color .18s ease;
 }
 
 .block-cursor.is-active .block-cursor__dot {
   transform: translate(-50%, -50%) scale(1.5);
+}
+
+/* THRESHOLD: a change of orientation, not size, marks actionable objects. */
+.block-cursor.is-home.is-active:not(.has-direction):not(.has-move) .block-cursor__dot {
+  transform: translate(-50%, -50%) rotate(45deg);
 }
 
 .block-cursor__arrow {
@@ -326,4 +354,6 @@ onBeforeUnmount(() => {
     display: none;
   }
 }
+/* Matrix is a full-screen canvas; a real mouse still gets the square on hybrid devices. */
+.block-cursor.is-matrix-mouse.is-visible{display:block;opacity:1!important;visibility:visible!important}
 </style>

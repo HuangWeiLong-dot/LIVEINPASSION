@@ -3,26 +3,26 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>LIVEINPASSION — Huang Wei Long · Photography, Stories &amp; Friends</title>
+    <title>LIVEINPASSION</title>
 
     <meta name="description" content="Personal site of Huang Wei Long — photos, stories and friends. When that moment comes, I'll let it rest, breathe it in, and know it as a memory born.">
     <meta name="author" content="Huang Wei Long">
     <meta name="robots" content="index, follow, max-image-preview:large">
     <meta name="theme-color" content="#050505">
-    <link rel="canonical" href="https://liveinpassion.me/">
+    <link rel="canonical" href="https://liveinpassion.me/threshold">
     <link rel="sitemap" type="application/xml" title="Sitemap" href="/sitemap.xml">
     <link rel="alternate" type="application/rss+xml" title="LIVEINPASSION Blog" href="https://liveinpassion.me/feed.xml">
 
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="LIVEINPASSION">
-    <meta property="og:title" content="LIVEINPASSION — Huang Wei Long · Photography, Stories &amp; Friends">
+    <meta property="og:title" content="LIVEINPASSION">
     <meta property="og:description" content="Personal site of Huang Wei Long — photos, stories and friends. When that moment comes, I'll let it rest, breathe it in, and know it as a memory born.">
-    <meta property="og:url" content="https://liveinpassion.me/">
+    <meta property="og:url" content="https://liveinpassion.me/threshold">
     <meta property="og:locale" content="en_US">
     <meta property="og:image" content="https://cms.liveinpassion.me/img/blog/202611/_compressed/35e48c7b.jpg">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:site" content="@HuangWeiLong525">
-    <meta name="twitter:title" content="LIVEINPASSION — Huang Wei Long">
+    <meta name="twitter:title" content="LIVEINPASSION">
     <meta name="twitter:description" content="Personal site of Huang Wei Long — photos, stories and friends.">
     <meta name="twitter:image" content="https://cms.liveinpassion.me/img/blog/202611/_compressed/35e48c7b.jpg">
 
@@ -87,6 +87,15 @@
                 document.documentElement.classList.add('dark');
             }
         })();
+    </script>
+    <style>
+      #app:empty::before{content:"";position:fixed;inset:0;background:#0d0d0c;z-index:100000;pointer-events:none}
+      html.matrix-boot { background: var(--bg, #f7f7f7); }
+      html.dark.matrix-boot { background: var(--bg, #0d0d0c); }
+      html.matrix-boot #header { visibility: hidden !important; opacity: 0 !important; pointer-events: none !important; }
+    </style>
+    <script>
+      if (/^\/(?:life|stats)\/?$/.test(location.pathname)) document.documentElement.classList.add('matrix-boot');
     </script>
 </head>
 <body class="no-scroll">

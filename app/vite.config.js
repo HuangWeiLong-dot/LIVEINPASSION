@@ -5,45 +5,31 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const appDir = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(appDir, '..');
+const publicRoot = path.join(appDir, 'public');
+const localMusicDir = path.join(appDir, 'local', 'music');
+const MIME = { '.mp3':'audio/mpeg', '.flac':'audio/flac' };
 
-// 仓库根的静态资源只有一份（8 个 mp3、头像、图标等），不复制进 app/。
-// 开发服务器默认不服务工程根之外的文件，所以这里补一层只读中间件。
-const ROOT_STATIC_DIRS = ['icons', 'avatar', 'me', 'logo'];
-const ROOT_STATIC_FILES = ['favicon.png'];
-
-const MIME = {
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.svg': 'image/svg+xml',
-  '.mp3': 'audio/mpeg',
-  '.flac': 'audio/flac',
-  // 首页 3D 板（me/mms）的样式资产：字体/模型/视频都走这个只读中间件，
-  // 不补 MIME 会被回成 application/octet-stream，字体与 <video> 在本地不可靠。
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-  '.glb': 'model/gltf-binary',
-  '.gltf': 'model/gltf+json',
-  '.mp4': 'video/mp4',
-  '.webm': 'video/webm',
-};
-
-function serveRepoRootAssets() {
+// Public website assets are served and copied by Vite's normal publicDir.
+// This one exception keeps the existing local, user-provided audio library
+// accessible only to loopback during development and never in a deployment.
+function serveLocalMusic() {
   return {
-    name: 'serve-repo-root-assets',
+    name: 'serve-local-music',
     apply: 'serve',
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const urlPath = decodeURIComponent((req.url || '').split('?')[0]);
         const first = urlPath.split('/')[1] || '';
-        if (!ROOT_STATIC_DIRS.includes(first) && !ROOT_STATIC_FILES.includes(first)) return next();
+        if (first !== 'music') return next();
 
-        const filePath = path.join(repoRoot, urlPath.slice(1));
-        // 防目录穿越：解析后必须仍在仓库根内
-        if (!filePath.startsWith(repoRoot + path.sep) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-          return next();
+        const filePath = path.resolve(localMusicDir, urlPath.slice('/music/'.length));
+        const loopback = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+        if (!loopback || !['GET', 'HEAD'].includes(req.method)
+            || path.dirname(filePath) !== localMusicDir
+            || !['.mp3', '.flac'].includes(path.extname(filePath).toLowerCase())
+            || !fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+          res.statusCode = 404;
+          return res.end();
         }
 
         const stat = fs.statSync(filePath);
@@ -86,12 +72,76 @@ function serveRepoRootAssets() {
   };
 }
 
+const cmsReadProxy = {
+  target: 'https://cms.liveinpassion.me',
+  changeOrigin: true,
+  rewrite: (url) => url.replace(/^\/__cms/, ''),
+};
+
+// The dev proxy exposes only read-only public data to the local browser.
+function readOnlyCmsProxy() {
+  return {
+    name: 'read-only-life-cms-proxy',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if (req.url?.startsWith('/__cms/') && !['GET', 'HEAD'].includes(req.method)) {
+          res.statusCode = 405;
+          return res.end('Read-only development API proxy');
+        }
+        next();
+      });
+    },
+  };
+}
+
+// Only deployable, non-audio content. The manifest is generated from the
+// actual output chunks/assets and from the root directories copied by build.
+const PRELOAD_PATH = '/preload-manifest.json';
+const PRELOAD_EXT = /\.(?:js|mjs|css|woff2?|ttf|otf|png|jpe?g|webp|avif|gif|svg|ico|glb|gltf|bin|wasm|json)$/i;
+function preloadManifest() {
+  const scan = (folder, prefix) => {
+    if (!fs.existsSync(folder)) return [];
+    return fs.readdirSync(folder, { withFileTypes: true }).flatMap(entry => {
+      const file = path.join(folder, entry.name);
+      const url = prefix + '/' + encodeURIComponent(entry.name);
+      if (entry.isDirectory()) return scan(file, url);
+      return entry.isFile() && PRELOAD_EXT.test(entry.name) ? [url] : [];
+    });
+  };
+  const rootFiles = () => scan(publicRoot,'');
+  const manifest = files => JSON.stringify({version:1,files:[...new Set(files)].sort()});
+  return {
+    name: 'lip-full-content-manifest',
+    enforce: 'post',
+    configureServer(server) {
+      server.middlewares.use((req,res,next) => {
+        if ((req.url||'').split('?')[0] !== PRELOAD_PATH || req.method !== 'GET') return next();
+        res.setHeader('Content-Type','application/json; charset=utf-8');
+        res.setHeader('Cache-Control','no-store');
+        res.end(manifest([
+          ...rootFiles(),...scan(path.join(appDir,'src/assets'),'/src/assets'),
+          ...scan(path.join(appDir,'src/workers'),'/src/workers').map(url=>url+'?worker_file&type=module'),
+        ]));
+      });
+    },
+    generateBundle(_,bundle) {
+      const output = Object.keys(bundle).filter(file=>PRELOAD_EXT.test(file)).map(file=>'/'+file);
+      this.emitFile({type:'asset',fileName:PRELOAD_PATH.slice(1),source:manifest([...rootFiles(),...output])});
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [vue(), serveRepoRootAssets()],
+  plugins: [vue(), serveLocalMusic(), readOnlyCmsProxy(), preloadManifest()],
+  server: { proxy: { '/__cms/api/life': cmsReadProxy, '/__cms/api/stats': cmsReadProxy } },
+  // Discover lazy map dependencies before the first full preload. Otherwise
+  // Vite may invalidate optimized dependency URLs mid-import (504).
+  optimizeDeps: { include: ['d3-geo','d3-selection','d3-zoom','topojson-client','three','gsap'] },
   // 站点在自定义域名根路径下提供服务，深链接（/blogs/xxx）也要求绝对资源路径
   base: '/',
   // publicDir 关掉：静态资源只有仓库根那一份，构建时由 scripts/copy-static.mjs 复制进 dist
-  publicDir: false,
+  publicDir: 'public',
   build: {
     outDir: 'dist',
     emptyOutDir: true,

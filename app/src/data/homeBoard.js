@@ -110,14 +110,14 @@ export const ARCHIVE_POSTERS = [
     title: 'DEAD POETS SOCIETY', type: 'ARCHIVE',
     description: 'A pinned reference. Not part of the case.',
     image: '/me/posters/dead_poets_society.jpg',
-    links: [{ label: 'OPEN THE GALLERY', url: '/gallery' }],
+    links: [{ label: 'OPEN THE GALLERY', url: '/afterimage/gallery' }],
   },
   {
     node: 'poster-ok-computer', id: 'poster-ok-computer', kind: 'decor',
     title: 'OK COMPUTER', type: 'ARCHIVE',
     description: 'A pinned reference. Not part of the case.',
     image: '/me/posters/ok_computer.jpg',
-    links: [{ label: 'OPEN PHOTOGRAPHY', url: '/photography' }],
+    links: [{ label: 'OPEN PHOTOGRAPHY', url: '/afterimage' }],
   },
 ];
 
@@ -139,41 +139,32 @@ export const PAGE_FILES = [
   },
   {
     node: 'file-photo', index: '04', title: 'PHOTO', eyebrow: 'SECTION',
-    description: 'Immersive photo collages and monthly contact sheets, shot by the author.',
-    to: '/photography',
+    description: 'Immersive photo collages through the eyes of different photographers.',
+    to: '/afterimage',
     children: [
-      { title: 'COLLAGE', to: '/photography', img: authorPhoto },
-      { title: 'MY PHOTOS', to: '/me/gallery', img: mePhoto(0) },
-      { title: 'GALLERY', to: '/gallery', img: groupPhoto },
-    ],
-  },
-  {
-    node: 'file-archive', index: '05', title: 'ARCHIVE', eyebrow: 'WINDOW WALL',
-    description: 'Other photographers. Old window-wall files kept exactly as they were.',
-    to: '/photography/archive',
-    children: [
-      { title: 'HAN YONG', to: '/photography/archive/HanYong', img: hanYongPhoto },
-      { title: 'WINDOW WALL', to: '/photography/archive' },
+      { title: 'COLLAGE', to: '/afterimage', img: authorPhoto },
+      { title: 'HAN YONG', to: '/afterimage/HanYong', img: hanYongPhoto },
+      { title: 'MY PHOTOS', to: '/individuation/likeness', img: mePhoto(0) },
+      { title: 'GALLERY', to: '/afterimage/gallery', img: groupPhoto },
     ],
   },
   {
     node: 'file-life', index: '06', title: 'LIFE', eyebrow: 'SECTION',
     description: 'A running dashboard of days, rhythms and small measurements.',
-    to: '/life',
+    to: '/continuum',
     children: [
-      { title: 'DASHBOARD', to: '/life?view=dashboard' },
-      { title: 'STATISTICS', to: '/life?view=stats' },
-      { title: 'JOURNAL', to: '/life/archive/journal' },
+      { title: 'DASHBOARD', to: '/continuum?view=dashboard' },
+      { title: 'STATISTICS', to: '/continuum?view=stats' },
+      { title: 'JOURNAL', to: '/continuum/archive/journal' },
     ],
   },
   {
     node: 'file-me', index: '07', title: 'ME', eyebrow: 'PERSONAL FILE',
     description: 'The author. Portraits, organisation and the things kept close.',
-    to: '/me',
+    to: '/individuation',
     children: [
-      { title: 'PORTRAITS', to: '/me', img: LOCAL_ASSETS.individuationPhoto },
-      { title: 'PHOTOS', to: '/me/gallery', img: mePhoto(1) },
-      { title: 'ORGANIZATION', to: '/me/organization' },
+      { title: 'PORTRAITS', to: '/individuation', img: LOCAL_ASSETS.individuationPhoto },
+      { title: 'PHOTOS', to: '/individuation/likeness', img: mePhoto(1) },
     ],
   },
 ];

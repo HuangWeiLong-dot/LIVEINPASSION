@@ -5,6 +5,7 @@
    等视觉对齐验证通过后，在清理阶段再删。 */
 
         :root {
+            --site-dark-bg: #0d0d0c;
             --bg: #FAFAFA;
             --text-primary: #1A1A1A;
             /* 亮色下原来这套灰太浅：正文 / 导航 / 日期在暖白纸和 #FAFAFA 上几乎糊成一片。
@@ -22,13 +23,13 @@
         }
 
         :root.dark {
-            --bg: #1A1A1A;
+            --bg: var(--site-dark-bg);
             --text-primary: #FAFAFA;
             --text-secondary: #888888;
             --accent: #E5E5E5;
             --border: #333333;
             --border-color: #333333;
-            --background-secondary: #2D2D2D;
+            --background-secondary: #222221;
             --accent-color: #60A5FA;
             --invert: 1;
         }
@@ -675,7 +676,8 @@
             gap: 6px;
         }
 
-        /* 每一行默认一个入口；PHOTO + ARCHIVE 那一行并排（"平行"），各占一半 */
+        /* 每一行默认一个入口；配对的那几行（PHOTO+ARCHIVE / ECHOES+REVERIE / LIFE+ME）
+           并排（"平行"），各占一半 */
         .nav-curtain__row {
             display: flex;
             flex-direction: column;
@@ -12131,3 +12133,8 @@ html.is-block-cursor,
 html.is-block-cursor * {
     cursor: none !important;
 }
+
+/* No browser chrome in the visual world; scrolling itself remains native. */
+html,body,*{scrollbar-width:none!important}
+*::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}
+button,input,textarea,select,[role="dialog"]{border-radius:0}

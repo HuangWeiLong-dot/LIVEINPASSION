@@ -22,19 +22,15 @@ import { playlist } from '../data/playlist.js';
 // `/blogs/music/…`（GitHub Pages 会回 404 的 HTML，audio 报 Format error）。
 const ASSET_BASE = import.meta.env.BASE_URL || '/';
 const MUSIC_CDN_BASE = 'https://img.liveinpassion.me/music/';
-
-// 本地开发（localhost / 127.0.0.1）给 CDN 地址加一个固定查询参数：
-// R2 自定义域的缓存键不含 Origin，而 CORS 响应头是跟缓存一起存的。线上那条
-// （不带参数的）URL 可能已经被以 `https://liveinpassion.me` 的 ACAO 缓存过，
-// 本地打开时就会因为 ACAO 不匹配被浏览器拦掉。加 `?local=1` 走独立缓存条目，
-// 本地第一次请求就会按 localhost 的来源拿到正确的 ACAO。
 const IS_LOCAL_HOST = typeof location !== 'undefined'
   && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
 
 function resolveTrackSrc(src) {
   let url = src;
+  if (import.meta.env.DEV && IS_LOCAL_HOST && url.startsWith(MUSIC_CDN_BASE)) {
+    return ASSET_BASE + 'music/' + url.slice(MUSIC_CDN_BASE.length);
+  }
   if (!/^(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(url) && !url.startsWith('/')) {
-    // 旧数据 / 本地覆盖可能还写成 `music/…`：按部署基路径补成站点根开头的地址
     url = ASSET_BASE + url;
   }
   if (IS_LOCAL_HOST && url.startsWith(MUSIC_CDN_BASE)) {
@@ -46,6 +42,7 @@ function resolveTrackSrc(src) {
 const currentTrackIndex = ref(0);
 const isPlaying = ref(false);
 const isMuted = ref(false); // 初始即不静音 —— 跟 init() 里的取值一致（见文件头第 2 条）
+const volume = ref(.3);
 const playerVisible = ref(false);
 const playlistVisible = ref(false);
 const progressPercent = ref(0);
@@ -62,6 +59,8 @@ let autoPlaySuppressed = false;
 // 每次播放 / 暂停都 +1；旧的 play() promise 回来时如果 token 变了，
 // 就不能再把 isPlaying 拨回去（否则「无音乐进入」后 UI 会又亮成暂停态）。
 let playToken = 0;
+let pendingPlay = false;
+let playTimeout = 0;
 
 // ── 频谱分析 ────────────────────────────────────────────────────────────────
 // <audio> → MediaElementSource → Analyser → destination。必须在用户交互里创建
@@ -76,7 +75,7 @@ let audioGraphReady = false;
 function ensureAudioGraph() {
   if (!audioEl) return null;
   if (audioGraphReady) {
-    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    if (audioCtx && audioCtx.state !== 'running' && audioCtx.state !== 'closed') audioCtx.resume().catch(() => {});
     return analyser;
   }
   const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -92,6 +91,7 @@ function ensureAudioGraph() {
     // 必须接回 destination：接上 source 之后音频只会进分析器，不连出去就没有声音。
     analyser.connect(audioCtx.destination);
     audioGraphReady = true;
+    if (audioCtx.state !== 'running') audioCtx.resume().catch(() => {});
   } catch {
     // 浏览器不支持 / 创建失败时保持原生播放路径，不影响听歌
     audioCtx = null;
@@ -140,46 +140,106 @@ function loadTrack() {
 // 置早了就会给出一个自相矛盾的状态：音频没在放，按钮却已经是"暂停"（自动播放被策略
 // 拒掉时就是这个组合）；反过来漏置则更糟 —— 进度条在走、按钮还显示"播放"，用户要点
 // 两下才停得下来（旧版的自动起播正是这样，因为 tryAutoPlay 只调 play()）。
+function clearPendingPlay() {
+  clearTimeout(playTimeout);
+  playTimeout = 0;
+  pendingPlay = false;
+}
+
 function playTrack() {
   if (!audioEl) return;
-  // 第一次播放（通常就是首屏 ENTER 那一下）时在用户手势里搭好分析图
   ensureAudioGraph();
+  clearPendingPlay();
+  const media = audioEl;
   const token = ++playToken;
-  audioEl.play().then(
-    () => {
-      if (token === playToken) isPlaying.value = true;
-    },
-    () => { /* 被自动播放策略或加载失败挡住：保持暂停态，等用户按播放键 */ }
-  );
+  pendingPlay = true;
+  // A stalled media request must not leave every later click toggling silence.
+  playTimeout = setTimeout(() => {
+    if (token !== playToken || !pendingPlay) return;
+    pauseTrack();
+  }, 12000);
+  const failed = (error) => {
+    if (token !== playToken || media !== audioEl) return;
+    clearPendingPlay();
+    media.pause();
+    isPlaying.value = false;
+    if (import.meta.env.DEV) console.warn('[MusicPlayer] Playback rejected:', error?.name, error?.message);
+  };
+  try {
+    Promise.resolve(media.play()).then(() => {
+      if (token !== playToken || media !== audioEl) return;
+      clearPendingPlay();
+      isPlaying.value = !media.paused && !media.ended;
+    }, failed);
+  } catch (error) {
+    failed(error);
+  }
 }
 
 function pauseTrack() {
   playToken += 1;
+  clearPendingPlay();
   if (audioEl) audioEl.pause();
   isPlaying.value = false;
 }
 
-function prevTrack() {
-  currentTrackIndex.value = (currentTrackIndex.value - 1 + playlist.length) % playlist.length;
-  loadTrack();
-  if (isPlaying.value) playTrack();
+function onMediaPause() {
+  if (audioEl?.paused && !pendingPlay) isPlaying.value = false;
 }
 
-function nextTrack() {
+function onMediaPlaying() {
+  if (audioEl && !audioEl.paused && !audioEl.ended) isPlaying.value = true;
+}
+
+function onMediaError() {
+  if (!audioEl?.error) return;
+  pauseTrack();
+}
+
+function prevTrack() {
+  const resume = isPlaying.value || pendingPlay;
+  currentTrackIndex.value = (currentTrackIndex.value - 1 + playlist.length) % playlist.length;
+  loadTrack();
+  if (resume) playTrack();
+}
+
+function nextTrack(forcePlay = false) {
+  const resume = forcePlay === true || isPlaying.value || pendingPlay;
   currentTrackIndex.value = (currentTrackIndex.value + 1) % playlist.length;
   loadTrack();
-  if (isPlaying.value) playTrack();
+  if (resume) playTrack();
 }
 
 function selectTrack(index) {
+  suppressAutoPlay();
   currentTrackIndex.value = index;
   loadTrack();
   playTrack();
 }
 
+function suppressAutoPlay() {
+  document.removeEventListener('click', tryAutoPlay);
+  document.removeEventListener('touchstart', tryAutoPlay);
+  document.removeEventListener('keydown', tryAutoPlay);
+  interactionBound = false;
+  autoPlaySuppressed = true;
+}
+
 function togglePlay() {
-  if (isPlaying.value) pauseTrack();
-  else playTrack();
+  if (!audioEl) return;
+  suppressAutoPlay();
+  // Media may report unpaused while the sound graph is suspended. Restore it
+  // instead of treating the first recovery click as a pause.
+  if (!audioEl.paused && !audioEl.ended) {
+    if (!pendingPlay && audioCtx && audioCtx.state !== 'running' && audioCtx.state !== 'closed') {
+      ensureAudioGraph();
+      return;
+    }
+    pauseTrack();
+    return;
+  }
+  if (audioEl.error) audioEl.load();
+  playTrack();
 }
 
 function togglePlayer() {
@@ -201,15 +261,16 @@ function toggleMute() {
   if (audioEl) audioEl.muted = isMuted.value;
 }
 
+function onMediaVolume(){
+  if(!audioEl)return;
+  volume.value=audioEl.volume;isMuted.value=audioEl.muted;
+}
 function updateVolume(value) {
-  if (!audioEl) return;
-  audioEl.volume = value;
-  // 旧版行为：拖到 0 视为静音；从静音状态调整音量则解除静音
-  if (value === 0) {
-    if (!isMuted.value) toggleMute();
-  } else if (isMuted.value) {
-    toggleMute();
-  }
+  const next=clampPercent(Number(value));
+  volume.value=next;
+  if(audioEl)audioEl.volume=next;
+  if(next===0){if(!isMuted.value)toggleMute();}
+  else if(isMuted.value)toggleMute();
 }
 
 function clampPercent(percent) {
@@ -260,6 +321,7 @@ function tryAutoPlay(event) {
   // 键盘 Enter 落在「ENTER WITHOUT MUSIC」上时，document 的 keydown 会先于
   // click 到达这里。按目标元素判断，直接取消，不能让这声 Enter 起播。
   const target = event?.target;
+  if (target?.closest?.('[data-playback-control]') || document.querySelector('.brand:not(.is-gone)')) return;
   const noMusic = !!(target && target.closest && target.closest('[data-no-music]'));
   if (noMusic || !audioEl || autoPlaySuppressed) {
     cancelAutoPlay();
@@ -281,23 +343,33 @@ function cancelAutoPlay() {
   interactionBound = false;
   autoPlaySuppressed = true;
   playToken += 1;
+  clearPendingPlay();
   if (audioEl) {
     try { audioEl.pause(); } catch { /* 还没加载好 */ }
   }
   isPlaying.value = false;
 }
 
+function startEntryAudio(enabled){
+  if(!enabled){cancelAutoPlay();return;}
+  // Run inside the explicit ENTER gesture, never on the preference controls.
+  suppressAutoPlay();playTrack();
+}
+
 export function useMusicPlayer() {
   function init(el) {
     audioEl = el;
     if (!audioEl) return;
+    audioEl.addEventListener('pause', onMediaPause);
+    audioEl.addEventListener('playing', onMediaPlaying);
+    audioEl.addEventListener('error', onMediaError);
+    audioEl.addEventListener('volumechange',onMediaVolume);
     // 顺序沿用旧的：先选曲并 loadTrack，再设音量，最后设静音。
     // 取值见文件头：起始曲目随机、且不静音。
     currentTrackIndex.value = Math.floor(Math.random() * playlist.length);
     loadTrack();
-    audioEl.volume = 0.3;
-    audioEl.muted = false;
-    isMuted.value = false;
+    audioEl.volume=volume.value;
+    audioEl.muted=isMuted.value;
     updatePlaylistUI();
 
     if (!interactionBound && !autoPlaySuppressed) {
@@ -313,7 +385,17 @@ export function useMusicPlayer() {
     document.removeEventListener('touchstart', tryAutoPlay);
     document.removeEventListener('keydown', tryAutoPlay);
     interactionBound = false;
+    pauseTrack();
+    audioEl?.removeEventListener('pause', onMediaPause);
+    audioEl?.removeEventListener('playing', onMediaPlaying);
+    audioEl?.removeEventListener('error', onMediaError);
+    audioEl?.removeEventListener('volumechange',onMediaVolume);
     audioEl = null;
+    audioCtx?.close().catch(() => {});
+    audioCtx = null;
+    analyser = null;
+    freqData = null;
+    audioGraphReady = false;
   }
 
   return {
@@ -322,6 +404,7 @@ export function useMusicPlayer() {
     currentTrackIndex,
     isPlaying,
     isMuted,
+    volume,
     playerVisible,
     playlistVisible,
     progressPercent,
@@ -330,6 +413,7 @@ export function useMusicPlayer() {
     init,
     dispose,
     cancelAutoPlay,
+    startEntryAudio,
     selectTrack,
     togglePlay,
     togglePlayer,

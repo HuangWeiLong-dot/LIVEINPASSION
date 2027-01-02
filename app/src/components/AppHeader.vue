@@ -15,17 +15,13 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ICONS, LOCAL_ASSETS } from '../data/assets.js';
-import { useVirtue } from '../composables/useVirtue.js';
 import { useMusicPlayer } from '../composables/useMusicPlayer.js';
 import { useBrandOverlay } from '../composables/useBrandOverlay.js';
-import { useWallPref } from '../composables/useWallPref.js';
 
 const route = useRoute();
 const router = useRouter();
-const { virtue } = useVirtue();
 const { playerVisible, togglePlayer } = useMusicPlayer();
 const { switchTheme, uiReady } = useBrandOverlay();
-const { wallHidden } = useWallPref();
 const avatar = LOCAL_ASSETS.authorAvatar;
 const lensNoise = ref(null);
 const lensDisplacement = ref(null);
@@ -78,18 +74,18 @@ function onLensPointerLeave() {
   kickLens();
 }
 
-const isHome = computed(() => route.path === '/');
+const isHome = computed(() => route.name === 'home');
 
 // 路由 → 当前板块。子页面归到所属板块，详情页也保持父级高亮。
 const activeKey = computed(() => {
   const p = route.path;
-  if (p === '/') return 'home';
+  if (p === '/threshold') return 'home';
   if (p.startsWith('/echoes')) return 'echoes';
-  if (p.startsWith('/photography/archive')) return 'archive';
-  if (p.startsWith('/photography') || p.startsWith('/gallery')) return 'photo';
+  if (p.startsWith('/afterimage') || p.startsWith('/afterimage/gallery')) return 'photo';
   if (p.startsWith('/reverie')) return 'reverie';
-  if (p.startsWith('/life')) return 'life';
-  if (p.startsWith('/me')) return 'me';
+  if (p.startsWith('/continuum')) return 'life';
+  if (p.startsWith('/individuation')) return 'me';
+  if (p.startsWith('/marginalia')) return 'marginalia';
   return '';
 });
 
@@ -97,23 +93,22 @@ const navItems = computed(() => [
   { key: 'echoes', label: 'ECHOES', to: '/echoes' },
   // 与 ECHOES 平行的入口：短篇随笔 / 诗文 / 思想的碎片集合
   { key: 'reverie', label: 'REVERIE', to: '/reverie' },
-  { key: 'photo', label: 'PHOTO', to: '/photography' },
-  // PHOTOGRAPHY 的另一个入口：其他摄影师的旧版窗户墙档案
-  { key: 'archive', label: 'ARCHIVE', to: '/photography/archive' },
-  { key: 'life', label: 'LIFE', to: '/life' },
-  { key: 'me', label: virtue.value, to: '/me' },
+  { key: 'photo', label: 'AFTERIMAGE', to: '/afterimage' },
+  { key: 'life', label: 'CONTINUUM', to: '/continuum' },
+  { key: 'me', label: 'INDIVIDUATION', to: '/individuation' },
+  { key: 'marginalia', label: 'MARGINALIA', to: '/marginalia' },
 ]);
 
-// 窗帘里的入口：HOME 在最前，其余是各板块（ARCHIVE 跟在 PHOTO 后面）。
+// 窗帘里的入口：HOME 在最前，其余是各板块。
 const curtainItems = computed(() => [
-  { key: 'home', label: 'HOME', to: '/' },
+  { key: 'home', label: 'THRESHOLD', to: '/threshold' },
   ...navItems.value,
 ]);
 
 // 幕布里并排占同一行的入口（"平行"，不是上下两行）：
-//   ARCHIVE 跟在 PHOTO 后、REVERIE 跟在 ECHOES 后，其余入口各自一行。
+//   REVERIE 跟在 ECHOES 后、ME 跟在 LIFE 后，其余入口各自一行。
 // delay 保留全局错峰顺序。
-const curtainPairs = { archive: 'photo', reverie: 'echoes' };
+const curtainPairs = { reverie: 'echoes', me: 'life' };
 const curtainRows = computed(() => {
   const rows = [];
   let delay = 0;
@@ -213,14 +208,10 @@ function navAction(action) {
   action();
 }
 
-function toggleWall() {
-  wallHidden.value = !wallHidden.value;
-}
-
 function goBack() {
   // 旧版是自建的 pageHistory 栈；改用浏览器历史，没有应用内历史时回首页。
   if (window.history.state && window.history.state.back) router.back();
-  else router.push('/');
+  else router.push('/threshold');
 }
 
 function onKeydown(event) {
@@ -284,7 +275,7 @@ onUnmounted(() => {
       </button>
 
       <router-link
-        to="/"
+        to="/threshold"
         class="logo nav-item nav-item--brand"
         data-nav-key="home"
         :class="{ 'is-active': activeKey === 'home' }"
@@ -366,7 +357,7 @@ onUnmounted(() => {
                         :class="{ 'nav-curtain__label--fill': photoFill > 0 }"
                         :style="{ '--photo-fill': `${photoFill}%` }"
                         :aria-hidden="undevReady ? 'true' : null"
-                      >PHOTO</span>
+                      >AFTERIMAGE</span>
                     </span>
                     <span class="nav-curtain__roll-line" :aria-hidden="undevReady ? null : 'true'">
                       <span class="nav-curtain__roll-undev">UNDEVELOPED</span>
@@ -405,14 +396,6 @@ onUnmounted(() => {
             </button>
             <button class="nav-tool" type="button" aria-label="Toggle music player" :class="{ 'is-active': playerVisible }" @click="navAction(togglePlayer)">
               <img :src="ICONS.notes" alt="Music">
-            </button>
-            <button v-if="isHome" class="nav-tool" type="button" aria-label="切换背景封面" :aria-pressed="String(!wallHidden)" :class="{ 'is-off': wallHidden }" @click="navAction(toggleWall)">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="3" width="7.5" height="7.5" rx="1" />
-                <rect x="13.5" y="3" width="7.5" height="7.5" rx="1" />
-                <rect x="3" y="13.5" width="7.5" height="7.5" rx="1" />
-                <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1" />
-              </svg>
             </button>
           </div>
         </div>

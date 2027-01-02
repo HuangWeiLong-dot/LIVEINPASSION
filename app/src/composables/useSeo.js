@@ -9,7 +9,7 @@
 
 import { blogPosts } from '../data/blogPosts.js';
 import albumContent from '../data/content/albums.json';
-import { AUTHOR, SITE, resolveSeo } from '../seo/meta.js';
+import { AUTHOR, SITE, SITE_NAME, resolveSeo } from '../seo/meta.js';
 
 const albums = albumContent?.albums || [];
 
@@ -49,7 +49,7 @@ function setJsonLd(data) {
 function apply(route) {
   const meta = resolveSeo(route.name, route.params, blogPosts, albums);
 
-  document.title = meta.title;
+  document.title = SITE_NAME;
   upsertMeta('description', meta.description);
   upsertMeta('robots', meta.noindex ? 'noindex, follow' : 'index, follow, max-image-preview:large');
   upsertMeta('theme-color', '#050505');

@@ -23,7 +23,7 @@ const MONTHS = {
 
 export const STATIC_PAGES = {
   home: {
-    title: `${SITE_NAME} — ${AUTHOR} · Photography, Stories & Friends`,
+    title: SITE_NAME,
     description: DEFAULT_DESCRIPTION,
   },
   echoes: {
@@ -31,11 +31,11 @@ export const STATIC_PAGES = {
     description: 'Poems, notes and stories by Huang Wei Long — moments that were worth keeping.',
   },
   me: {
-    title: `Me — ${SITE_NAME}`,
+    title: `Individuation — ${SITE_NAME}`,
     description: 'Who is Huang Wei Long? A portrait in photos, music and fragments of everyday life.',
   },
   'me-gallery': {
-    title: `Me · Gallery — ${SITE_NAME}`,
+    title: `Likeness — ${SITE_NAME}`,
     description: 'A personal photo album of Huang Wei Long, month by month.',
   },
   gallery: {
@@ -43,12 +43,8 @@ export const STATIC_PAGES = {
     description: 'People, places and small moments — the photo galleries of LIVEINPASSION.',
   },
   photography: {
-    title: `Photography — ${SITE_NAME}`,
-    description: 'An immersive collage of photography by Huang Wei Long.',
-  },
-  'photography-archive': {
-    title: `Photography · Archive — ${SITE_NAME}`,
-    description: 'Guest photography in the LIVEINPASSION archive — other photographers, one window wall.',
+    title: `Afterimage — ${SITE_NAME}`,
+    description: 'An immersive collage of photography through the eyes of different photographers.',
   },
   reverie: {
     title: `Reverie — ${SITE_NAME}`,
@@ -65,20 +61,21 @@ export const STATIC_PAGES = {
     noindex: true,
   },
   life: {
-    title: `Life — ${SITE_NAME}`,
+    title: `Continuum — ${SITE_NAME}`,
     description: 'A running log of time, places and habits — what a year of living actually looks like.',
   },
   'life-archive': {
-    title: `Life · Archive — ${SITE_NAME}`,
+    title: `Continuum · Archive — ${SITE_NAME}`,
     description: 'The long-form archive behind the Life dashboard: journals, notes, tasks and reviews.',
   },
-  'me-organization': {
-    title: `Organization — ${SITE_NAME}`,
-    description: 'The structure behind the life of Huang Wei Long — eight screens, one system.',
+  marginalia: {
+    title: `Marginalia — ${SITE_NAME}`,
+    description: 'Ideas are taking shape in the margins. A technical journal in progress.',
+    noindex: true,
   },
   'not-found': {
     title: `Not Found — ${SITE_NAME}`,
-    description: 'This page does not exist.',
+    description: 'Beyond the frame. The page you are looking for does not exist.',
     noindex: true,
   },
 };
@@ -175,7 +172,7 @@ function baseGraph(webpage, crumbs = []) {
         '@type': 'Person',
         '@id': `${SITE}/#person`,
         name: AUTHOR,
-        url: `${SITE}/me`,
+        url: `${SITE}/individuation`,
         image: `${SITE}/avatar/1.jpg`,
         sameAs: [X_URL, GITHUB_URL],
       },
@@ -186,15 +183,14 @@ function baseGraph(webpage, crumbs = []) {
 }
 
 const STATIC_CRUMBS = {
-  echoes: [['Home', '/'], ['Echoes', '/echoes']],
-  me: [['Home', '/'], ['Me', '/me']],
-  'me-gallery': [['Home', '/'], ['Me', '/me'], ['Gallery', '/me/gallery']],
-  gallery: [['Home', '/'], ['Gallery', '/gallery']],
-  photography: [['Home', '/'], ['Photography', '/photography']],
-  'photography-archive': [['Home', '/'], ['Photography', '/photography'], ['Archive', '/photography/archive']],
-  reverie: [['Home', '/'], ['Reverie', '/reverie']],
-  life: [['Home', '/'], ['Life', '/life']],
-  'me-organization': [['Home', '/'], ['Me', '/me'], ['Organization', '/me/organization']],
+  echoes: [['Threshold', '/threshold'], ['Echoes', '/echoes']],
+  me: [['Threshold', '/threshold'], ['Individuation', '/individuation']],
+  'me-gallery': [['Threshold', '/threshold'], ['Individuation', '/individuation'], ['Likeness', '/individuation/likeness']],
+  gallery: [['Threshold', '/threshold'], ['Gallery', '/afterimage/gallery']],
+  photography: [['Threshold', '/threshold'], ['Afterimage', '/afterimage']],
+  reverie: [['Threshold', '/threshold'], ['Reverie', '/reverie']],
+  life: [['Threshold', '/threshold'], ['Continuum', '/continuum']],
+  marginalia: [['Threshold', '/threshold'], ['Marginalia', '/marginalia']],
 };
 
 /**
@@ -264,7 +260,7 @@ export function resolveSeo(name, params, posts = [], albums = []) {
             timeRequired: `PT${readingMinutes}M`,
             keywords: keywords.length ? keywords : undefined,
             articleSection: section,
-            author: { '@type': 'Person', name: AUTHOR, url: `${SITE}/me` },
+            author: { '@type': 'Person', name: AUTHOR, url: `${SITE}/individuation` },
             publisher: {
               '@type': 'Organization',
               name: SITE_NAME,
@@ -272,7 +268,7 @@ export function resolveSeo(name, params, posts = [], albums = []) {
             },
             inLanguage: 'en',
           },
-          breadcrumb([['Home', '/'], ['Echoes', '/echoes'], [crumbLabel, '/echoes'], [post.title, path]]),
+          breadcrumb([['Threshold', '/threshold'], ['Echoes', '/echoes'], [crumbLabel, '/echoes'], [post.title, path]]),
         ],
       },
     };
@@ -286,7 +282,7 @@ export function resolveSeo(name, params, posts = [], albums = []) {
       return {
         path,
         url,
-        title: `Photography · ${person} — ${SITE_NAME}`,
+        title: `Afterimage · ${person} — ${SITE_NAME}`,
         description: `Photography album for ${person}.`,
         image: defaultImage,
         noindex: true,
@@ -300,10 +296,10 @@ export function resolveSeo(name, params, posts = [], albums = []) {
       ? `${photoLabel} — ${album.name || person} · ${SITE_NAME}`
       : `${album.name || person} — Photography · ${SITE_NAME}`;
     const description = photoLabel
-      ? `${photoLabel}, a photograph of ${album.name || person} by ${AUTHOR}.`
-      : `${album.photos.length} photographs of ${album.name || person}, shot by ${AUTHOR}.`;
+      ? `${photoLabel}, a photograph by ${album.name || person}.`
+      : `${album.photos.length} photographs by ${album.name || person}.`;
     const image = displayPhoto?.src || defaultImage;
-    const crumbs = [['Home', '/'], ['Photography', '/photography'], [album.name || person, `/photography/${encodeURIComponent(person)}`]];
+    const crumbs = [['Threshold', '/threshold'], ['Afterimage', '/afterimage'], [album.name || person, `/afterimage/${encodeURIComponent(person)}`]];
     if (photoLabel) crumbs.push([photoLabel, path]);
     return {
       path,
@@ -326,38 +322,6 @@ export function resolveSeo(name, params, posts = [], albums = []) {
     };
   }
 
-  if (name === 'photography-archive-person') {
-    const album = albums
-      .filter((a) => a.kind === 'photography' && a.photos?.length)
-      .find((a) => albumPerson(a) === person);
-    const label = album?.name || person || 'Photography';
-    const title = `${label} — Photography Archive · ${SITE_NAME}`;
-    const description = album
-      ? `${album.photos.length} photographs of ${label} in the LIVEINPASSION photography archive.`
-      : `Photography archive for ${label}.`;
-    const image = album?.photos?.[0]?.src || defaultImage;
-    return {
-      path,
-      url,
-      title,
-      description,
-      image,
-      preloadImage: album?.photos?.[0]?.src,
-      noindex: !album,
-      jsonLd: baseGraph({
-        ...webPage(title, description, url, 'CollectionPage'),
-        mainEntity: album ? {
-          '@type': 'ImageGallery',
-          name: `${label} — Photography Archive`,
-          numberOfItems: album.photos.length,
-          image: album.photos.slice(0, 8).map((p) => p.src),
-        } : undefined,
-      }, [
-        ['Home', '/'], ['Photography', '/photography'], ['Archive', '/photography/archive'], [label, path],
-      ]),
-    };
-  }
-
   if (name === 'life-archive') {
     const label = kind.charAt(0).toUpperCase() + kind.slice(1);
     const title = `Life · ${label} — ${SITE_NAME}`;
@@ -368,7 +332,7 @@ export function resolveSeo(name, params, posts = [], albums = []) {
       description: `${label} archive from the life log of ${AUTHOR}.`,
       image: defaultImage,
       jsonLd: baseGraph(webPage(title, `${label} archive`, url), [
-        ['Home', '/'], ['Life', '/life'], [label, path],
+        ['Threshold', '/threshold'], ['Continuum', '/continuum'], [label, path],
       ]),
     };
   }
@@ -397,19 +361,23 @@ function pathOf(name, params) {
   switch (name) {
     case 'echoes': return '/echoes';
     case 'echo-detail': return `/echoes/${encodeURIComponent(slug)}`;
-    case 'me': return '/me';
-    case 'me-gallery': return '/me/gallery';
-    case 'gallery': return '/gallery';
-    case 'photography': return '/photography';
-    case 'photography-person': return `/photography/${encodeURIComponent(person)}${photo ? `/${encodeURIComponent(photo)}` : ''}`;
-    case 'photography-archive': return '/photography/archive';
+    case 'me': return '/individuation';
+    case 'me-gallery': return '/individuation/likeness';
+    case 'gallery': return '/afterimage/gallery';
+    case 'photography': return '/afterimage';
+    case 'photography-person': return `/afterimage/${encodeURIComponent(person)}${photo ? `/${encodeURIComponent(photo)}` : ''}`;
     case 'reverie': return '/reverie';
-    case 'photography-undeveloped': return '/photography/undeveloped';
-    case 'photography-undeveloped-person': return `/photography/undeveloped/${encodeURIComponent(person)}${photo ? `/${encodeURIComponent(photo)}` : ''}`;
-    case 'photography-archive-person': return `/photography/archive/${encodeURIComponent(person)}`;
-    case 'life': return '/life';
-    case 'life-archive': return `/life/archive/${kind}`;
-    case 'me-organization': return '/me/organization';
+    case 'photography-undeveloped': return '/afterimage/undeveloped';
+    case 'photography-undeveloped-person': return `/afterimage/undeveloped/${encodeURIComponent(person)}${photo ? `/${encodeURIComponent(photo)}` : ''}`;
+    case 'life': return '/continuum';
+    case 'marginalia': return '/marginalia';
+    case 'not-found': {
+      const pathMatch = params?.pathMatch;
+      const segments = Array.isArray(pathMatch) ? pathMatch : pathMatch ? [pathMatch] : ['404.html'];
+      return '/' + segments.map(encodeURIComponent).join('/');
+    }
+    case 'life-archive': return `/continuum/archive/${kind}`;
+    case 'home': return '/threshold';
     default: return '/';
   }
 }

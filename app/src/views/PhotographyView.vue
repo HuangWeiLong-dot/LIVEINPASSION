@@ -20,9 +20,10 @@ import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMoun
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import albumContent from '../data/content/albums.json';
 import PhotographyMap from '../components/PhotographyMap.vue';
-import { PHOTO_OWNER, photoDate, photoName, uploadDate } from '../data/photoUtils.js';
+import { buildPhotoPattern } from '../data/photoPattern.js';
+import { photoDate, photoName, uploadDate } from '../data/photoUtils.js';
 import { useLightbox } from '../composables/useLightbox.js';
-import { skipNextPageTransition } from '../composables/usePageTransition.js';
+import { skipNextPageTransition, registerPageAnchor } from '../composables/usePageTransition.js';
 import { clearBlockCursorHot, setBlockCursorHot } from '../composables/useBlockCursor.js';
 import { useBrandOverlay } from '../composables/useBrandOverlay.js';
 import {
@@ -80,14 +81,12 @@ function reducedMotion() {
 }
 const mod = (a, n) => (a % n + n) % n;
 
-// 本页只属于站主：拼贴、邻图、预取全部限定在 PHOTO_OWNER 的相册里。
-// 其他摄影师走 /photography/archive（旧版窗户墙，见 PhotographyArchiveView.vue）。
+// All photographers share a single collage and camera.
 const albums = computed(() => {
   if (props.albumsSource) return props.albumsSource;
   return (albumContent.albums || []).filter((a) => (
     a.kind === 'photography'
     && a.photos?.length
-    && albumPerson(a) === PHOTO_OWNER
   ));
 });
 
@@ -111,6 +110,7 @@ function albumPhotos(album) {
   if (!photoCache.has(person)) {
     photoCache.set(person, album.photos.map((p, i) => ({
       filename: p.filename,
+      author: album.name || person,
       src: p.src,
       fullSrc: p.fullSrc,
       // 上传日期是权威值（改名也不会变）；旧快照没有 createdAt 时退回文件名里的日期
@@ -134,6 +134,29 @@ function albumPhotos(album) {
 const detailPhotos = computed(() => albumPhotos(activeAlbum.value));
 const photoSizes = ref(new Map());
 const stageSrcOverride = ref({ key: '', src: '' });
+// Each selected image is backed by the exact Blob already decoded/uploaded
+// in the worker. Keep the URL for the life of this view to avoid a second
+// network/CORS path during flight, detail handover or map projection.
+const retainedPhotoSources = new Map();
+function retainPhotoSource(person, index, blob) {
+  const key = `${person}::${index}`;
+  if (blob && !retainedPhotoSources.has(key)) retainedPhotoSources.set(key, URL.createObjectURL(blob));
+  return retainedPhotoSources.get(key) || '';
+}
+function retainedPhotoSource(person, index) {
+  return retainedPhotoSources.get(`${person}::${index}`) || '';
+}
+function releasePhotoSources() {
+  for (const url of retainedPhotoSources.values()) URL.revokeObjectURL(url);
+  retainedPhotoSources.clear();
+}
+async function decodeSource(src) {
+  if (!src) return null;
+  const image = new Image();
+  image.src = src;
+  try { await image.decode(); } catch { return null; }
+  return image.naturalWidth && image.naturalHeight ? image : null;
+}
 const stageViewport = ref({ width: window.innerWidth, height: window.innerHeight });
 
 function photoSizeKey(person, index) {
@@ -267,7 +290,7 @@ function preloadPhoto(person, i) {
     (typeof img.decode === 'function' ? img.decode() : Promise.resolve()).then(settle, settle);
   };
   img.onerror = () => preloading.delete(key);
-  img.src = p.src;
+  img.src = retainedPhotoSource(person, i) || p.src;
 }
 
 function schedulePhotoWarm(person, index) {
@@ -284,7 +307,7 @@ function schedulePhotoWarm(person, index) {
 }
 
 function cellSrc(person, i) {
-  return (photoCache.get(person) || [])[i]?.src || '';
+  return retainedPhotoSource(person, i) || (photoCache.get(person) || [])[i]?.src || '';
 }
 
 // ════════════════════════════ 索引：WebGL 拼贴网格 ════════════════════════
@@ -313,7 +336,7 @@ const GRID_MAX_ZOOM = 1.25;
 const GRID_RETURN_ZOOM = 0.65;
 // 最小缩放从 18% 提到 60%：缩小幅度减半，缩到尽头不再是一整片密密麻麻。
 // 地图入口贴着新的最小档，墙刚贴近最小就开始接手。
-const ATLAS_ENTER_ZOOM = 0.62;
+const ATLAS_ENTER_ZOOM = 0.605;
 const ATLAS_EXIT_ZOOM = 0.68;
 const atlasActive = ref(false);
 const mapRef = ref(null);
@@ -325,6 +348,7 @@ let atlasEntering = false;
 let atlasEnterToken = 0;
 // 进入地图时摄影墙中心那张照片，决定地图先贴近哪个地点
 const atlasFocusSlug = ref('');
+const atlasFocusImage = ref(null);
 const atlasPhotos = computed(() => albums.value.flatMap((album) => {
   const person = albumPerson(album);
   return albumPhotos(album).map((photo) => ({ ...photo, person }));
@@ -350,6 +374,11 @@ let themeObserver = null;
 let hoverTimers = [];
 let hoverTile = null;
 let drag = null;
+let pickEpoch = 0;
+let flightOpening = false;
+let focusPaintEpoch=0;
+let pendingFocusPaint=null;
+let pendingFocusReveal=null;
 const gridPointers = new Map();
 let gridPinch = null;
 let gridInputRaf = 0;
@@ -446,7 +475,7 @@ function measureRefreshRate() {
 }
 
 function hideSharedPhotoOnWall() {
-  if (!atlasActive.value) mapRef.value?.hideSharedPhoto?.();
+  if (!atlasActive.value && !atlasEntering && !returnLocked.value) mapRef.value?.hideSharedPhoto?.();
 }
 
 function updateWallTileSizes() {
@@ -583,14 +612,10 @@ function buildPattern() {
     }
   }
   if (!tiles.length) return false;
-  for (let i = tiles.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [tiles[i], tiles[j]] = [tiles[j], tiles[i]];
-  }
-  patternCols = Math.min(8, Math.max(3, Math.round(Math.sqrt(tiles.length * 1.6))));
-  patternRows = Math.max(2, Math.ceil(tiles.length / patternCols));
-  patternCells = [];
-  for (let i = 0; i < patternCols * patternRows; i += 1) patternCells.push(tiles[i % tiles.length]);
+  const pattern = buildPhotoPattern(tiles);
+  patternCols = pattern.columns;
+  patternRows = pattern.rows;
+  patternCells = pattern.cells;
   patternEpoch.value += 1;
   return true;
 }
@@ -616,22 +641,50 @@ function onWorkerMessage(ev) {
       gridMode.value = false;
       teardownWorker();
       break;
-    case 'zoom':
+    case 'frameState':
+      gridScroll.x = msg.x;
+      gridScroll.y = msg.y;
       gridZoom.value = msg.zoom;
       if (atlasActive.value) {
         if (msg.zoom >= ATLAS_EXIT_ZOOM) {
           atlasActive.value = false;
           mapRef.value?.hideSharedPhoto?.();
         }
-      } else if (!props.hidden && msg.zoom <= ATLAS_ENTER_ZOOM) {
+      } else if (!props.hidden && !flightOpening && !returnLocked.value && msg.zoom <= ATLAS_ENTER_ZOOM && zoomTarget.value <= ATLAS_ENTER_ZOOM) {
         // 墙缩到最小：先把中心那张照片在地图里预渲染好，再开始收墙；
         // 这样地图出现时不会先闪一下占位色/旧照片。
-        void enterAtlas(centerTileSlug());
+        requestAtlasPick();
       }
       break;
-    case 'scroll':
+    case 'picked': {
+      if (msg.id !== pickEpoch || !viewActive || isDetail.value || atlasActive.value) break;
+      if (!msg.atlas && atlasEntering) break;
       gridScroll.x = msg.x;
       gridScroll.y = msg.y;
+      gridZoom.value = zoomTarget.value = msg.zoom;
+      const box = gridBox.value?.getBoundingClientRect();
+      if (msg.cell && msg.rect && box) {
+        const rect = { ...msg.rect, left: msg.rect.left + box.left, top: msg.rect.top + box.top };
+        const src = retainPhotoSource(msg.cell.person, msg.cell.index, msg.blob);
+        if (msg.atlas) void enterAtlas({ cell:msg.cell, rect, src });
+        else selectTile({ cell:msg.cell, rect, src });
+      } else if (msg.atlas) {
+        atlasEntering = false;
+        zoomTarget.value = GRID_RETURN_ZOOM;
+        postToWorker({ type:'zoom', zoom:GRID_RETURN_ZOOM });
+      }
+      break;
+    }
+    case 'focus-prepared':
+      if (pendingFocusPaint?.id===msg.id) {
+        pendingFocusPaint.resolve(msg); pendingFocusPaint=null;
+      }
+      break;
+    case 'focus-revealed':
+      if(pendingFocusReveal?.id===msg.id){pendingFocusReveal.resolve(true);pendingFocusReveal=null;}
+      break;
+    case 'gather-complete':
+      if (atlasActive.value) postToWorker({ type: 'active', active: false });
       break;
     default:
       break;
@@ -917,71 +970,58 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * 地图组件一直挂着，只是幕布没拉开；这里等它的焦点照片纹理就绪，
  * 然后才启动收墙和地图淡入，避免两边交接时闪一帧占位色。
  */
-async function enterAtlas(slug) {
-  if (atlasActive.value || atlasEntering) return;
+function requestAtlasPick() {
+  if (atlasActive.value || atlasEntering || flightOpening || !worker) return;
+  const box = gridBox.value?.getBoundingClientRect();
+  if (!box) return;
   atlasEntering = true;
-  const token = ++atlasEnterToken;
-  atlasFocusSlug.value = slug;
   clearGridInput();
   clearHover();
+  postToWorker({ type:'pick', id:++pickEpoch, atlas:true, x:box.width/2, y:box.height/2 });
+}
+
+async function enterAtlas({cell,rect,src}) {
+  if (atlasActive.value || !atlasEntering || !src) { atlasEntering=false; return; }
+  const token = ++atlasEnterToken;
+  const original = atlasPhotos.value.find(p => `${p.person}::${p.index}` === cell.slug);
+  const photo = original ? {...original,src} : null;
+  if (!photo) { atlasEntering=false; return; }
+  atlasFocusSlug.value = cell.slug;
+  atlasFocusImage.value = photo;
+  updateWallTileSizes();
   updateLensBar();
-  // 收束期间墙必须静止：把 worker 的惯性、缩放和滚动都钉在当前帧。
-  postToWorker({ type: 'zoom', zoom: gridZoom.value, immediate: true });
-  postToWorker({ type: 'scrollTo', x: gridScroll.x, y: gridScroll.y });
-
   await nextTick();
-  await nextTick();
-  if (token !== atlasEnterToken || !viewActive) {
-    atlasEntering = false;
-    return;
-  }
-  const ready = mapRef.value?.whenCoverReady?.();
-  if (ready) {
-    try {
-      await Promise.race([ready, delay(1100)]);
-    } catch {
-      /* 照片没准备好也继续：宁可不收墙也别卡死在这里 */
-    }
-  }
-  if (token !== atlasEnterToken || !viewActive) {
-    atlasEntering = false;
-    return;
-  }
-
-  const entryLayout = updateWallTileSizes();
-
-  // 同一张照片从这里开始：先放在墙中心格，之后一直由地图组件移动它。
-  const photo = slug
-    ? atlasPhotos.value.find((p) => `${p.person}::${p.index}` === slug)
-    : null;
+  if (token !== atlasEnterToken || !viewActive) { atlasEntering=false; return; }
   const box = gridBox.value?.getBoundingClientRect();
-  if (photo?.src && box) {
-    const tileW = entryLayout.tileW * gridZoom.value;
-    const tileH = entryLayout.tileH * gridZoom.value;
-    const pitchX = gridLayout.pitchX * gridZoom.value;
-    const pitchY = gridLayout.pitchY * gridZoom.value;
-    const col = pitchX ? Math.round(-gridScroll.x / pitchX) : 0;
-    const row = pitchY ? Math.round(gridScroll.y / pitchY) : 0;
-    // 中心格真实屏幕位置（可能就是偏离视口正中的那一格）。
-    const startRect = {
-      left: box.left + box.width / 2 + col * pitchX + gridScroll.x - tileW / 2,
-      top: box.top + box.height / 2 + row * pitchY - gridScroll.y - tileH / 2,
-      width: tileW,
-      height: tileH,
-    };
-    const targetRect = {
-      left: box.left + box.width / 2 - tileW / 2,
-      top: box.top + box.height / 2 - tileH / 2,
-      width: tileW,
-      height: tileH,
-    };
-    mapRef.value?.showSharedPhoto?.(photo, startRect, targetRect);
+  const targetRect = box ? {
+    left:box.left+(box.width-rect.width)/2,top:box.top+(box.height-rect.height)/2,
+    width:rect.width,height:rect.height
+  } : rect;
+  // Start the transition only after the very same Worker image is decoded and
+  // painted by the next layer; a failed handoff must leave the wall intact.
+  // Prime the expensive globe/representative texture while the wall is still
+  // completely visible. This keeps initialization out of the gathering RAF.
+  try { await Promise.race([mapRef.value?.whenCoverReady?.(),delay(950)]); } catch {}
+  if (token !== atlasEnterToken || !viewActive) { atlasEntering=false; return; }
+  const ready = await mapRef.value?.showSharedPhoto?.(photo,rect,targetRect);
+  if (token !== atlasEnterToken || !viewActive || !ready) {
+    atlasEntering=false;
+    mapRef.value?.hideSharedPhoto?.();
+    if (viewActive && !isDetail.value) {
+      zoomTarget.value=GRID_RETURN_ZOOM;
+      postToWorker({type:'zoom',zoom:GRID_RETURN_ZOOM});
+    }
+    return;
   }
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  if (token !== atlasEnterToken || !viewActive) { atlasEntering=false; return; }
+  // The photo overlay now owns the subject. The map camera can prepare behind
+  // the still-visible wall, while its surrounding tiles contract into a stack.
+  postToWorker({ type:'active', active:true });
+  playGridGather(1800);
+  atlasActive.value=true;
+  atlasEntering=false;
 
-  postToWorker({ type: 'active', active: true });
-  playGridGather(1500);
-  atlasActive.value = true;
-  atlasEntering = false;
 }
 
 function resetGridGather(active = false) {
@@ -994,7 +1034,7 @@ function resetGridGather(active = false) {
 function playGridGather(duration = 1500) {
   if (!worker) return;
   if (reducedMotion()) {
-    postToWorker({ type: 'gather', progress: 0 });
+    postToWorker({ type: 'gather', progress: 1 });
     postToWorker({ type: 'active', active: false });
     return;
   }
@@ -1013,7 +1053,7 @@ function clearHover() {
 
 function onGridPointerDown(e) {
   hideSharedPhotoOnWall();
-  if (returnLocked.value || atlasActive.value || atlasEntering || !gridMode.value || (e.button !== undefined && e.button !== 0)) return;
+  if (returnLocked.value || flightOpening || atlasActive.value || atlasEntering || !gridMode.value || (e.button !== undefined && e.button !== 0)) return;
   if (e.pointerType !== 'mouse') {
     gridPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     try { gridBox.value?.setPointerCapture?.(e.pointerId); } catch { /* ignore */ }
@@ -1118,7 +1158,7 @@ function onGridPointerUp(e) {
   flushGridInput();
   gridCursor.value = 'grab';
   const elapsed = Date.now() - d.t;
-  const isClick = d.moved < 6 && elapsed < 500;
+  const isClick = e.type !== 'pointercancel' && d.moved < 8;
   let impulse = null;
   if (!isClick && d.samples.length >= 2) {
     const first = d.samples[0];
@@ -1133,18 +1173,20 @@ function onGridPointerUp(e) {
       lerp: d.touch ? 0.15 : 0.075,
     };
   }
-  postToWorker({ type: 'pointerUp', impulse });
   if (isClick) {
-    // 点击即冻结当前可见位置：解码期间不要让惯性把原图块从飞行层底下移走。
-    postToWorker({ type: 'scrollTo', x: gridScroll.x, y: gridScroll.y });
-    const hit = tileAt(e.clientX, e.clientY);
-    if (hit && !props.hidden) selectTile(hit);
+    // Resolve against the worker's actual rendered lattice rather than a
+    // potentially one-frame-old approximation on the UI thread.
+    const box = gridBox.value?.getBoundingClientRect();
+    if (box) postToWorker({ type: 'pick', id: ++pickEpoch, x: e.clientX - box.left, y: e.clientY - box.top });
+    else postToWorker({ type: 'pointerUp', impulse });
+  } else {
+    postToWorker({ type: 'pointerUp', impulse });
   }
 }
 
 function onGridWheel(e) {
   hideSharedPhotoOnWall();
-  if (!gridMode.value || atlasActive.value || atlasEntering || e.ctrlKey) return;
+  if (!gridMode.value || flightOpening || atlasActive.value || atlasEntering || e.ctrlKey) return;
   e.preventDefault();
   if (returnLocked.value) return;
   const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
@@ -1161,34 +1203,56 @@ function resetGridZoom() {
   updateLensBar();
 }
 
-async function returnFromAtlas(payload) {
-  resetGridGather(true);
-  zoomTarget.value = GRID_RETURN_ZOOM;
-  // 先把墙在幕布后准备好：地图还盖着的时候，worker 已按回到墙的 zoom 聚焦。
-  postToWorker({ type: 'active', active: viewActive && !isDetail.value });
-  const photo = payload?.photo || null;
-  const slug = photo?.person && Number.isFinite(photo.index)
-    ? `${photo.person}::${photo.index}`
-    : '';
-  postToWorker({ type: 'zoom', zoom: zoomTarget.value, immediate: true });
-  if (slug) postToWorker({ type: 'focus', slug });
-  updateLensBar();
+function openUnlocatedPhoto(photo) {
+  if (!photo?.src) return;
+  // Let the decoded flight assume ownership before hiding the map card.
+  openAlbumFlight(photo.person, photo.index, photo.rect, photo.src);
+}
 
-  if (!photo?.src || !slug) {
-    atlasActive.value = false;
-    mapRef.value?.hideSharedPhoto?.();
+async function returnFromAtlas(payload) {
+  if (returnLocked.value || !atlasActive.value) return;
+  const photo=payload?.photo;
+  if (!photo?.src || !photo.person || !Number.isFinite(photo.index)) return;
+  returnLocked.value=true;
+  resetGridGather(true);
+  zoomTarget.value=GRID_RETURN_ZOOM;
+  const slug=`${photo.person}::${photo.index}`;
+  postToWorker({type:'zoom',zoom:zoomTarget.value,immediate:true});
+  const id=++focusPaintEpoch;
+  const receipt=new Promise(resolve=>{pendingFocusPaint={id,resolve};});
+  postToWorker({type:'focus',slug,paintId:id});
+  const painted=await Promise.race([receipt,delay(3000).then(()=>null)]);
+  if (pendingFocusPaint?.id===id) pendingFocusPaint=null;
+  if (!viewActive || isDetail.value || id!==focusPaintEpoch) { returnLocked.value=false;return; }
+  if (!painted?.rect) {
+    // If a texture never painted, leave the map/photograph present instead of
+    // replacing it with an empty grid at the end of the camera move.
+    postToWorker({type:'reveal-focus',id});
+    mapRef.value?.cancelReturn?.();
+    returnLocked.value=false;
     return;
   }
-  // 照片仍由同一个 DOM 元素承载；镜头推进期间它一直跟着地图节点走。
-  returnLocked.value = true;
-  await delay(130);
-  atlasActive.value = false;
+  retainPhotoSource(photo.person,photo.index,painted.blob);
+  const box=gridBox.value?.getBoundingClientRect();
+  const target=box ? {...painted.rect,left:painted.rect.left+box.left,top:painted.rect.top+box.top} : painted.rect;
+  // The destination image and its source are now both available. Awaken the
+  // wall while the decoded map image slides into exactly the Worker rectangle.
+  atlasActive.value=false;
   updateLensBar();
-
-  // 地图淡出、墙在下面浮现；照片层继续留在墙中心，和墙里的同一张照片
-  // 完全重合，不再做“上层照片淡出、露出底层实际图”的交接。
-  await delay(850);
-  returnLocked.value = false;
+  await Promise.all([mapRef.value?.animateReturnPhoto?.(target),delay(reducedMotion()?0:850)]);
+  if (viewActive && !isDetail.value && id===focusPaintEpoch) {
+    // The destination remains masked until the same image has reached its
+    // exact rectangle. Then reveal on the Worker frame and release ownership
+    // from the shared image without a fade or duplicated visible border.
+    const revealed=new Promise(resolve=>{pendingFocusReveal={id,resolve};});
+    postToWorker({type:'reveal-focus',id});
+    await Promise.race([revealed,delay(1200)]);
+    if (pendingFocusReveal?.id===id) pendingFocusReveal=null;
+    if (viewActive && !isDetail.value && id===focusPaintEpoch) {
+      mapRef.value?.hideSharedPhoto?.();
+      returnLocked.value=false;
+    }
+  }
 }
 
 function updateHover(cx, cy) {
@@ -1215,12 +1279,13 @@ function updateHover(cx, cy) {
 
 function selectTile(hit) {
   if (props.hidden) return;
-  openAlbumFlight(hit.cell.person, hit.cell.index, hit.rect);
+  openAlbumFlight(hit.cell.person, hit.cell.index, hit.rect, hit.src);
 }
 
 // 封面起飞（README §五 1)）：1100ms glide + 280ms 交接；reduced-motion 直接跳。
-async function openAlbumFlight(person, index, rect) {
-  if (props.hidden) return;
+async function openAlbumFlight(person, index, rect, selectedSrc = '') {
+  if (props.hidden || flightOpening || !photoCache.get(person)?.[index]) return;
+  flightOpening = true;
   const token = ++openAlbumFlightToken;
   pendingEnterIndex = index;
   let flightStarted = false;
@@ -1228,9 +1293,14 @@ async function openAlbumFlight(person, index, rect) {
   if (!reducedMotion() && rect && rect.width && rect.height) {
     const list = photoCache.get(person) || [];
     const photoEntry = list[index] || {};
-    const src = photoEntry.src || photoEntry.fullSrc || '';
+    const src = selectedSrc || retainedPhotoSource(person,index) || photoEntry.src || photoEntry.fullSrc || '';
+    // The DOM flight must have an actual decoded image before revealing itself.
+    // Visible Worker photographs use a local blob so this never needs HTTP.
+    const decoded = await Promise.race([decodeSource(src),delay(1600).then(()=>null)]);
+    if (token !== openAlbumFlightToken || !viewActive || isDetail.value) { flightOpening=false; return; }
+    if (decoded) rememberPhotoSize(person,index,decoded);
     const knownSize = photoSize(person, index);
-    flightStarted = beginCoverFlight({
+    flightStarted = Boolean(decoded) && beginCoverFlight({
       src,
       slug,
       mode: 'enter',
@@ -1241,7 +1311,11 @@ async function openAlbumFlight(person, index, rect) {
     });
     if (flightStarted) {
       const size = await decodeCoverFlight();
-      if (token !== openAlbumFlightToken) return;
+      if (token !== openAlbumFlightToken || !viewActive || isDetail.value) {
+        if (getCoverFlightSlug() === slug) hideCoverFlight();
+        flightOpening = false;
+        return;
+      }
       rememberPhotoSize(person, index, size);
       // 详情首帧直接使用飞行层这张图，避免缩略图/原图升级导致落点比例再次变化。
       stageSrcOverride.value = { key: slug, src };
@@ -1249,12 +1323,16 @@ async function openAlbumFlight(person, index, rect) {
   }
   if (token !== openAlbumFlightToken) return;
   if (flightStarted && (!isCoverFlightActive() || getCoverFlightMode() !== 'enter' || getCoverFlightSlug() !== slug)) {
+    // A failed/expired flight is visual only; it must never swallow the click.
     stageSrcOverride.value = { key: '', src: '' };
-    return;
   }
   clearHover();
   skipNextPageTransition();
-  router.push(photoRoute(person, index));
+  try {
+    await router.push(photoRoute(person, index));
+  } finally {
+    flightOpening = false;
+  }
 }
 
 // DOM 回退拼贴：见文件头部 buildFallbackTiles / openTile
@@ -1704,15 +1782,15 @@ function scheduleFlightEnter() {
   flightMask.value = true;
   nextTick(() => requestAnimationFrame(async () => {
     if (token !== flightEnterToken) return;
-    const img = stageImgEl.value;
-    if (img?.decode) await img.decode().catch(() => {});
+    const img = stageEl.value?.querySelector('.ph-cell--cur img') || stageImgEl.value;
+    if (img?.decode) await Promise.race([img.decode().catch(() => {}), delay(600)]);
     if (token !== flightEnterToken) return;
     if (!isCoverFlightActive()) {
       stageSrcOverride.value = { key: '', src: '' };
       flightMask.value = false;
       return;
     }
-    const el = stageImgEl.value;
+    const el = stageEl.value?.querySelector('.ph-cell--cur img') || stageImgEl.value;
     if (!el) {
       hideCoverFlight();
       flightMask.value = false;
@@ -1771,7 +1849,7 @@ async function startExitFlight() {
   if (reducedMotion() || !r || !r.width || !r.height || !gridMode.value) return false;
   const photoEntry = (photoCache.get(activePerson.value) || [])[viewIndex.value] || {};
   const currentSrc = img?.currentSrc || img?.src || getCoverFlightMeta().src || '';
-  const src = photoEntry.src || currentSrc;
+  const src = retainedPhotoSource(activePerson.value,viewIndex.value) || currentSrc || photoEntry.src;
   const started = beginCoverFlight({
     src,
     slug,
@@ -1842,7 +1920,7 @@ watch(activePhotoName, () => {
 watch(isDetail, (toDetail) => {
   if (toDetail) {
     mapRef.value?.hideSharedPhoto?.();
-    if (atlasActive.value) resetGridZoom();
+    if (atlasActive.value) { resetGridGather(true);resetGridZoom(); }
     resetReturnVeil();
     returnLocked.value = false;
     suppressClick = false; // 上一次手势的抑制不跨进出延续（keep-alive 缓存作用域）
@@ -1865,7 +1943,25 @@ watch(isDetail, (toDetail) => {
   }
 });
 
+let releasePhotographyAnchor=null;
+function photographyAnchor(){
+  if(isDetail.value&&stageImgEl.value?.isConnected){
+    const r=stageImgEl.value.getBoundingClientRect();return {x:r.left,y:r.top,width:r.width,height:r.height,kind:'photography-photo'};
+  }
+  const box=gridBox.value?.getBoundingClientRect();if(!box||!box.width||!patternCells.length||!patternCols||!patternRows)return null;
+  const pitchX=gridLayout.pitchX*gridZoom.value,pitchY=gridLayout.pitchY*gridZoom.value;
+  if(!pitchX||!pitchY)return null;
+  const col=Math.round(-gridScroll.x/pitchX),row=Math.round(gridScroll.y/pitchY);
+  const cell=patternCells[mod(row,patternRows)*patternCols+mod(col,patternCols)];
+  if(!cell)return null;
+  const w=gridLayout.tileW*gridZoom.value,h=gridLayout.tileH*gridZoom.value;
+  const cx=box.left+box.width/2+col*pitchX+gridScroll.x,cy=box.top+box.height/2+row*pitchY-gridScroll.y;
+  return {x:cx-w/2,y:cy-h/2,width:w,height:h,kind:'photography-photo',photo:cell.slug};
+}
+function activatePhotographyAnchor(){if(!releasePhotographyAnchor)releasePhotographyAnchor=registerPageAnchor('photography',photographyAnchor);}
+function deactivatePhotographyAnchor(){releasePhotographyAnchor?.();releasePhotographyAnchor=null;}
 onMounted(() => {
+  activatePhotographyAnchor();
   window.addEventListener('keydown', onKeydown);
   window.addEventListener('resize', scheduleRefreshMeasure);
   document.addEventListener('visibilitychange', onVisibilityChange);
@@ -1884,6 +1980,7 @@ onMounted(() => {
 });
 
 onActivated(() => {
+  activatePhotographyAnchor();
   viewActive = true;
   pageActive.value = true;
   window.addEventListener('keydown', onKeydown);
@@ -1907,9 +2004,19 @@ onActivated(() => {
 });
 
 onDeactivated(() => {
+  deactivatePhotographyAnchor();
   viewActive = false;
   pageActive.value = false;
   atlasEnterToken += 1;
+  openAlbumFlightToken += 1;
+  focusPaintEpoch += 1;
+  pendingFocusPaint?.resolve(null);
+  pendingFocusPaint=null;
+  pendingFocusReveal?.resolve(false);
+  pendingFocusReveal=null;
+  postToWorker({type:'reveal-focus',id:focusPaintEpoch});
+  pickEpoch += 1;
+  flightOpening = false;
   atlasEntering = false;
   mapRef.value?.hideSharedPhoto?.();
   resetGridGather(false);
@@ -1939,7 +2046,17 @@ onDeactivated(() => {
 });
 
 onBeforeUnmount(() => {
+  deactivatePhotographyAnchor();
   atlasEnterToken += 1;
+  openAlbumFlightToken += 1;
+  focusPaintEpoch += 1;
+  pendingFocusPaint?.resolve(null);
+  pendingFocusPaint=null;
+  pendingFocusReveal?.resolve(false);
+  pendingFocusReveal=null;
+  postToWorker({type:'reveal-focus',id:focusPaintEpoch});
+  pickEpoch += 1;
+  flightOpening = false;
   atlasEntering = false;
   mapRef.value?.hideSharedPhoto?.();
   resetGridGather(false);
@@ -1952,6 +2069,7 @@ onBeforeUnmount(() => {
   setImmersive(false);
   stopRefreshMeasure();
   teardownWorker();
+  releasePhotoSources();
   clearHover();
   cancelAnims();
   clearTimeout(settleTimer);
@@ -2007,11 +2125,13 @@ const counterText = computed(() =>
         :photos="atlasPhotos"
         :active="atlasActive && !isDetail && pageActive"
         :focus-slug="atlasFocusSlug"
+        :focus-image="atlasFocusImage"
         :entry-tile-height="wallEntryTileHeight"
         :entry-tile-width="wallEntryTileWidth"
         :return-tile-height="wallReturnTileHeight"
         :return-tile-width="wallReturnTileWidth"
         @return="returnFromAtlas"
+        @unlocated="openUnlocatedPhoto"
       />
 
       <div v-if="!isDetail && !atlasActive" class="ph-zoom-hint" aria-hidden="true">
@@ -2047,16 +2167,10 @@ const counterText = computed(() =>
       </div>
 
       <div v-if="!albums.length" class="ph-empty">
-        <span class="ph-empty__en">No Photography Yet</span>
+        <span class="ph-empty__en">No Afterimage Yet</span>
         <span class="ph-empty__cn">Upload photos in CMS under the Photography kind</span>
       </div>
 
-      <!-- 其他摄影师：旧版窗户墙档案页（入口之一；三点菜单里也有 ARCHIVE） -->
-      <router-link
-        v-if="!isDetail && !hidden && !atlasActive"
-        class="ph-others"
-        :to="{ name: 'photography-archive' }"
-      >OTHER PHOTOGRAPHERS <span aria-hidden="true">↗</span></router-link>
     </section>
 
     <div ref="veilEl" class="ph-return-veil" aria-hidden="true"></div>
@@ -2076,7 +2190,7 @@ const counterText = computed(() =>
     >
       <!-- 参考站详情无顶部 chrome：人名/计数/返回只保留给读屏与验收（sr-only） -->
       <header class="ph-topbar ph-sr">
-        <button class="win-header__side" type="button" @click="backToIndex">← photography</button>
+        <button class="win-header__side" type="button" @click="backToIndex">← afterimage</button>
         <h1 class="ph-person">{{ activeAlbum.name }}</h1>
         <span class="ph-topbar__count">{{ counterText }}</span>
       </header>
@@ -2152,7 +2266,7 @@ const counterText = computed(() =>
       </template>
 
       <footer class="ph-caption">
-        <span class="ph-caption__name">{{ captionPhoto?.name }}</span>
+        <span class="ph-caption__name">{{ captionPhoto?.author }} · {{ captionPhoto?.name }}</span>
         <span v-if="captionPhoto?.date" class="ph-caption__date">{{ captionPhoto.date }}</span>
       </footer>
     </section>
@@ -2163,7 +2277,7 @@ const counterText = computed(() =>
         <span class="ph-empty__en">Not Found</span>
         <span class="ph-empty__cn">No photography album for “{{ activePerson }}”</span>
         <button class="ph-empty__back" type="button" @click="router.push({ name: 'photography' })">
-          ← back to photography
+          ← back to afterimage
         </button>
       </div>
     </section>
@@ -2198,31 +2312,6 @@ const counterText = computed(() =>
   will-change: opacity;
 }
 
-/* 其他摄影师的入口：角落一行 mono 小字，和详情页说明文字同一档墨色 */
-.ph-others {
-  position: fixed;
-  right: 36px;
-  bottom: 24px;
-  z-index: 5;
-  pointer-events: auto;
-  font-family: 'JetBrains Mono', ui-monospace, monospace;
-  font-size: 11px;
-  letter-spacing: 0.12em;
-  color: color-mix(in srgb, var(--text-primary) 30%, transparent);
-  text-decoration: none;
-  transition: color 0.3s ease;
-}
-
-.ph-others:hover {
-  color: var(--text-primary);
-}
-
-@media (max-width: 700px) {
-  .ph-others {
-    right: 18px;
-    bottom: 16px;
-  }
-}
 .ph-return-veil {
   position: fixed;
   inset: 0;

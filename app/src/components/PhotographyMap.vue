@@ -21,6 +21,7 @@ const props = defineProps({
   photos: { type: Array, required: true },
   /** 摄影墙中心那张照片的 slug（person::index），用来决定地图初始对准哪里 */
   focusSlug: { type: String, default: '' },
+  focusImage: { type:Object, default:null },
   /** 地图是否在幕前；false 时停止渲染，只等淡出结束 */
   active: { type: Boolean, default: false },
   /** 回墙中心格在屏幕上的高度：照片交接时直接对齐这个尺寸，不做缩放 */
@@ -30,23 +31,28 @@ const props = defineProps({
   entryTileWidth: { type: Number, default: 0 },
   returnTileWidth: { type: Number, default: 0 },
 });
-const emit = defineEmits(['return']);
+const emit = defineEmits(['return', 'unlocated']);
 
 const { isDark } = useTheme();
 const root = ref(null);
 const canvas = ref(null);
 const labelEl = ref(null);
 const sharedPhotoEl = ref(null);
+const unlocatedEl = ref(null);
+const unlocatedReady = ref(false);
 
 const places = computed(() => atlasPlaces(props.photos, 'city'));
 const focusPlace = computed(() => {
   const slug = props.focusSlug;
   if (slug) {
     const hit = places.value.find((place) => place.photos.some((photo) => `${photo.person}::${photo.index}` === slug));
-    if (hit) return hit;
+    return hit || null;
   }
   return places.value[0] || null;
 });
+const unlocatedPhoto = computed(() => props.focusSlug && !focusPlace.value
+  ? focusPhoto()
+  : null);
 const activePlaceId = ref('');
 const hoverId = ref('');
 const shownPlace = computed(() => {
@@ -55,8 +61,8 @@ const shownPlace = computed(() => {
 });
 
 const RADIUS = 1;
-const CARD_W = 0.2;
 const CARD_H = 0.26;
+const CARD_W = CARD_H * 0.7616375206694393;
 const FOCUS_RADIUS = 1.85;
 // 只允许放大到地表上方一点；回照片墙不再靠滚轮，而是点这张照片。
 const MIN_RADIUS = 1.08;
@@ -106,6 +112,9 @@ let coverWaitPromise = Promise.resolve();
 let interactAt = 0;
 let activeStartTimer = 0;
 let sharedPhotoOn = false;
+let sharedPhotoGeneration = 0;
+let atlasActivatedAt = 0;
+let markerHandoff = false;
 let sharedPhotoFading = false;
 let sharedPhotoFadeTimer = 0;
 let sharedPhotoFadeResolve = null;
@@ -378,6 +387,7 @@ function loadCover(canvasEl, texture, photo, mesh, generation, done) {
   img.onload = () => {
     if (disposed || generation !== markerGeneration || mesh.parent !== scene) return;
     paintCard(canvasEl, texture, img, Boolean(photo?.mono));
+    mesh.userData.coverReady = true;
     done?.();
     if (props.active) ensureLoop();
   };
@@ -387,20 +397,16 @@ function loadCover(canvasEl, texture, photo, mesh, generation, done) {
 
 function focusPhoto() {
   if (!props.focusSlug) return null;
+  if (props.focusImage && `${props.focusImage.person}::${props.focusImage.index}` === props.focusSlug) return props.focusImage;
   return props.photos.find((photo) => `${photo.person}::${photo.index}` === props.focusSlug) || null;
 }
 
 function coverFor(place) {
-  // 墙中心那张照片优先：即使它本身没有定位，也用它给这个地点做封面，
-  // 这样“照片墙收拢 → 地球照片”是同一张画面。
-  const focus = focusPhoto();
-  if (focus && focusPlace.value?.id === place.id) return focus;
-  const slug = props.focusSlug;
-  if (slug) {
-    const match = place.photos.find((photo) => `${photo.person}::${photo.index}` === slug);
-    if (match) return match;
-  }
-  return place.photos[0] || null;
+  // Only a photo belonging to this region may represent its marker.
+  const match = props.focusSlug && place.photos.find(
+    (photo) => `${photo.person}::${photo.index}` === props.focusSlug
+  );
+  return match ? (focusPhoto() || match) : place.photos[0] || null;
 }
 
 function createMarker(place) {
@@ -532,28 +538,30 @@ function resetView() {
   for (const entry of markers) entry.mesh.visible = true;
   // 入场前 1.5s 是墙的逐张收束，随后 1.05s 地图整体坠落。
   // 这段期间画布带 CSS transform，命中测试会偏，先不接受交互。
-  interactAt = performance.now() + (reduceMotion() ? 0 : 1300);
+  interactAt = performance.now() + (reduceMotion() ? 0 : 2300);
   const place = focusPlace.value;
-  activePlaceId.value = place?.id || places.value[0]?.id || '';
+  activePlaceId.value = place?.id || '';
   hoverId.value = '';
   const dir = place ? dirFor(place.lon, place.lat) : new THREE.Vector3(0, 0, 1);
   const angles = anglesFromDir(dir);
   state.theta = angles.theta;
   state.phi = angles.phi;
-  state.radius = FOCUS_RADIUS;
+  const startRadius = place ? FOCUS_RADIUS : worldRadius();
+  state.radius = startRadius;
   goal.theta = angles.theta;
   goal.phi = angles.phi;
-  goal.radius = FOCUS_RADIUS;
+  goal.radius = startRadius;
 
   introTween?.kill();
   introTween = null;
   if (reduceMotion()) {
     state.radius = goal.radius = worldRadius();
+    // Keep the decoded overlay until the unlocated card has loaded.
   } else {
     introTween = gsap.to(goal, {
       radius: worldRadius(),
       duration: 2.2,
-      delay: 0.9,
+      delay: 1.65,
       ease: 'power3.inOut',
     });
   }
@@ -581,7 +589,9 @@ function updateMarkerScale() {
   for (const entry of markers) {
     const dist = Math.max(0.04, camera.position.distanceTo(entry.mesh.position));
     const worldH = (targetPx * 2 * dist * tanHalf) / viewport.height;
-    entry.mesh.scale.setScalar(THREE.MathUtils.clamp(worldH / CARD_H, 0.008, 4));
+    const scale=THREE.MathUtils.clamp(worldH / CARD_H,0.008,4);
+    const aspect=props.entryTileWidth>0&&props.entryTileHeight>0?props.entryTileWidth/props.entryTileHeight:CARD_W/CARD_H;
+    entry.mesh.scale.set(scale*aspect/(CARD_W/CARD_H),scale,scale);
   }
 }
 
@@ -629,9 +639,10 @@ function setFocusMarkerHidden(hidden) {
 }
 
 /** 墙→地图：照片层先出现在墙中心格，之后一直跟随同一个地图节点，不再换图。 */
-function showSharedPhoto(photo, rect, targetRect) {
+async function showSharedPhoto(photo, rect, targetRect) {
   const img = sharedPhotoEl.value;
-  if (!img || !photo?.src || !rect) return;
+  if (!img || !photo?.src || !rect) return false;
+  const generation = ++sharedPhotoGeneration;
   clearTimeout(sharedPhotoFadeTimer);
   sharedPhotoFadeTimer = 0;
   const pending = sharedPhotoFadeResolve;
@@ -640,6 +651,10 @@ function showSharedPhoto(photo, rect, targetRect) {
   sharedPhotoTween?.kill();
   sharedPhotoTween = null;
   if (img.getAttribute('src') !== photo.src) img.src = photo.src;
+  // This is the selected Worker Blob. Never show an undecoded replacement
+  // or hide the corresponding real tile before the image has pixels.
+  const loaded = await img.decode().then(()=>img.naturalWidth>0,()=>false);
+  if (!loaded || generation !== sharedPhotoGeneration || disposed) return false;
   img.classList.toggle('is-mono', Boolean(photo.mono));
   img.style.transition = 'none';
   img.style.display = 'block';
@@ -650,19 +665,21 @@ function showSharedPhoto(photo, rect, targetRect) {
   img.style.opacity = '1';
   sharedPhotoOn = true;
   sharedPhotoFading = false;
+  unlocatedReady.value = false;
   setFocusMarkerHidden(true);
   // 从墙中心格真实位置平滑滑到视口正中；和收束同时开始，不再瞬移。
   if (targetRect) {
     sharedPhotoTween = gsap.to(img, {
       left: targetRect.left,
       top: targetRect.top,
-      duration: 1.1,
-      ease: 'sine.inOut',
+      duration: 1.18,
+      ease: 'power2.inOut',
       overwrite: true,
       onComplete: () => { sharedPhotoTween = null; },
     });
   }
   if (props.active) ensureLoop();
+  return true;
 }
 
 function restoreSharedPhoto() {
@@ -680,6 +697,8 @@ function restoreSharedPhoto() {
 }
 
 function hideSharedPhoto() {
+  sharedPhotoGeneration += 1;
+  markerHandoff = false;
   clearTimeout(sharedPhotoFadeTimer);
   sharedPhotoFadeTimer = 0;
   const pending = sharedPhotoFadeResolve;
@@ -714,32 +733,54 @@ function fadeSharedPhoto(ms = 320) {
 
 /** 每帧把 DOM 照片锁到隐藏的地图节点投影上：位置在变，照片始终是同一张。 */
 function updateSharedPhoto() {
-  if (!sharedPhotoOn || sharedPhotoFading || !camera) return;
+  if (!sharedPhotoOn || sharedPhotoFading || !camera || returningToWall) return;
   // 入场从墙中心格滑到正中的那一段由 GSAP 控制，别被逐帧投影提前打断。
   if (sharedPhotoTween?.isActive()) return;
   const img = sharedPhotoEl.value;
   const place = focusPlace.value;
   const entry = place ? markerById.get(place.id) : null;
   if (!img || !entry) {
-    if (img) img.style.opacity = '0';
+    // No coordinates: keep the selected photograph as a distinct, explicitly
+    // unlocated item rather than assigning it to some unrelated city.
+    const card = unlocatedEl.value?.querySelector('img');
+    if (img && card && card.complete && card.naturalWidth && unlocatedPhoto.value && !unlocatedReady.value && props.active
+        && performance.now() - atlasActivatedAt >= (reduceMotion() ? 0 : 1560)) {
+      const r = card.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      unlocatedReady.value = true;
+      sharedPhotoTween = gsap.to(img, {
+        left: r.left, top: r.top, width: r.width, height: r.height,
+        duration: 0.95, ease: 'power3.inOut', overwrite: true,
+        onComplete: () => { sharedPhotoTween = null; restoreSharedPhoto(); },
+      });
+    }
     return;
   }
   const normal = entry.mesh.position.clone().normalize();
   const facing = normal.dot(camera.position.clone().normalize());
   const rect = cardPhotoRect(entry);
-  const tileAspect = props.entryTileWidth > 0 && props.entryTileHeight > 0
-    ? props.entryTileWidth / props.entryTileHeight
-    : CARD_W / CARD_H;
-  const height = rect.height;
-  const width = height * tileAspect;
-  const cx = rect.left + rect.width / 2;
-  const cy = rect.top + rect.height / 2;
-  img.style.left = `${cx - width / 2}px`;
-  img.style.top = `${cy - height / 2}px`;
-  img.style.width = `${width}px`;
-  img.style.height = `${height}px`;
-  img.style.opacity = facing > 0.12 ? '1' : '0';
-  setFocusMarkerHidden(true);
+  img.style.left = `${rect.left}px`;
+  img.style.top = `${rect.top}px`;
+  img.style.width = `${rect.width}px`;
+  img.style.height = `${rect.height}px`;
+  // During entry the subject is deliberately front-facing and remains
+  // visible. Only after the map is fully present and the identical texture
+  // is GPU-ready do we transfer ownership to its real geographic marker.
+  img.style.opacity = '1';
+  if (entry.mesh.userData.coverReady && props.active
+      && performance.now() - atlasActivatedAt >= (reduceMotion() ? 0 : 2000)) {
+    setFocusMarkerHidden(false);
+    markerHandoff = true;
+  } else {
+    setFocusMarkerHidden(true);
+  }
+}
+
+function openUnlocated() {
+  const photo = unlocatedPhoto.value;
+  const r = unlocatedEl.value?.querySelector('img')?.getBoundingClientRect();
+  if (!photo || !r || !props.active) return;
+  emit('unlocated', { ...photo, rect: { left: r.left, top: r.top, width: r.width, height: r.height } });
 }
 
 function ensureLoop() {
@@ -749,16 +790,57 @@ function ensureLoop() {
 }
 
 function cardPhotoRect(entry) {
-  const point = entry.mesh.position.clone().project(camera);
-  const cx = (point.x * 0.5 + 0.5) * viewport.width;
-  const cy = (-point.y * 0.5 + 0.5) * viewport.height;
-  const cardDist = Math.max(0.02, camera.position.distanceTo(entry.mesh.position));
-  const cardPx = ((CARD_H * entry.mesh.scale.y) / (2 * cardDist * Math.tan((FOV * DEG) / 2))) * viewport.height;
-  const cardW = cardPx * (CARD_W / CARD_H);
-  return { left: cx - cardW / 2, top: cy - cardPx / 2, width: cardW, height: cardPx };
+  // Project the actual four corners, including current marker scale, rather
+  // than estimating width and height from camera distance.
+  entry.mesh.updateMatrixWorld(true);
+  const bounds = canvas.value.getBoundingClientRect();
+  const points=[];
+  for (const x of [-CARD_W/2,CARD_W/2]) for (const y of [-CARD_H/2,CARD_H/2]) {
+    const p=entry.mesh.localToWorld(new THREE.Vector3(x,y,0)).project(camera);
+    points.push({x:bounds.left+(p.x*.5+.5)*bounds.width,y:bounds.top+(-p.y*.5+.5)*bounds.height});
+  }
+  const left=Math.min(...points.map(p=>p.x)),top=Math.min(...points.map(p=>p.y));
+  return {left,top,width:Math.max(...points.map(p=>p.x))-left,height:Math.max(...points.map(p=>p.y))-top};
 }
 
 /** 点击地点照片：先缓慢转正，再推进到照片；镜头停稳后才交给墙的封面飞行。 */
+async function prepareReturnPhoto(photo, rect) {
+  const img=sharedPhotoEl.value;
+  if (!img || !photo?.src || !rect) return false;
+  const generation=++sharedPhotoGeneration;
+  sharedPhotoTween?.kill();
+  sharedPhotoTween=null;
+  if (img.getAttribute('src')!==photo.src) img.src=photo.src;
+  const ready=await img.decode().then(()=>img.naturalWidth>0,()=>false);
+  if (!ready || generation!==sharedPhotoGeneration || disposed) return false;
+  img.classList.toggle('is-mono',Boolean(photo.mono));
+  Object.assign(img.style,{display:'block',transition:'none',left:`${rect.left}px`,top:`${rect.top}px`,
+    width:`${rect.width}px`,height:`${rect.height}px`,opacity:'1'});
+  sharedPhotoOn=true;
+  sharedPhotoFading=false;
+  return true;
+}
+
+function animateReturnPhoto(rect) {
+  const img=sharedPhotoEl.value;
+  if (!sharedPhotoOn || !img || !rect) return Promise.resolve();
+  sharedPhotoTween?.kill();
+  return new Promise(resolve=>{
+    sharedPhotoTween=gsap.to(img,{left:rect.left,top:rect.top,width:rect.width,height:rect.height,
+      duration:reduceMotion()?0:0.82,ease:'power2.inOut',overwrite:true,
+      onComplete:()=>{sharedPhotoTween=null;resolve();},
+      onInterrupt:()=>resolve()
+    });
+  });
+}
+
+function cancelReturn() {
+  returningToWall=false;
+  hideSharedPhoto();
+  for (const entry of markers) entry.mesh.visible=true;
+  ensureLoop();
+}
+
 function beginReturnToWall(place) {
   if (!props.active || returningToWall) return;
   const entry = markerById.get(place.id);
@@ -797,7 +879,7 @@ function beginReturnToWall(place) {
 
   let tl = null;
   tl = gsap.timeline({
-    onComplete: () => {
+    onComplete: async () => {
       state.theta = goal.theta;
       state.phi = goal.phi;
       state.radius = goal.radius;
@@ -810,12 +892,16 @@ function beginReturnToWall(place) {
       }
       const rect = cardPhotoRect(entry);
       if (labelEl.value) labelEl.value.style.opacity = '0';
-      emit('return', { photo, rect, slug: `${photo.person}::${photo.index}` });
-      // 覆盖层先接手同一张照片；延后一帧再藏掉地球上的封面，避免飞行层
-      // 第一帧还没画出图时出现空白闪动。
-      setTimeout(() => {
-        if (returningToWall) entry.mesh.visible = false;
-      }, 220);
+      // Leave the real marker visible until its identical decoded twin
+      // is above the globe. The parent waits for the Worker paint receipt.
+      const ready=await prepareReturnPhoto(photo,rect);
+      if (!props.active || !returningToWall) return;
+      if (!ready) { cancelReturn();return; }
+      // The shared image is decoded and exactly matches the projected marker.
+      // Hide the map source only now; no second visible photo can flash.
+      entry.mesh.visible=false;
+      emit('return',{photo,rect,slug:`${photo.person}::${photo.index}`});
+
     },
   });
   tl.to(goal, {
@@ -853,6 +939,12 @@ function frame(now) {
   updateSharedPhoto();
   updateLabel();
   renderer.render(scene, camera);
+  // The real texture is already drawn this frame; DOM removal is atomic
+  // with the canvas render rather than exposing a placeholder underneath.
+  if (markerHandoff) {
+    markerHandoff=false;
+    restoreSharedPhoto();
+  }
   if (props.active || now < idleUntil) raf = requestAnimationFrame(frame);
 }
 
@@ -967,14 +1059,13 @@ watch(() => props.active, (on) => {
       // 墙收束的前半段先不跑地图 WebGL，避免两个渲染上下文同时抢帧。
       // 地图仍在 1.5s 后才淡入；地球纹理已在 init 预热，这里 1.3s 留 200ms 给首帧。
       clearTimeout(activeStartTimer);
-      activeStartTimer = setTimeout(() => {
-        activeStartTimer = 0;
-        if (!props.active) return;
-        resetView();
-        ensureLoop();
-      }, 1300);
+      activeStartTimer = 0;
+      atlasActivatedAt=performance.now();
+      resetView();
+      ensureLoop();
     });
   } else {
+    unlocatedReady.value = false;
     clearTimeout(activeStartTimer);
     activeStartTimer = 0;
     introTween?.kill();
@@ -1002,7 +1093,7 @@ watch(() => places.value.map((place) => place.id).join('|'), () => {
 
 watch(isDark, applyTheme);
 
-defineExpose({ whenCoverReady, showSharedPhoto, hideSharedPhoto, fadeSharedPhoto });
+defineExpose({ whenCoverReady, showSharedPhoto, hideSharedPhoto, fadeSharedPhoto, animateReturnPhoto, cancelReturn });
 
 onMounted(() => {
   const el = canvas.value;
@@ -1076,6 +1167,19 @@ onBeforeUnmount(() => {
       aria-hidden="true"
     >{{ shownPlace?.label || '' }}</div>
 
+    <button
+      v-if="unlocatedPhoto && active"
+      ref="unlocatedEl"
+      class="ph-atlas__unlocated"
+      :class="{ 'is-ready': unlocatedReady }"
+      type="button"
+      aria-label="Open photograph without recorded location"
+      @click="openUnlocated"
+    >
+      <img :src="unlocatedPhoto.src" :class="{ 'is-mono': unlocatedPhoto.mono }" alt="">
+      <span>Location not recorded</span>
+    </button>
+
     <Teleport to="body">
       <img
         ref="sharedPhotoEl"
@@ -1126,13 +1230,32 @@ onBeforeUnmount(() => {
   visibility: visible;
   pointer-events: auto;
   /* 墙逐张收束 1.5s 后，地图/照片从上方落入原位（坠落） */
-  transition: opacity 0.7s cubic-bezier(0.4, 0, 0.2, 1) 1.5s, visibility 0s linear 0s;
-  animation: ph-map-fall 1.05s cubic-bezier(0.16, 1, 0.3, 1) 1.5s both;
+  transition: opacity 0.95s cubic-bezier(0.42, 0, 0.2, 1) 0.93s, visibility 0s linear 0s;
 }
 
-@keyframes ph-map-fall {
-  from { transform: translate3d(0, -5vh, 0) scale(1.025); }
-  to { transform: translate3d(0, 0, 0) scale(1); }
+.ph-atlas__unlocated {
+  position: absolute;
+  left: clamp(20px, 4vw, 62px);
+  bottom: clamp(20px, 4vh, 48px);
+  width: clamp(88px, 10vw, 136px);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  text-align: left;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .45s ease .65s;
+}
+.ph-atlas__unlocated.is-ready { opacity: 1; pointer-events: auto; }
+.ph-atlas__unlocated img { display: block; width: 100%; aspect-ratio: 0.7616375; object-fit: cover; }
+.ph-atlas__unlocated img.is-mono { filter: grayscale(1); }
+.ph-atlas__unlocated span {
+  display: block;
+  margin-top: 9px;
+  font: 10px/1.4 'JetBrains Mono', ui-monospace, monospace;
+  text-transform: uppercase;
+  letter-spacing: .1em;
 }
 
 .ph-atlas__canvas {

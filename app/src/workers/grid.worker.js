@@ -44,6 +44,7 @@ uniform float uFilterSeed;
 uniform vec2 uFilterTiming;
 uniform float uGather;
 uniform ivec2 uFocusCell;
+uniform bool uFocusMasked;
 out vec2 vUv;
 flat out int vLayer;
 flat out float vFilter;
@@ -71,19 +72,23 @@ void main() {
 
   // 收束：每张照片按自己的顺序延迟，从当前位置汇向屏幕正中并缩小。
   // 0.68 的错峰让它们不是整屏一起缩，而是一张接一张被吸进去。
-  float gatherOrder = fract(place.x * 0.7548776662 + place.y * 0.5698402910 + 0.23);
-  float gDelay = gatherOrder * 0.68;
-  float gT = clamp((uGather - gDelay) / (1.0 - 0.68), 0.0, 1.0);
-  float gEase = gT * gT * (3.0 - 2.0 * gT);
+  // Ordered, direct contraction into a single photograph stack.
+  // The outer rings release first; every card remains axis-aligned and
+  // reaches the exact same center and dimensions. No rotation or orbit.
   vec2 gatherTarget = uViewport * 0.5;
+  vec2 delta = centre - gatherTarget;
+  float radius = clamp(length(delta / max(uViewport, vec2(1.0))) * 1.5, 0.0, 1.0);
+  float delay = 0.26 * (1.0 - radius);
+  float gT = clamp((uGather - delay) / (1.0 - delay), 0.0, 1.0);
+  float gEase = gT * gT * (3.0 - 2.0 * gT);
   bool isFocus = sx == uFocusCell.x && sy == uFocusCell.y;
-  float focusEase = smoothstep(0.0, 0.75, uGather);
-  centre = mix(centre, gatherTarget, isFocus ? focusEase : gEase);
-  float gatherScale = isFocus ? 1.0 : mix(1.0, 0.02, gEase);
-  px = centre + (aCorner - 0.5) * uTile * uZoom * gatherScale;
-  // 中心那张由上方 DOM 照片层接手，着色器里不再画它，避免同一张出现两份。
-  // uGather=0 时仍保留，平常墙的中心格不能消失。
-  vGather = isFocus ? (uGather > 0.001 ? 0.0 : 1.0) : 1.0 - gEase;
+  float amount = isFocus ? smoothstep(0.0, 0.55, uGather) : gEase;
+  centre = mix(centre, gatherTarget, amount);
+  px = centre + (aCorner - 0.5) * uTile * uZoom;
+  // All surrounding cards remain fully opaque until almost entirely
+  // concealed by the matching central photo physically above the stack.
+  vGather = isFocus ? (uFocusMasked ? 0.0 : 1.0 - smoothstep(0.0, 0.08, uGather))
+    : 1.0 - smoothstep(0.96, 1.0, gT);
 
   gl_Position = vec4(px.x / uViewport.x * 2.0 - 1.0, 1.0 - px.y / uViewport.y * 2.0, 0.0, 1.0);
   vUv = aCorner;
@@ -212,7 +217,7 @@ class Renderer {
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
 
     this.gridProgram = makeProgram(gl, VS_GRID, FS_GRID);
-    this.gridUniforms = uniforms(gl, this.gridProgram, ['uViewport', 'uDpr', 'uOrigin', 'uPitch', 'uTile', 'uZoom', 'uSlotsX', 'uOffset', 'uPattern', 'uPatternMap', 'uLayers', 'uAlpha', 'uMono', 'uFirst', 'uFilterMode', 'uFilterTime', 'uFilterSeed', 'uFilterTiming', 'uGather', 'uFocusCell']);
+    this.gridUniforms = uniforms(gl, this.gridProgram, ['uViewport', 'uDpr', 'uOrigin', 'uPitch', 'uTile', 'uZoom', 'uSlotsX', 'uOffset', 'uPattern', 'uPatternMap', 'uLayers', 'uAlpha', 'uMono', 'uFirst', 'uFilterMode', 'uFilterTime', 'uFilterSeed', 'uFilterTiming', 'uGather', 'uFocusCell', 'uFocusMasked']);
     this.gridVao = gl.createVertexArray();
     gl.bindVertexArray(this.gridVao);
     const corner = gl.createBuffer();
@@ -359,9 +364,12 @@ class Renderer {
     gl.uniform1f(u.uGather, o.gather ?? 0);
     const scaledPitchX = o.pitchX * o.zoom;
     const scaledPitchY = o.pitchY * o.zoom;
-    const focusX = Math.max(0, Math.min(o.slotsX - 1, Math.round((o.width * 0.5 - o.originX) / scaledPitchX)));
-    const focusY = Math.max(0, Math.min(o.slotsY - 1, Math.round((o.height * 0.5 - o.originY) / scaledPitchY)));
+    const focusX = o.gatherFocus ? o.gatherFocus.col - o.firstColumn
+      : Math.max(0, Math.min(o.slotsX - 1, Math.round((o.width * 0.5 - o.originX) / scaledPitchX)));
+    const focusY = o.gatherFocus ? o.gatherFocus.row - o.firstRow
+      : Math.max(0, Math.min(o.slotsY - 1, Math.round((o.height * 0.5 - o.originY) / scaledPitchY)));
     gl.uniform2i(u.uFocusCell, focusX, focusY);
+    gl.uniform1i(u.uFocusMasked,o.focusMasked?1:0);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, o.slotsX * o.slotsY);
     gl.disable(gl.BLEND);
     gl.bindVertexArray(null);
@@ -480,6 +488,10 @@ class Engine {
   lerp = LERP_DRAG; dragging = false;
   zoom = 1; targetZoom = 1;
   gather = 0; gatherFrom = 0; gatherStart = 0; gatherDuration = 0;
+  gatherFocus = null;
+  focusPaintRequest = null;
+  focusRevealRequest = null;
+  focusMasked = false;
   filterPhase = null;
   bar = null; barAt = 0; barVelocity = null; barSettle = null;
   snap = null;
@@ -498,9 +510,16 @@ class Engine {
         // 显式 focus（详情退场）必须**每次**重新对中：用户可能在两次进入之间
         // 拖过网格，同一张照片也需要重新回到视口中心，否则退场飞行会落空到邻图上。
         this.focusSlug = msg.slug;
+        this.focusPaintRequest = msg.paintId != null ? {id:msg.paintId,slug:msg.slug} : null;
+        this.focusMasked=msg.paintId!=null;
+        this.focusRevealRequest=null;
         if (msg.slug) this.applyFocus(true);
         else { this.lastFocusedSlug = null; this.focusEntry = null; }
         return;
+      case 'reveal-focus':
+        this.focusMasked=false;
+        this.focusRevealRequest=msg.id;
+        return this.invalidate();
       case 'active':
         this.active = msg.active;
         if (msg.active) this.invalidate();
@@ -527,6 +546,51 @@ class Engine {
           this.invalidate();
         }
         return;
+      case 'pick': {
+        const { pitchX, pitchY, tileW, tileH } = this.layout;
+        const { width, height } = this.viewport;
+        const sx = this.scroll.x, sy = this.scroll.y, zoom = this.zoom;
+        const col = Math.round((msg.x - width / 2 - sx) / (pitchX * zoom));
+        const row = Math.round((msg.y - height / 2 + sy) / (pitchY * zoom));
+        const w = tileW * zoom, h = tileH * zoom;
+        const hit = (c, r) => {
+          if (!this.pattern) return null;
+          const i = mod(r, this.pattern.rows) * this.pattern.columns + mod(c, this.pattern.columns);
+          const cell = this.pattern.cells[i], entry = this.cellEntries[i];
+          if (!cell || !entry?.loaded || !entry.blob || entry.alpha <= 0) return null;
+          const cx = width / 2 + c * pitchX * zoom + sx;
+          const cy = height / 2 + r * pitchY * zoom - sy;
+          return { col:c, row:r, cell, blob:entry.blob, cx, cy,
+            rect:{left:cx-w/2,top:cy-h/2,width:w,height:h} };
+        };
+        let picked = hit(col,row);
+        if (msg.atlas) {
+          // A never-loaded center cannot become the atlas subject. If a
+          // neighboring tile is already visible, carry the closest one instead.
+          if (!picked) {
+            let best = Infinity;
+            const rx = Math.ceil(width / (pitchX * zoom) / 2) + 1;
+            const ry = Math.ceil(height / (pitchY * zoom) / 2) + 1;
+            for (let r = row - ry; r <= row + ry; r++) for (let c = col - rx; c <= col + rx; c++) {
+              const p = hit(c,r);
+              if (!p || p.cx < -w/2 || p.cx > width+w/2 || p.cy < -h/2 || p.cy > height+h/2) continue;
+              const d = Math.hypot(p.cx-width/2,p.cy-height/2);
+              if (d < best) { best=d; picked=p; }
+            }
+          }
+          this.gatherFocus = picked ? {col:picked.col,row:picked.row} : null;
+        } else if (picked && (Math.abs(msg.x-picked.cx)>w/2 || Math.abs(msg.y-picked.cy)>h/2)) {
+          picked=null;
+        }
+        this.snap = null;
+        this.dragging = false;
+        this.scroll.targetX = sx;
+        this.scroll.targetY = sy;
+        this.targetZoom = zoom;
+        this.post({ type:'picked', id:msg.id, atlas:!!msg.atlas, zoom, x:sx,y:sy,
+          cell:picked?.cell || null, blob:picked?.blob || null, rect:picked?.rect || null });
+        return this.invalidate();
+      }
       case 'pointerDown':
         this.snap = null;
         this.scroll.targetX = this.scroll.x;
@@ -556,9 +620,9 @@ class Engine {
       case 'zoom':
         this.targetZoom = Math.max(0.6, Math.min(1.25, Number(msg.zoom) || 1));
         if (msg.immediate) {
-          this.zoom = this.targetZoom;
+          this.setZoom(this.targetZoom);
           this.lastPostedZoom = this.zoom;
-          this.post({ type: 'zoom', zoom: this.zoom });
+          this.post({ type: 'frameState', zoom: this.zoom, x: this.scroll.x, y: this.scroll.y });
         }
         return this.invalidate();
       case 'gather': {
@@ -566,6 +630,7 @@ class Engine {
         if (Number.isFinite(p)) {
           // 归零/直接设值：回墙前复位。
           this.gather = Math.max(0, Math.min(1, p));
+          if (this.gather === 0) this.gatherFocus = null;
           this.gatherStart = 0;
         } else {
           // 收束在 worker 自己的帧循环里跑，主线程只发一次，避免 60 条消息/秒的卡顿。
@@ -882,6 +947,9 @@ class Engine {
       return;
     }
     if (entry.disposed || generation !== this.textureGeneration) { bitmap?.close(); return; }
+    // Preserve the exact compressed bytes underlying the visible GPU layer.
+    // Selected transitions transfer this Blob instead of repeating an HTTP/CORS request.
+    entry.blob = blob;
     this.uploadQueue.push({ entry, image: bitmap });
     this.invalidate();
   }
@@ -950,6 +1018,14 @@ class Engine {
     return true;
   }
 
+  setZoom(next) {
+    // Preserve the photograph at the viewport center while the lattice scales.
+    const ratio = next / Math.max(this.zoom, 0.001);
+    this.scroll.x *= ratio; this.scroll.y *= ratio;
+    this.scroll.targetX *= ratio; this.scroll.targetY *= ratio;
+    this.zoom = next;
+  }
+
   update(now) {
     const renderer = this.renderer;
     if (!renderer || !this.pattern) { this.running = false; return; }
@@ -962,7 +1038,10 @@ class Engine {
       const t = Math.min(1, (now - this.gatherStart) / this.gatherDuration);
       this.gather = this.gatherFrom + (1 - this.gatherFrom) * t;
       this.renderRequested = true;
-      if (t >= 1) this.gatherStart = 0;
+      if (t >= 1) {
+        this.gatherStart = 0;
+        this.post({ type: 'gather-complete' });
+      }
     }
     const requested = this.renderRequested;
     this.renderRequested = false;
@@ -979,12 +1058,8 @@ class Engine {
       s.x += (s.targetX - s.x) * k;
       s.y += (s.targetY - s.y) * k;
     }
-    this.zoom += (this.targetZoom - this.zoom) * k;
-    if (Math.abs(this.targetZoom - this.zoom) < 0.0005) this.zoom = this.targetZoom;
-    if (this.zoom !== this.lastPostedZoom) {
-      this.lastPostedZoom = this.zoom;
-      this.post({ type: 'zoom', zoom: this.zoom });
-    }
+    const nextZoom = this.zoom + (this.targetZoom - this.zoom) * k;
+    this.setZoom(Math.abs(this.targetZoom - nextZoom) < 0.0005 ? this.targetZoom : nextZoom);
     if (Math.abs(s.targetX - s.x) < EPS) s.x = s.targetX;
     if (Math.abs(s.targetY - s.y) < EPS) s.y = s.targetY;
     s.velX = (s.x - prevX) / dt;
@@ -1000,10 +1075,26 @@ class Engine {
     const resized = this.adaptResolution(!moving && !this.dragging, dt * 1000);
     if (!moving && !this.dragging && !this.uploadQueue.length) renderer.finalizeMipmaps();
     const barAnimating = !!this.barVelocity && now - this.barAt < BAR_SETTLE + this.frameMs;
-    if (requested || uploaded || resized || moving || fading || filtering || barAnimating) this.render();
-    if (s.x !== this.lastPostedScroll.x || s.y !== this.lastPostedScroll.y) {
+    if (requested || uploaded || resized || moving || fading || filtering || barAnimating) {
+      this.render();
+      // Atlas return may expose the wall only after this exact centered
+      // source is actually drawn, not merely after receiving a focus message.
+      if (this.focusPaintRequest && this.focusEntry?.loaded && this.gather === 0 && !this.filterPhase) {
+        const {id,slug}=this.focusPaintRequest;
+        this.focusPaintRequest=null;
+        const w=this.layout.tileW*this.zoom,h=this.layout.tileH*this.zoom;
+        this.post({type:'focus-prepared',id,slug,blob:this.focusEntry.blob,
+          rect:{left:(this.viewport.width-w)/2,top:(this.viewport.height-h)/2,width:w,height:h}});
+      }
+      if (this.focusRevealRequest!=null) {
+        this.post({type:'focus-revealed',id:this.focusRevealRequest});
+        this.focusRevealRequest=null;
+      }
+    }
+    if (s.x !== this.lastPostedScroll.x || s.y !== this.lastPostedScroll.y || this.zoom !== this.lastPostedZoom) {
       this.lastPostedScroll = { x: s.x, y: s.y };
-      this.post({ type: 'scroll', x: s.x, y: s.y });
+      this.lastPostedZoom = this.zoom;
+      this.post({ type: 'frameState', x: s.x, y: s.y, zoom: this.zoom });
     }
     if (moving || fading || filtering || this.uploadQueue.length || barAnimating || this.gatherStart) this.frame = raf((t) => this.update(t), this.frameMs);
     else this.running = false;
@@ -1026,6 +1117,8 @@ class Engine {
       pitchX, pitchY, tileW, tileH,
       zoom: this.zoom,
       gather: this.gather,
+      gatherFocus: this.gatherFocus,
+      focusMasked:this.focusMasked,
       firstColumn: firstCol, firstRow,
       filter: this.filterPhase && {
         mode: this.filterPhase.mode,
