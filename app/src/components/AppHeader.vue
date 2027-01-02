@@ -334,7 +334,7 @@ onUnmounted(() => {
               v-for="(row, ri) in curtainRows"
               :key="ri"
               class="nav-curtain__row"
-              :class="{ 'is-pair': row.length > 1 }"
+              :class="{ 'is-pair': row.length > 1, 'is-wide-pair': row.length > 1 && row.some(item => item.label.length > 10) }"
             >
               <router-link
                 v-for="item in row"
@@ -403,3 +403,38 @@ onUnmounted(() => {
     </div>
   </header>
 </template>
+
+<style scoped>
+/* The two-column rows keep their symmetric divider. Size the longer pair
+   against the row's actual available width after the menu padding, not the
+   viewport: its longest unbroken label must fit within half that width. */
+.nav-curtain__row.is-wide-pair {
+  container-type: inline-size;
+}
+.nav-curtain__row.is-pair.is-wide-pair .nav-curtain__label {
+  font-size: clamp(16px, 5.6vw, 2rem);
+  font-size: min(clamp(2rem, 4.4vw, 3.4rem), 7.6cqi);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+/* Every row remains in the scrollable composition on short displays. */
+.nav-curtain__eyebrow,
+.nav-curtain__links,
+.nav-curtain__tools {
+  flex-shrink: 0;
+}
+@media (max-height: 580px) {
+  .nav-curtain__inner {
+    padding-top: 56px;
+    padding-bottom: 16px;
+    justify-content: flex-start;
+  }
+  .nav-curtain__eyebrow { margin-bottom: 12px; }
+  .nav-curtain__links { gap: 4px; }
+  .nav-curtain__link { padding-block: 7px; }
+  .nav-curtain__tools { margin-top: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nav-curtain.is-open .nav-curtain__link { opacity: 1; }
+}
+</style>

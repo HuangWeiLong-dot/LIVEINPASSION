@@ -1,3 +1,4 @@
+import { prepareMediaVariants } from './utils/imageCompress.js';
 // API 客户端：admin 接口走 /api/admin/*
 const BASE = '';
 
@@ -92,10 +93,11 @@ export const taxonomyApi = {
 
 // 上传
 export const uploadApi = {
-  upload: async (file, compressedFile, type) => {
+  upload: async (file, type) => {
+    const prepared = await prepareMediaVariants(file, type);
     const form = new FormData();
-    form.append('file', file);
-    if (compressedFile) form.append('compressed', compressedFile);
+    form.append('file', prepared.master, 'master.webp');
+    form.append('compressed', prepared.preview, prepared.preview.type === 'image/png' ? 'preview.png' : 'preview.jpg');
     form.append('type', type);
     const res = await fetch(`${BASE}/api/admin/uploads`, { method: 'POST', body: form });
     if (res.status === 401 || res.status === 403) {
@@ -106,6 +108,6 @@ export const uploadApi = {
       const err = await res.json().catch(() => ({ error: res.statusText }));
       throw new Error(err.error || `HTTP ${res.status}`);
     }
-    return res.json();
+    return { ...(await res.json()), width: prepared.width, height: prepared.height, sizeBytes: prepared.sizeBytes };
   },
 };

@@ -2,7 +2,7 @@
 
 A personal website and publishing system for photography, writing, and life records.
 
-**Current iteration: 125.1** · 2027-01-02 · Release 125
+**Current iteration: 125.2** · 2027-01-02 · Release 125
 
 [Website](https://liveinpassion.me/) · [Full changelog](docs/CHANGELOG.md) · [Project archive](archive/README.md)
 
@@ -23,13 +23,21 @@ The January 1–2 redesign replaces the public site's previous visual system and
 
 Navigation uses a right-click wheel on desktop and a responsive menu on touch devices. Page entries use local element framing. The first-visit gate reveals the wordmark and offers sound and content-loading preferences. The original user-managed record catalogue is referenced rather than duplicating media into the repository or build. Full loading tracks completed resources and reports failures instead of treating them as successful downloads.
 
+## Media storage
+
+- `media/images/<digest-prefix>/<sha256>.<ext>` stores immutable web images once per exact content digest. The D1 catalog owns album, author, date, and master/preview relationships.
+- Portrait masters use 3200 px and photography masters use 4096 px WebP. JPEG/PNG previews keep the server-side undeveloped-photo blur route compatible. Camera originals remain in the local archive.
+- `life/`, `music/`, and `films/` are separate existing domains. Life raw data is managed by the life logging system, not the image cleanup.
+- The public frontend uses URLs from the API; it must not construct storage keys from album names.
+
 ## Version history
 
 The project uses sequential iteration numbers rather than semantic versioning. Each numbered release and fix has a record in the complete changelog below.
 
 | Iteration | Date | Change |
 | --- | --- | --- |
-| **125.1** | 2027-01-02 | Restore SEO build dependency; no visual changes. |
+| **125.2** | 2027-01-02 | R2 audit, content-addressed media storage, web image upload policy, responsive desk and navigation fixes. |
+| 125.1 | 2027-01-02 | Restore SEO build dependency; no visual changes. |
 | 125 | 2027-01-02 | Public-site redesign, loading, navigation, error handling, and repository cleanup. Release milestone. |
 | 124.9.1 | 2026-12-30 | English labels for CMS album grouping |
 | 124.9 | 2026-12-30 | CMS albums grouped by development and monochrome status |
@@ -117,6 +125,15 @@ Update [CHANGELOG.md](docs/CHANGELOG.md) in the same commit as a numbered change
 `docs: ...`（仅文档）；标题用中文、不加句号，CHANGELOG 条目与提交一一对应。
 
 > 2027-01-02：从旧 README 迁出的 153 条记录完整保留。下方补齐 123.3 至 124.9.1 的 Git 历史记录，并记录125 发布里程碑。日期以实际提交或本地工作完成日期为准。
+
+### update: 125.2 — 2027-01-02
+
+- R2 容量审计：1700 个对象；经 D1、源码引用复核及本地校验备份后清理 90 个历史对象（377 MB）。
+- 图片存储采用 `media/images/<SHA-256 前两位>/<完整 SHA-256>.<ext>`，按内容去重；分类、日期与相册关系由 D1 管理。
+- CMS 上传前生成自拍 3200 px / 摄影 4096 px 的 WebP 主图及 JPEG/PNG 预览，原始源文件不上传、不修改；服务端限制单图大小及格式。前台只使用接口返回的图片地址，不拼接旧目录。
+- 活动历史图片逐一备份、编码与迁移；旧对象待新对象、数据库和前台验证完成后再清理。
+- 首页桌面与响应式场景统一中心锚点、空间投影和自适应缩放，笔记本水平居中，台灯、电脑、唱片机完整显示。
+- 移动端导航适配 CONTINUUM 与 INDIVIDUATION 等长文本的真实容器宽度，避免分栏文字重叠；短屏保留滚动。
 
 #### fix: 125.1 — 2027-01-02
 

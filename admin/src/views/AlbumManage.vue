@@ -1,7 +1,6 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { albumApi, uploadApi } from '../api.js';
-import { compressImage } from '../utils/imageCompress.js';
 import { startPressDrag } from '../utils/pressDrag.js';
 import AdminIcon from '../components/AdminIcon.vue';
 import PhotoLocationEditor from '../components/PhotoLocationEditor.vue';
@@ -317,12 +316,12 @@ async function onFileSelect(e) {
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
     try {
-      const compressed = await compressImage(file);
-      const result = await uploadApi.upload(file, compressed, uploadType(album));
+      const result = await uploadApi.upload(file, uploadType(album));
       photoRecords.push({
         fileName: defaultPhotoName(album, file, photoRecords),
         originalKey: result.original.key,
         compressedKey: result.compressed ? result.compressed.key : null,
+        width: result.width, height: result.height, sizeBytes: result.sizeBytes,
         sortOrder: photos.value.length + photoRecords.length,
       });
       uploadSuccess.value++;
@@ -557,7 +556,7 @@ onMounted(loadAlbums);
             </span>
           </div>
           <div class="album-toolbar-actions">
-            <label class="btn btn-primary" :class="{ 'is-uploading': uploading }">
+            <label class="btn btn-primary" :class="{ 'is-uploading': uploading }" title="Uploads optimized web copies (3200px portraits, 4096px photography). Keep source files locally.">
               {{ uploading ? `Uploading ${uploadProgress}/${uploadTotal}` : 'Upload Photos' }}
               <input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden @change="onFileSelect" :disabled="uploading" />
             </label>

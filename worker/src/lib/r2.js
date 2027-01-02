@@ -1,14 +1,5 @@
-// R2 封装层：原图与压缩图双结构
-// key 约定：
-//   新文件: {type}/{yyyyMM}/{hash前8位}.{ext}，压缩图放 {type}/{yyyyMM}/_compressed/{hash前8位}.{ext}
-//   旧文件保持原名不动
-
-// 图片对外地址。走**本 worker** 的 /img/*（见 src/index.js 里那条路由）：
-//   · 它显式带 `Access-Control-Allow-Origin: *` —— 前台要把封面画进 canvas 当 WebGL
-//     贴图，跨域像素会被污染、上传显存直接抛 SecurityError。CDN 那边能不能稳定回
-//     ACAO 不由我们说了算（实测时好时坏），worker 自己发就没有这个不确定性。
-//   · 它从 R2 读 + 走边缘缓存（Cache API），所以也不比 CDN 慢。
-// 想退回 CDN 只改这一行即可（旧 key 一直都还在桶里，没删）。
+// R2 image storage: content-addressed, independent of album/category/date.
+// D1 stores logical roles and returns concrete URLs to clients.
 const CDN_BASE = 'https://cms.liveinpassion.me/img';
 
 // 计算内容 hash 前 8 位用于生成不可变文件名
@@ -16,7 +7,7 @@ async function contentHash(arrayBuffer) {
   const digest = await crypto.subtle.digest('SHA-256', arrayBuffer);
   const bytes = new Uint8Array(digest);
   let hex = '';
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < bytes.length; i++) {
     hex += bytes[i].toString(16).padStart(2, '0');
   }
   return hex;
@@ -37,6 +28,24 @@ function detectImageType(uint8) {
   return null;
 }
 
+// Read the canvas dimensions from the WebP header, without decoding the image.
+export function webpDimensions(bytes) {
+  if (detectImageType(bytes) !== 'image/webp' || bytes.length < 25) return null;
+  const kind = String.fromCharCode(...bytes.slice(12, 16));
+  if (kind === 'VP8X' && bytes.length >= 30) {
+    const u24 = i => bytes[i] | (bytes[i+1] << 8) | (bytes[i+2] << 16);
+    return [u24(24) + 1, u24(27) + 1];
+  }
+  if (kind === 'VP8 ' && bytes.length >= 30 && bytes[23] === 0x9d && bytes[24] === 1 && bytes[25] === 0x2a) {
+    return [(bytes[26] | bytes[27] << 8) & 0x3fff, (bytes[28] | bytes[29] << 8) & 0x3fff];
+  }
+  if (kind === 'VP8L' && bytes[20] === 0x2f) {
+    const bits = (bytes[21] | bytes[22] << 8 | bytes[23] << 16 | bytes[24] << 24) >>> 0;
+    return [(bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1];
+  }
+  return null;
+}
+
 const EXT_MAP = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 
 /**
@@ -47,24 +56,16 @@ const EXT_MAP = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' 
  * @param {string} variant - 'original' | 'compressed'
  * @returns {{ key: string, url: string }}
  */
-export async function uploadImage(bucket, data, type, variant = 'original') {
+export async function uploadImage(bucket, data, _type, _variant = 'original') {
   const uint8 = new Uint8Array(data);
   const mimeType = detectImageType(uint8);
   if (!mimeType) throw new Error('Unsupported image type (only jpg/png/webp)');
 
   const hash = await contentHash(data);
   const ext = EXT_MAP[mimeType];
-  const now = new Date();
-  const yyyyMM = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`;
+  // Full SHA-256 makes identical bytes share one physical object across all albums.
+  const key = `media/images/${hash.slice(0, 2)}/${hash}.${ext}`;
 
-  let key;
-  if (variant === 'compressed') {
-    key = `${type}/${yyyyMM}/_compressed/${hash}.${ext}`;
-  } else {
-    key = `${type}/${yyyyMM}/${hash}.${ext}`;
-  }
-
-  // 检查是否已存在（内容 hash 命名，存在即跳过）
   const existing = await bucket.head(key);
   if (!existing) {
     await bucket.put(key, data, {

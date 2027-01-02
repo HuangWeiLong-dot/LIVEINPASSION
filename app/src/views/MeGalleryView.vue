@@ -4,7 +4,6 @@ import { useRouter } from 'vue-router';
 import { Quaternion, Vector3 } from 'three';
 import { gsap } from 'gsap';
 import { createGalleryColorReveal } from '../utils/galleryColorReveal.js';
-import { CDN_BASE } from '../data/cdn.js';
 import { mePhotoByName } from '../data/mePhotos.js';
 import { extractDateFromFilename, useMeGallery } from '../composables/useMeGallery.js';
 import { clearBlockCursorHot, setBlockCursorHot } from '../composables/useBlockCursor.js';
@@ -27,11 +26,9 @@ const hover = ref(null);
 const mobile = ref(false);
 const perSet = computed(() => mobile.value ? 12 : 20);
 const photos = computed(() => photosOfMonth(activeMonth.value).map(filename => {
-  const urls = mePhotoByName(filename) || {};
-  return { filename, date: extractDateFromFilename(filename),
-    thumb: urls.src || CDN_BASE + '/Me/compressed_me/' + filename,
-    full: urls.fullSrc || CDN_BASE + '/Me/' + filename };
-}));
+  const urls = mePhotoByName(filename);
+  return urls?.src ? { filename, date: extractDateFromFilename(filename), thumb: urls.src, full: urls.fullSrc } : null;
+}).filter(Boolean));
 const setCount = computed(() => Math.max(1, Math.ceil(photos.value.length / perSet.value)));
 const visiblePhotos = computed(() => photos.value.slice(set.value * perSet.value, (set.value + 1) * perSet.value));
 // Spatial gallery: golden-angle sphere, camera-facing image planes, and

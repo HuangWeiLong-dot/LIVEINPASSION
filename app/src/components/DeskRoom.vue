@@ -291,14 +291,14 @@ img { display: block; width: 100%; max-width: none; user-select: none; }
   --deck-x: 46%;
   --lamp-center: calc(48.91% + var(--lamp-x));
   --laptop-x: 34.522%;
-  position: absolute; left: 50%; top: 92%; --plate-width: min(79vw, 116svh); width: var(--plate-width);
+  position: absolute; left: 50%; --plate-top: 92%; top: var(--plate-top); --plate-width: min(74vw, 116svh); width: var(--plate-width);
   aspect-ratio: 2688/1520; transform: translate(-76.835%, -70.96%);
 }
-.intro .plate { --plate-width: min(79vw, 104svh); }
+.intro .plate { --plate-width: min(74vw, 104svh); }
 .physical-objects{z-index:1;pointer-events:none;}
 .controls-plate{z-index:2;}
 /* Native layout size follows the same optical projection as the WebGL desk. No scaled raster text layer. */
-.screen-layer{z-index:3;pointer-events:none;visibility:var(--desk-visible);left:calc(50% + var(--desk-x,0px));top:calc(50% + 42% * var(--desk-scale,1) + var(--desk-y,0px));width:calc(var(--plate-width) * var(--desk-scale,1));}
+.screen-layer{z-index:3;pointer-events:none;visibility:var(--desk-visible);left:calc(50% + var(--desk-x,0px));top:calc(50% + (var(--plate-top) - 50%) * var(--desk-scale,1) + var(--desk-y,0px));width:calc(var(--plate-width) * var(--desk-scale,1));}
 .screen,.screen-anchor {
   position: absolute; left: calc(29.581% + var(--laptop-x)); top: 25.714%;
   width: 25.465%; height: 26.128%;
@@ -410,8 +410,7 @@ button {
 .volume-dial:focus-visible,.tonearm-hit:focus-visible,.deck:focus-visible,.lamp-pull:focus-visible { outline:1px solid currentColor; }
 @media (max-aspect-ratio: 1/1) {
   .plate, .intro .plate {
-    width: min(86vw, 90svh); top: 84%; left: 46%;
-    --lamp-x: -13%; --deck-x: 43%;
+    --plate-width: min(72vw, 90svh); --plate-top: 84%;
   }
 }
 @media (prefers-reduced-motion: reduce) {

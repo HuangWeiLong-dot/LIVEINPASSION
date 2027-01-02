@@ -5,7 +5,6 @@ import { MdEditor, MdPreview, config } from 'md-editor-v3';
 import 'md-editor-v3/lib/style.css';
 import { EditorView } from '@codemirror/view';
 import { blogApi, poeticApi, uploadApi } from '../api.js';
-import { compressImage } from '../utils/imageCompress.js';
 import { startPressDrag } from '../utils/pressDrag.js';
 import { lintMarkdown } from '../utils/mdLint.js';
 import { isDark } from '../theme.js';
@@ -550,8 +549,7 @@ async function onCoverUpload(e) {
   uploading.value = true;
   error.value = '';
   try {
-    const compressed = await compressImage(file);
-    const result = await uploadApi.upload(file, compressed, 'blog');
+    const result = await uploadApi.upload(file, 'blog');
     form.value.coverKey = result.compressed ? result.compressed.key : result.original.key;
     form.value.coverFullKey = result.original.key;
     coverPreview.value = result.compressed ? result.compressed.url : result.original.url;
@@ -609,8 +607,7 @@ async function save(status) {
     let i = 0;
     for (const [blobUrl, file] of entries) {
       imgProgress.value = `Uploading image ${i + 1}/${entries.length}…`;
-      const compressed = await compressImage(file);
-      const result = await uploadApi.upload(file, compressed, 'blog');
+      const result = await uploadApi.upload(file, 'blog');
       // 正文插入压缩版（1920px，正文栏宽下足够清晰），原图只留 R2 存档；
       // 压缩失败时回退原图
       const url = result.compressed?.url || result.original.url;
@@ -1353,7 +1350,7 @@ onUnmounted(() => {
               <span v-else class="cover-empty">No cover selected</span>
             </div>
             <div class="cover-actions">
-              <label class="btn btn-secondary cover-btn" :class="{ 'is-uploading': uploading }">
+              <label class="btn btn-secondary cover-btn" :class="{ 'is-uploading': uploading }" title="Uploads an optimized web copy. Keep the original locally.">
                 {{ uploading ? 'Uploading ———' : 'Select Image' }}
                 <input type="file" accept="image/*" hidden @change="onCoverUpload" :disabled="uploading" />
               </label>
