@@ -36,6 +36,7 @@ const eased = (p, start, duration, name) => gsap.parseEase(name)(clamp((p - star
 const config = { radius: 5.4, centerDepth: 2.2, columns: 20, rows: 9,
   rowGap: 2.2, width: .9, height: .675, rise: 5.6, tilt: -.3 };
 const tau = Math.PI * 2;
+const FOLD_END = .46, DOCK_START = .13, DOCK_DURATION = .28;
 const pointer = new THREE.Vector2();
 const pointerSmooth = new THREE.Vector2();
 const raycaster = new THREE.Raycaster();
@@ -298,9 +299,14 @@ function updatePointer(event) {
   }
   dragLastX=event.clientX;dragLastY=event.clientY;dragLastTime=event.timeStamp;
 }
+function galleryReady(){
+  // The first fullscreen fragment is the scroll-driven introduction, not a
+  // reading card. Both the requested and rendered positions must be docked.
+  return Math.min(current,target)>=Math.max(FOLD_END,DOCK_START+DOCK_DURATION);
+}
 function beginDrag(event){
   if(focus&&event.pointerType==='touch'){focus.readStart=event.clientY;return;}
-  if(focus||menuOpen()||Math.max(current,target)<.36||event.pointerType==='touch'||event.button!==0)return;
+  if(focus||menuOpen()||!galleryReady()||event.pointerType==='touch'||event.button!==0)return;
   dragging=true;moved=false;dragDistance=0;suppressClick=false;dragPointer=event.pointerId;
   dragLastX=event.clientX;dragLastY=event.clientY;dragLastTime=event.timeStamp;
   velocityYaw=velocityY=0;
@@ -318,7 +324,7 @@ function endDrag(event){
 function leavePointer(){if(dragging)return;pointerInside=false;pointer.set(0,0);}
 function pickMesh() {
   if(!camera||!pointerInside)return null;
-  if(current<.06&&!focus)return hero;
+  if(!focus&&!galleryReady())return null;
   raycaster.setFromCamera(pointer,camera);
   return raycaster.intersectObjects([hero,...pieces.map(p=>p.mesh)],false)[0]?.object||null;
 }
@@ -334,7 +340,7 @@ function clickScene(event){
   if(mesh)enterFocus(mesh);
 }
 function keyboardOpen(){
-  if(!scene||focus)return;
+  if(!scene||focus||!galleryReady()||menuOpen())return;
   pointer.set(0,0);pointerInside=true;
   const mesh=pickMesh();if(mesh)enterFocus(mesh);
 }
@@ -359,7 +365,7 @@ function renderReading(f){
 }
 
 function enterFocus(mesh){
-  if(focus||!mesh)return;
+  if(focus||!mesh||!galleryReady()||menuOpen())return;
   finishRingTextures();ring.visible=true;renderDirty=true;
   scene.updateMatrixWorld(true);
   camera.updateMatrixWorld(true);
@@ -370,12 +376,11 @@ function enterFocus(mesh){
   if(normal.dot(camera.position.clone().sub(center))<0)normal.negate();
   const halfFov=Math.tan(THREE.MathUtils.degToRad(camera.fov/2));
   const fit=Math.max(dimensions.y/(2*halfFov),dimensions.x/(2*halfFov*camera.aspect))*1.12;
-  const initialHero=mesh===hero&&current<.06;
-  const distance=initialHero?camera.position.distanceTo(center)*.92:fit;
+  const distance=fit;
   const dest=center.clone().addScaledVector(normal,distance);
   const look=camera.clone();look.position.copy(dest);look.lookAt(center);
   const texture=newReadingTexture(mesh);
-  focus={mesh,texture,initialHero,from:camera.position.clone(),fromQ:camera.quaternion.clone(),
+  focus={mesh,texture,from:camera.position.clone(),fromQ:camera.quaternion.clone(),
     to:dest,toQ:look.quaternion.clone(),originalTexture:mesh.material.uniforms.literaryTexture.value,
     originalCrop:mesh.material.uniforms.crop.value.clone(),
     originalDepth:mesh.material.depthTest,originalOrder:mesh.renderOrder,phase:'enter',t:0,
@@ -445,8 +450,8 @@ function updateFocus(dt){
 }
 
 function updateScene(p,dt,time) {
-  const fold=eased(p,0,.46,'power2.inOut');
-  const dock=eased(p,.13,.28,'power1.inOut');
+  const fold=eased(p,0,FOLD_END,'power2.inOut');
+  const dock=eased(p,DOCK_START,DOCK_DURATION,'power1.inOut');
   const tilt=eased(p,0,1,'power2.in');
   const spin=p;
   if(!dragging){yawTarget+=velocityYaw*dt;yTarget+=velocityY*dt;velocityYaw*=Math.exp(-dt*4.3);velocityY*=Math.exp(-dt*4.3);}
@@ -511,7 +516,8 @@ function tick(time){
       stage.value.dataset.focusId=focus?String(fragments[focus.mesh.userData.index].id):'';
       stage.value.dataset.camera=camera.position.toArray().map(n=>n.toFixed(3)).join(',');
       stage.value.dataset.readOffset=focus?focus.offset.toFixed(2):'';
-      stage.value.dataset.dragReady=String(Math.max(current,target)>=.36);
+      stage.value.dataset.dragReady=String(galleryReady());
+      stage.value.dataset.readReady=String(galleryReady());
       stage.value.dataset.readLayout=focus?JSON.stringify(layouts.get(focus.mesh.userData.index)):'';
     }
     renderer.render(scene,camera);renderDirty=false;

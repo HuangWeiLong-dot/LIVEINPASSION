@@ -2,7 +2,7 @@
 
 A personal website and publishing system for photography, writing, and life records.
 
-**Current iteration: 125.6** · 2027-01-02 · Release 125
+**Current iteration: 125.7** · 2027-01-02 · Release 125
 
 [Website](https://liveinpassion.me/) · [Full changelog](docs/CHANGELOG.md) · [Project archive](archive/README.md)
 
@@ -36,7 +36,8 @@ The project uses sequential iteration numbers rather than semantic versioning. E
 
 | Iteration | Date | Change |
 | --- | --- | --- |
-| **125.6** | 2027-01-02 | Route-module recovery, priority Echoes cover loading and bounded aperture waits. |
+| **125.7** | 2027-01-02 | Reverie scroll-only entry, playback restoration, stable mobile hardware rendering and foreground identity typography. |
+| 125.6 | 2027-01-02 | Route-module recovery, priority Echoes cover loading and bounded aperture waits. |
 | 125.5 | 2027-01-02 | Asset-ready local transitions, responsive desk focus, balanced Continuum matrix and hierarchical particle growth. |
 | 125.4 | 2027-01-02 | Seamless Likeness detail zoom, spatial theme transition and 79 new portraits. |
 | 125.3 | 2027-01-02 | Migrate existing media, update D1 and content snapshots, repair project destinations. |
@@ -129,6 +130,13 @@ Update [CHANGELOG.md](docs/CHANGELOG.md) in the same commit as a numbered change
 `docs: ...`（仅文档）；标题用中文、不加句号，CHANGELOG 条目与提交一一对应。
 
 > 2027-01-02：从旧 README 迁出的 153 条记录完整保留。下方补齐 123.3 至 124.9.1 的 Git 历史记录，并记录125 发布里程碑。日期以实际提交或本地工作完成日期为准。
+
+#### fix: 125.7 — 2027-01-02
+
+- Reverie: keep the opening oversized fragment scroll-only until both the painted and requested positions have completely folded and docked into the gallery. Enable reading and dragging only at the settled gallery geometry; preserve the original scroll and camera animation.
+- Music player: preserve the current track, exact playback position, volume, mute and playing/paused intent across document refreshes in the same tab. Restore the position when metadata is available and resume automatically when the browser permits it; if blocked, resume on the first permitted interaction. A paused or silent session remains paused, including after a route recovery.
+- Threshold: retain the rendered WebGL buffer, tighten camera depth clipping around the real objects without changing their perspective, and redraw only the turntable crop during record rotation. Restore the scene after context recovery. Allocate a higher-density drawing buffer once before the workstation close-up and restore the ordinary buffer after the return; keep the existing screen/body projection and bound mobile memory usage.
+- Individuation: composite the transparent foreground identity particles above the central portrait, with background typography behind it. Preserve typography, parallax, layout and typing behavior across themes and viewport sizes.
 
 #### fix: 125.6 — 2027-01-02
 

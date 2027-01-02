@@ -15,6 +15,13 @@
 
 > 2027-01-02：从旧 README 迁出的 153 条记录完整保留。下方补齐 123.3 至 124.9.1 的 Git 历史记录，并记录125 发布里程碑。日期以实际提交或本地工作完成日期为准。
 
+#### fix: 125.7 — 2027-01-02
+
+- Reverie: keep the opening oversized fragment scroll-only until both the painted and requested positions have completely folded and docked into the gallery. Enable reading and dragging only at the settled gallery geometry; preserve the original scroll and camera animation.
+- Music player: preserve the current track, exact playback position, volume, mute and playing/paused intent across document refreshes in the same tab. Restore the position when metadata is available and resume automatically when the browser permits it; if blocked, resume on the first permitted interaction. A paused or silent session remains paused, including after a route recovery.
+- Threshold: retain the rendered WebGL buffer, tighten camera depth clipping around the real objects without changing their perspective, and redraw only the turntable crop during record rotation. Restore the scene after context recovery. Allocate a higher-density drawing buffer once before the workstation close-up and restore the ordinary buffer after the return; keep the existing screen/body projection and bound mobile memory usage.
+- Individuation: composite the transparent foreground identity particles above the central portrait, with background typography behind it. Preserve typography, parallax, layout and typing behavior across themes and viewport sizes.
+
 #### fix: 125.6 — 2027-01-02
 
 - Navigation: share in-flight route-module requests between preloading and Vue Router, bound module loading to 15 seconds, and recover a failed or obsolete module with one fresh document request to the intended destination. Persistent failures expose a retry entry without a reload loop; progress no longer claims completion when routing fails.

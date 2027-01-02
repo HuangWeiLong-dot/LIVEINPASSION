@@ -190,7 +190,7 @@ watch(isPlaying, playing => { if (playing) started.value = true; });
     <!-- Composite each exposure on its own opaque ground before blending. -->
     <div class="props" :class="{ playing: isPlaying, loaded: started }">
       <div class="plate physical-objects" aria-hidden="true">
-        <DeskHardware3D :dark="isDark" :playing="isPlaying" :focused="workspaceActive" :pull="pullAmount" :pull-side="pullSide" :pulling="pulling" :volume="volume"
+        <DeskHardware3D :dark="isDark" :playing="isPlaying" :focused="workspaceActive" :focus-settled="workspaceReady" :pull="pullAmount" :pull-side="pullSide" :pulling="pulling" :volume="volume"
           @layout="hardwareLayout=$event" @ready="hardwareReady=$event" />
       </div>
       <div class="plate controls-plate" :class="{'hardware-ready':hardwareReady && hardwareLayout}" :inert="!hardwareReady || !hardwareLayout">

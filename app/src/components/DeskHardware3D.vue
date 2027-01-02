@@ -12,7 +12,7 @@ import plasticNormalUrl from '../assets/studio/materials/plastic-normal.webp';
 import plasticRoughUrl from '../assets/studio/materials/plastic-rough.webp';
 
 
-const props=defineProps({dark:Boolean,playing:Boolean,focused:Boolean,pull:{type:Number,default:0},pullSide:{type:Number,default:0},pulling:Boolean,volume:{type:Number,default:.3}});
+const props=defineProps({dark:Boolean,playing:Boolean,focused:Boolean,focusSettled:Boolean,pull:{type:Number,default:0},pullSide:{type:Number,default:0},pulling:Boolean,volume:{type:Number,default:.3}});
 const emit=defineEmits(['layout','ready']);
 const canvas=ref(null),ready=ref(false);
 // Reference-calibrated, parallel-axis perspective cameras and shared lighting.
@@ -33,7 +33,7 @@ let renderer,scene,cameras,env,observer,raf=0,last=0,lastPaint=0,active=true,dis
 let shade,shadeInner,shadeRim,bulb,ambient,key,fill,rim,irradiance,rotor,arm,cordGroup,cordStem,cordEnd,volumeDial,volumeKnob;
 let cordAmount=0,cordSide=0,cordVelocity=0,cordSideVelocity=0;
 const cordAnchor=new T.Vector3(.23,.957,.28),cordRest=new T.Vector3(.23,.565,.28),cordAxis=new T.Vector3(0,1,0);
-let maps={};
+let maps={},screenLayout=null,deckLayout=null,contextUnavailable=false,deckOffscreen=false,fullDirty=true,deckDirty=false;
 const animatedKeys=new Map(),keyMatrix=new T.Matrix4();
 const observedKeyCodes=new Set(['Enter','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Escape']);
 let lightAmount=props.dark?1:0,armAmount=props.playing?1:0,lightTween=null,armTween=null;
@@ -415,6 +415,19 @@ function makeCamera(v,target,elevation,distance,span,layer){
   cam.position.copy(opticalTarget).add(new T.Vector3(0,Math.sin(angle)*distance,Math.cos(angle)*distance));
   cam.lookAt(opticalTarget);cam.layers.set(layer);cam.updateMatrixWorld();cam.userData.viewport=v;return cam;
 }
+function tightenCameraDepth(cam,object){
+  const box=new T.Box3().setFromObject(object),p=new T.Vector3();
+  let nearest=Infinity,farthest=0;
+  cam.updateMatrixWorld();
+  for(const x of [box.min.x,box.max.x])for(const y of [box.min.y,box.max.y])for(const z of [box.min.z,box.max.z]){
+    const depth=-p.set(x,y,z).applyMatrix4(cam.matrixWorldInverse).z;
+    nearest=Math.min(nearest,depth);farthest=Math.max(farthest,depth);
+  }
+  // Leave room for the rotating tonearm, depressed keys and pulled cord.
+  // At desk distances a huge 0.05–12m frustum quantizes the thin surfaces
+  // together on mobile depth buffers. Tighten only depth, never perspective.
+  if(Number.isFinite(nearest)&&farthest>0){cam.near=Math.max(.05,nearest-.18);cam.far=Math.max(cam.near+.12,farthest+.18);cam.updateProjectionMatrix();}
+}
 function calibrateDeckAxis(cam,deck){
   // Keep all vertical/front edges parallel: translate the optical axis, not
   // the model or viewing direction. Shift the sensor to preserve framing.
@@ -488,26 +501,33 @@ function layout(lamp,laptop,deck){
     canvas.value.dataset.deckLeftSpread=((-front[0][0]+back[0][0])/width).toFixed(5);
     canvas.value.dataset.deckRightSpread=((front[1][0]-back[1][0])/width).toFixed(5);
   }
-  emit('layout',{screen:rectFromPoints(p,cameras.laptop,0,true),keyboard:k,deck:deckHit,arm:merge(rest,play),lamp:lampHit,pull:pullHit,volume:volumeHit,focalLamp:silhouetteBounds(lamp,cameras.lamp),focalDeck:merge(deckRest,deckPlay)});
+  screenLayout=rectFromPoints(p,cameras.laptop,0,true);deckLayout=merge(deckRest,deckPlay);
+  emit('layout',{screen:screenLayout,keyboard:k,deck:deckHit,arm:merge(rest,play),lamp:lampHit,pull:pullHit,volume:volumeHit,focalLamp:silhouetteBounds(lamp,cameras.lamp),focalDeck:deckLayout});
 }
 function updateLights(d){
   ambient.intensity=.42-.26*d;key.intensity=1.65-1.17*d;fill.intensity=.40-.28*d;rim.intensity=.30-.16*d;
   scene.environmentIntensity=.72-.52*d;bulb.intensity=.085*d;
   shade.emissiveIntensity=.58*d;shadeInner.emissiveIntensity=.37*d;shadeRim.emissiveIntensity=.12*d;irradiance.uniforms.power.value=d;
 }
-function draw(){
-  if(!renderer||!active||disposed||!cameras)return;
-  const el=canvas.value;if(!el?.clientWidth||!el?.clientHeight)return;
-  const w=el.clientWidth,h=el.clientHeight;
-  renderer.setScissorTest(false);renderer.setViewport(0,0,w,h);renderer.clear();
+function draw(only=null){
+  if(!renderer||!active||disposed||contextUnavailable||!cameras)return;
+  const el=canvas.value;if(!el||!bufferWidth||!bufferHeight)return;
+  // Use the dimensions of the actual allocated buffer, not a new CSS layout
+  // measurement that may precede the ResizeObserver during an orientation change.
+  const w=bufferWidth,h=bufferHeight;
+  if(!only){renderer.setScissorTest(false);renderer.setViewport(0,0,w,h);renderer.clear();}
   renderer.setScissorTest(true);
   // Calibrated perspective crops reproduce the original photo composition;
   // each object uses its actual lens geometry rather than a flat billboard.
-  for(const cam of Object.values(cameras)){
+  for(const [name,cam] of Object.entries(cameras)){
+    if(only&&!only.has(name))continue;
     const v=cam.userData.viewport;
     const x=(v.x-view.x)/view.w*w,y=(view.y+view.h-v.y-v.h)/view.h*h;
     const vw=v.w/view.w*w,vh=v.h/view.h*h;
     renderer.setViewport(x,y,vw,vh);renderer.setScissor(x,y,vw,vh);
+    // With a retained buffer, a spinning record updates only its own crop.
+    // Do not clear/redraw the otherwise stationary laptop on every spin frame.
+    if(only)renderer.clear();
     renderer.render(scene,cam);
   }
   renderer.setScissorTest(false);
@@ -517,29 +537,78 @@ function draw(){
     ready.value=true;emit('ready',true);
   }
 }
+function refreshDeckVisibility(){
+  deckOffscreen=false;
+  if(!props.focused||!deckLayout||!canvas.value)return;
+  const r=canvas.value.getBoundingClientRect();
+  const x=r.left+(deckLayout.x-view.x)/view.w*r.width,y=r.top+(deckLayout.y-view.y)/view.h*r.height;
+  const right=x+deckLayout.w/view.w*r.width,bottom=y+deckLayout.h/view.h*r.height;
+  deckOffscreen=right<0||bottom<0||x>innerWidth||y>innerHeight;
+}
+function spinning(){return props.playing&&!reduced()&&!deckOffscreen;}
 function tick(now){
-  raf=0;if(!active||disposed||!renderer||!cameras)return;
+  raf=0;if(!active||disposed||contextUnavailable||!renderer||!cameras)return;
+  const lightChanged=!!lightTween,armChanged=!!armTween;
   if(lightTween){const t=clamp((now-lightTween.start)/1500);lightAmount=lightTween.from+(lightTween.to-lightTween.from)*smooth(t);if(t===1)lightTween=null;}
   if(armTween){const t=clamp((now-armTween.start)/700);armAmount=armTween.from+(armTween.to-armTween.from)*smooth(t);if(t===1)armTween=null;}
   updateVolumePose();
   const dt=last?Math.min(.025,(now-last)/1000):1/60;
+  const oldCord=cordAmount,oldSide=cordSide;
   const cordMoving=advanceCord(dt),keysMoving=advanceKeyboard(now,dt);
+  const cordChanged=oldCord!==cordAmount||oldSide!==cordSide;
   updateLights(lightAmount);arm.rotation.y=ARM_SWING*armAmount;arm.position.y=ARM_HEIGHT+.004*Math.sin(Math.PI*armAmount);
-  if(props.playing&&!reduced()&&last)rotor.rotation.y-=Math.min(.067,(now-last)/1000)*Math.PI*2/1.8;
+  if(props.focused&&!props.focusSettled)refreshDeckVisibility();
+  else if(!props.focused)deckOffscreen=false;
+  if(spinning()&&last)rotor.rotation.y-=Math.min(.067,(now-last)/1000)*Math.PI*2/1.8;
   last=now;
-  if(lightTween||armTween||cordMoving||keysMoving||now-lastPaint>=30||!props.playing){draw();lastPaint=now;}
-  if(lightTween||armTween||cordMoving||keysMoving||props.playing&&!reduced())raf=requestAnimationFrame(tick);else last=0;
+  if(fullDirty||lightChanged||cordChanged){draw();fullDirty=false;deckDirty=false;lastPaint=now;}
+  else{
+    const changed=new Set();
+    if(keysMoving)changed.add('laptop');
+    if(deckDirty||armChanged||spinning()&&now-lastPaint>=30){changed.add('deck');deckDirty=false;lastPaint=now;}
+    if(changed.size)draw(changed);
+  }
+  const monitorDeck=props.playing&&!reduced()&&props.focused&&!props.focusSettled;
+  if(lightTween||armTween||cordMoving||keysMoving||spinning()||monitorDeck)raf=requestAnimationFrame(tick);else last=0;
 }
-function schedule(){if(!raf&&active&&!disposed&&renderer&&cameras){last=0;lastPaint=0;raf=requestAnimationFrame(tick);}}
+function schedule(full=true){
+  if(full!==false)fullDirty=true;
+  if(!raf&&active&&!disposed&&!contextUnavailable&&renderer&&cameras){last=0;lastPaint=0;raf=requestAnimationFrame(tick);}
+}
 watch(()=>props.dark,v=>{if(!renderer)return;lightTween=reduced()?null:{from:lightAmount,to:v?1:0,start:performance.now()};if(reduced())lightAmount=v?1:0;schedule();});
-watch(()=>props.playing,v=>{if(!renderer)return;armTween=reduced()?null:{from:armAmount,to:v?1:0,start:performance.now()};if(reduced())armAmount=v?1:0;schedule();});
-watch(()=>[props.pull,props.pullSide,props.pulling],schedule);
-watch(()=>props.volume,schedule);
+watch(()=>props.playing,v=>{if(!renderer)return;armTween=reduced()?null:{from:armAmount,to:v?1:0,start:performance.now()};if(reduced())armAmount=v?1:0;deckDirty=true;schedule(false);});
+watch(()=>[props.pull,props.pullSide,props.pulling],()=>schedule());
+watch(()=>props.volume,()=>{deckDirty=true;schedule(false);});
+watch(()=>props.focused,()=>{resize();schedule(false);});
+watch(()=>props.focusSettled,()=>{refreshDeckVisibility();schedule(false);});
 let resize=()=>{},bufferWidth=0,bufferHeight=0,bufferDpr=0,bufferAllocations=0;
+function contextLost(event){event.preventDefault();contextUnavailable=true;cancelAnimationFrame(raf);raf=0;ready.value=false;emit('ready',false);}
+function contextRestored(){
+  contextUnavailable=false;bufferWidth=bufferHeight=0;
+  if(scene&&renderer){env?.dispose();const pmrem=new T.PMREMGenerator(renderer),studio=new RoomEnvironment();env=pmrem.fromScene(studio,.04);studio.dispose();pmrem.dispose();scene.environment=env.texture;}
+  resize();schedule();
+}
+function renderDensity(w,h){
+  const mobile=innerWidth<768||matchMedia('(pointer:coarse)').matches;
+  const base=mobile?Math.min(2,Math.max(1.5,devicePixelRatio||1)):2.75;
+  if(!props.focused||!screenLayout)return base;
+  const sw=w/view.w*screenLayout.w,sh=h/view.h*screenLayout.h;
+  const zoom=Math.max(1,Math.min(innerWidth*.86/sw,innerHeight*.77/sh));
+  const gl=renderer.getContext(),maxSide=Math.min(renderer.capabilities.maxTextureSize,gl.getParameter(gl.MAX_RENDERBUFFER_SIZE));
+  // Allocate the close-up quality once, before the CSS camera moves. The
+  // renderer stays at that density until the return finishes; no per-frame
+  // framebuffer resizing or CSS magnification of an undersampled texture.
+  const budget=mobile?2800000:Math.max(6500000,w*h*base*base);
+  const desired=Math.max(base,zoom*Math.min(mobile?2:2.5,devicePixelRatio||1));
+  const cap=Math.min(Math.sqrt(budget/(w*h)),maxSide/w,maxSide/h);
+  return Math.max(.5,Math.floor(Math.min(desired,cap)*4)/4);
+}
 onMounted(async()=>{
-  try{renderer=new T.WebGLRenderer({canvas:canvas.value,alpha:true,antialias:true,powerPreference:'low-power'});}catch{return;}
+  try{renderer=new T.WebGLRenderer({canvas:canvas.value,alpha:true,antialias:true,preserveDrawingBuffer:true,powerPreference:'low-power'});}catch{return;}
   renderer.setClearColor(0x000000,0);renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1;
   renderer.autoClear=false;
+  canvas.value.addEventListener('webglcontextlost',contextLost);
+  canvas.value.addEventListener('webglcontextrestored',contextRestored);
   // CC0 PBR micro-surface maps, reused from the existing local material
   // library. They contain no baked illumination or object photographs.
   const loader=new T.TextureLoader();
@@ -572,6 +641,10 @@ onMounted(async()=>{
     deck:makeCamera(views.deck,deck.localToWorld(new T.Vector3(0,.036,0)),COMMON_ELEVATION,COMMON_DISTANCE,views.deck.h*PLATE_H,3),
   };
   calibrateDeckAxis(cameras.deck,deck);
+  tightenCameraDepth(cameras.lamp,lamp.parent);
+  tightenCameraDepth(cameras.laptop,laptop.group);
+  tightenCameraDepth(cameras.deck,deck);
+  canvas.value.dataset.depthClips=Object.values(cameras).map(c=>`${c.near.toFixed(3)}:${c.far.toFixed(3)}`).join(',');
   const floorY=.711;
   const supports=[
     [cameras.lamp,lamp.localToWorld(new T.Vector3(0,0,.288))],
@@ -583,26 +656,26 @@ onMounted(async()=>{
   }
   arm.rotation.y=ARM_SWING*armAmount;arm.position.y=ARM_HEIGHT+.004*Math.sin(Math.PI*armAmount);updateLights(lightAmount);layout(lamp,laptop,deck);
   resize=()=>{
-    const el=canvas.value;if(!el||!el.clientWidth||!el.clientHeight||disposed)return;
-    const w=el.clientWidth,h=el.clientHeight,mobile=innerWidth<768||matchMedia('(pointer:coarse)').matches;
-    const density=mobile?Math.min(2,Math.max(1.5,devicePixelRatio||1)):2.75;
+    const el=canvas.value;if(!el||!el.clientWidth||!el.clientHeight||disposed||contextUnavailable)return;
+    const w=el.clientWidth,h=el.clientHeight,density=renderDensity(w,h);
+    refreshDeckVisibility();
     if(w===bufferWidth&&h===bufferHeight&&density===bufferDpr)return;
     bufferWidth=w;bufferHeight=h;bufferDpr=density;
     // A single backing-store allocation, then a synchronous render. Focused
     // CSS camera zoom never reallocates or briefly clears the WebGL canvas.
     renderer.setDrawingBufferSize(w,h,density);
     el.dataset.bufferAllocations=String(++bufferAllocations);el.dataset.bufferDpr=String(density);
-    draw();
+    draw();fullDirty=false;deckDirty=false;
   };
   observer=new ResizeObserver(resize);observer.observe(canvas.value);window.addEventListener('resize',resize);resize();
   window.addEventListener('keydown',keyDown,true);window.addEventListener('keyup',keyUp,true);window.addEventListener('blur',releaseKeys);schedule();
 });
 onActivated(()=>{active=true;lightAmount=props.dark?1:0;armAmount=props.playing?1:0;resize();schedule();});
 onDeactivated(()=>{active=false;releaseKeys();cancelAnimationFrame(raf);raf=0;});
-onBeforeUnmount(()=>{disposed=true;cancelAnimationFrame(raf);observer?.disconnect();window.removeEventListener('resize',resize);window.removeEventListener('keydown',keyDown,true);window.removeEventListener('keyup',keyUp,true);window.removeEventListener('blur',releaseKeys);scene?.traverse(o=>{o.geometry?.dispose();for(const m of [].concat(o.material||[])){m.map?.dispose();m.anisotropyMap?.dispose();m.dispose();}});for(const t of Object.values(maps))t.dispose();env?.dispose();renderer?.dispose();renderer?.forceContextLoss();});
+onBeforeUnmount(()=>{disposed=true;cancelAnimationFrame(raf);observer?.disconnect();window.removeEventListener('resize',resize);canvas.value?.removeEventListener('webglcontextlost',contextLost);canvas.value?.removeEventListener('webglcontextrestored',contextRestored);window.removeEventListener('keydown',keyDown,true);window.removeEventListener('keyup',keyUp,true);window.removeEventListener('blur',releaseKeys);scene?.traverse(o=>{o.geometry?.dispose();for(const m of [].concat(o.material||[])){m.map?.dispose();m.anisotropyMap?.dispose();m.dispose();}});for(const t of Object.values(maps))t.dispose();env?.dispose();renderer?.dispose();renderer?.forceContextLoss();});
 </script>
 <template><canvas ref="canvas" class="hardware-render" :class="{'is-rendered':ready}" aria-hidden="true"></canvas></template>
 <style scoped>
 .hardware-render:not(.is-rendered){visibility:hidden;}
-.hardware-render{position:absolute;left:8%;top:2.5%;width:140%;height:82%;pointer-events:none;display:block;}
+.hardware-render{position:absolute;left:8%;top:2.5%;width:140%;height:82%;pointer-events:none;display:block;backface-visibility:hidden;}
 </style>

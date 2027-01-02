@@ -321,12 +321,11 @@ void main(){
   vec3 halo=glow(vUv)*.18;
   halo+=(glow(vUv+vec2(3.,0.)*uPixel)+glow(vUv-vec2(3.,0.)*uPixel)+glow(vUv+vec2(0.,3.)*uPixel)+glow(vUv-vec2(0.,3.)*uPixel))*.10;
   halo+=(glow(vUv+vec2(4.,4.)*uPixel)+glow(vUv+vec2(-4.,4.)*uPixel)+glow(vUv+vec2(4.,-4.)*uPixel)+glow(vUv-vec2(4.,4.)*uPixel))*.055;
-  vec3 bg=mix(vec3(.98),vec3(.051,.051,.047),uDark);
-  vec3 c=bg*(1.-center.a)+mix(center.rgb,separated,uDark*.43)+halo*.23*uDark;
-  float vignette=1.;
-  c*=vignette;
-  
-  gl_FragColor=vec4(max(c,0.),1.);
+  // Keep the particle ink and halo, but leave the empty canvas transparent.
+  // This RGB is already premultiplied by the particle render target's coverage.
+  vec3 ink=max(mix(center.rgb,separated,uDark*.43)+halo*.23*uDark,vec3(0.));
+  float coverage=clamp(max(center.a,max(ink.r,max(ink.g,ink.b))),0.,1.);
+  gl_FragColor=vec4(min(ink,vec3(coverage)),coverage);
 }
 `;
 function initPost(){
@@ -495,7 +494,7 @@ onMounted(activate);onActivated(activate);onDeactivated(deactivate);onBeforeUnmo
 <style scoped>
 .me-particle-page{position:fixed!important;inset:0;min-height:0!important;height:100dvh!important;padding:0!important;margin:0!important;overflow:hidden;isolation:isolate;background:var(--bg);color:var(--text-primary);font-family:'JetBrains Mono',monospace}
 .me-constellation{position:absolute;inset:0;--dx:0px;--dy:0px;isolation:isolate}
-.me-particle-canvas{position:absolute;inset:0;z-index:0;pointer-events:none;opacity:0;transition:opacity .65s ease}.me-particle-canvas.is-revealed{opacity:1}
+.me-particle-canvas{position:absolute;inset:0;z-index:3;pointer-events:none;opacity:0;transition:opacity .65s ease}.me-particle-canvas.is-revealed{opacity:1}
 .me-particle-canvas :deep(canvas){display:block;width:100%;height:100%}
 .me-type-field{position:absolute;inset:0;z-index:1;pointer-events:none}
 .me-type-plane{position:absolute;left:var(--x);top:var(--y);transform:translate3d(calc(-50% + var(--dx)*var(--depth)),calc(-50% + var(--dy)*var(--depth)),0);display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:3px;width:max-content;max-width:37vw;border:0;padding:0;background:none;color:color-mix(in srgb,var(--text-primary) calc(var(--tone)*100%),transparent);font-family:'Poppins',Arial,sans-serif;font-weight:500;cursor:pointer;text-decoration:none;pointer-events:auto;animation:me-type-in .65s ease var(--appear) backwards;transition:color .3s,opacity .35s;will-change:transform}
@@ -520,7 +519,7 @@ onMounted(activate);onActivated(activate);onDeactivated(deactivate);onBeforeUnmo
 .me-big-five div{display:grid;grid-template-columns:1fr auto;gap:20px}.me-big-five dt{text-align:left;color:color-mix(in srgb,var(--text-primary) 68%,transparent);white-space:nowrap}.me-big-five dd{margin:0;text-align:right;color:var(--text-primary)}
 .me-typing{display:inline-grid;max-width:100%;vertical-align:top}.me-typing-space,.me-typing-visible{grid-area:1/1}.me-typing-space{opacity:0}.me-typing-visible{white-space:pre-wrap}
 .me-big-five .me-big-five-nuance{display:block;text-align:center;font-size:9px;margin-top:4px}
-.me-particle-fallback{position:absolute;left:50%;top:70%;transform:translate(-50%,-50%);width:86%;text-align:center;font:600 clamp(20px,3.6vw,54px)/1.1 'Poppins',sans-serif}
+.me-particle-fallback{position:absolute;z-index:3;left:50%;top:70%;transform:translate(-50%,-50%);width:86%;text-align:center;font:600 clamp(20px,3.6vw,54px)/1.1 'Poppins',sans-serif}
 .me-sr{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
 @keyframes me-type-in{from{opacity:0}to{opacity:1}}
 @media(max-width:720px){

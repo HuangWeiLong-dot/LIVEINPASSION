@@ -61,6 +61,41 @@ let autoPlaySuppressed = false;
 let playToken = 0;
 let pendingPlay = false;
 let playTimeout = 0;
+const PLAYBACK_KEY = 'lip:music-playback-v1';
+let resumeWanted = false;
+let pendingSeek = null;
+let knownDuration = 0;
+let lastSavedAt = 0;
+
+function readPlayback() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(PLAYBACK_KEY) || 'null');
+    if (!saved || typeof saved.src !== 'string') return null;
+    const index = playlist.findIndex(track => track.src === saved.src);
+    if (index < 0) return null;
+    return { index, position: Math.max(0, Number(saved.position) || 0),
+      duration: Math.max(0, Number(saved.duration) || 0),
+      volume: Number.isFinite(saved.volume) ? clampPercent(saved.volume) : .3,
+      muted: saved.muted === true, playing: saved.playing === true };
+  } catch { return null; }
+}
+
+function savePlayback(force = false) {
+  if (!audioEl || !currentTrack.value) return;
+  const now = performance.now();
+  if (!force && now - lastSavedAt < 1000) return;
+  lastSavedAt = now;
+  try {
+    sessionStorage.setItem(PLAYBACK_KEY, JSON.stringify({ src: currentTrack.value.src,
+      position: Math.max(0, pendingSeek ?? (Number(audioEl.currentTime) || 0)),
+      duration: knownDuration, volume: volume.value, muted: isMuted.value,
+      playing: resumeWanted }));
+  } catch { /* storage may be disabled */ }
+}
+
+const saveOnExit = () => savePlayback(true);
+function saveOnHidden() { if (document.hidden) saveOnExit(); }
+
 
 // ── 频谱分析 ────────────────────────────────────────────────────────────────
 // <audio> → MediaElementSource → Analyser → destination。必须在用户交互里创建
@@ -122,18 +157,42 @@ function updatePlaylistUI() {
 }
 
 // 对应旧 updateProgress()
-function onTimeUpdate() {
-  if (!audioEl || !audioEl.duration || isScrubbing.value) return;
-  progressPercent.value = (audioEl.currentTime / audioEl.duration) * 100;
-  const minutes = Math.floor(audioEl.currentTime / 60);
-  const seconds = Math.floor(audioEl.currentTime % 60);
-  progressTimeText.value = `${minutes}:${seconds.toString().padStart(2, '0')}`;
+function displayProgress(time, duration) {
+  progressPercent.value = duration > 0 ? clampPercent(time / duration) * 100 : 0;
+  progressTimeText.value = `${Math.floor(time / 60)}:${Math.floor(time % 60).toString().padStart(2, '0')}`;
 }
 
-function loadTrack() {
+function onTimeUpdate() {
+  if (!audioEl || pendingSeek !== null || !Number.isFinite(audioEl.duration) || !audioEl.duration) return;
+  knownDuration = audioEl.duration;
+  if (!isScrubbing.value) displayProgress(audioEl.currentTime, knownDuration);
+  savePlayback();
+}
+
+function onLoadedMetadata() {
+  if (!audioEl || audioEl.currentSrc !== audioEl.src) return;
+  if (Number.isFinite(audioEl.duration)) knownDuration = audioEl.duration;
+  if (pendingSeek !== null) {
+    const position = knownDuration > 0 ? Math.min(pendingSeek, Math.max(0, knownDuration - .05)) : pendingSeek;
+    try { audioEl.currentTime = position; } catch { /* default start position remains set */ }
+    pendingSeek = null;
+    displayProgress(position, knownDuration);
+  }
+  savePlayback(true);
+}
+
+function loadTrack(position = 0, duration = 0) {
   const track = currentTrack.value;
   if (!track || !audioEl) return;
+  pendingSeek = Math.max(0, position);
+  knownDuration = duration;
+  displayProgress(pendingSeek, knownDuration);
+  audioEl.preload = pendingSeek > 0 ? 'metadata' : 'none';
   audioEl.src = resolveTrackSrc(track.src);
+  if (pendingSeek > 0) {
+    try { audioEl.currentTime = pendingSeek; } catch { /* seek once metadata arrives */ }
+  }
+  savePlayback(true);
 }
 
 // isPlaying 只在 play() **兑现之后**才置上，不能同步置。
@@ -146,9 +205,13 @@ function clearPendingPlay() {
   pendingPlay = false;
 }
 
-function playTrack() {
+function playTrack({ automatic = false } = {}) {
   if (!audioEl) return;
-  ensureAudioGraph();
+  resumeWanted = true;
+  savePlayback(true);
+  // Let the media element resume directly on refresh. A WebAudio context
+  // created outside a gesture can be suspended even when media playback is allowed.
+  if (!automatic) ensureAudioGraph();
   clearPendingPlay();
   const media = audioEl;
   const token = ++playToken;
@@ -156,13 +219,18 @@ function playTrack() {
   // A stalled media request must not leave every later click toggling silence.
   playTimeout = setTimeout(() => {
     if (token !== playToken || !pendingPlay) return;
-    pauseTrack();
+    pauseTrack({ preserveIntent: true });
   }, 12000);
   const failed = (error) => {
     if (token !== playToken || media !== audioEl) return;
     clearPendingPlay();
     media.pause();
     isPlaying.value = false;
+    savePlayback(true);
+    if (automatic && error?.name === 'NotAllowedError') {
+      autoPlaySuppressed = false;
+      bindAutoPlay();
+    }
     if (import.meta.env.DEV) console.warn('[MusicPlayer] Playback rejected:', error?.name, error?.message);
   };
   try {
@@ -170,17 +238,24 @@ function playTrack() {
       if (token !== playToken || media !== audioEl) return;
       clearPendingPlay();
       isPlaying.value = !media.paused && !media.ended;
+      if (automatic && isPlaying.value) {
+        unbindAutoPlay();
+        bindGraphGesture();
+      }
+      savePlayback(true);
     }, failed);
   } catch (error) {
     failed(error);
   }
 }
 
-function pauseTrack() {
+function pauseTrack({ preserveIntent = false, persist = true } = {}) {
+  if (!preserveIntent) resumeWanted = false;
   playToken += 1;
   clearPendingPlay();
   if (audioEl) audioEl.pause();
   isPlaying.value = false;
+  if (persist) savePlayback(true);
 }
 
 function onMediaPause() {
@@ -188,23 +263,23 @@ function onMediaPause() {
 }
 
 function onMediaPlaying() {
-  if (audioEl && !audioEl.paused && !audioEl.ended) isPlaying.value = true;
+  if (audioEl && !audioEl.paused && !audioEl.ended) { isPlaying.value = true; savePlayback(true); }
 }
 
 function onMediaError() {
   if (!audioEl?.error) return;
-  pauseTrack();
+  pauseTrack({ preserveIntent: true });
 }
 
 function prevTrack() {
-  const resume = isPlaying.value || pendingPlay;
+  const resume = resumeWanted || isPlaying.value || pendingPlay;
   currentTrackIndex.value = (currentTrackIndex.value - 1 + playlist.length) % playlist.length;
   loadTrack();
   if (resume) playTrack();
 }
 
 function nextTrack(forcePlay = false) {
-  const resume = forcePlay === true || isPlaying.value || pendingPlay;
+  const resume = forcePlay === true || resumeWanted || isPlaying.value || pendingPlay;
   currentTrackIndex.value = (currentTrackIndex.value + 1) % playlist.length;
   loadTrack();
   if (resume) playTrack();
@@ -217,12 +292,36 @@ function selectTrack(index) {
   playTrack();
 }
 
-function suppressAutoPlay() {
+function bindAutoPlay() {
+  if (interactionBound || autoPlaySuppressed) return;
+  interactionBound = true;
+  document.addEventListener('click', tryAutoPlay);
+  document.addEventListener('touchstart', tryAutoPlay);
+  document.addEventListener('keydown', tryAutoPlay);
+}
+function unbindAutoPlay() {
   document.removeEventListener('click', tryAutoPlay);
   document.removeEventListener('touchstart', tryAutoPlay);
   document.removeEventListener('keydown', tryAutoPlay);
   interactionBound = false;
+}
+function suppressAutoPlay() {
+  unbindAutoPlay();
   autoPlaySuppressed = true;
+}
+function unbindGraphGesture() {
+  document.removeEventListener('pointerdown', activateGraph);
+  document.removeEventListener('keydown', activateGraph);
+}
+function activateGraph(event) {
+  if (!audioEl || audioEl.paused || event?.target?.closest?.('[data-playback-control]')) return;
+  unbindGraphGesture();
+  ensureAudioGraph();
+}
+function bindGraphGesture() {
+  if (audioGraphReady) return;
+  document.addEventListener('pointerdown', activateGraph);
+  document.addEventListener('keydown', activateGraph);
 }
 
 function togglePlay() {
@@ -259,11 +358,13 @@ function togglePlaylist() {
 function toggleMute() {
   isMuted.value = !isMuted.value;
   if (audioEl) audioEl.muted = isMuted.value;
+  savePlayback(true);
 }
 
 function onMediaVolume(){
   if(!audioEl)return;
   volume.value=audioEl.volume;isMuted.value=audioEl.muted;
+  savePlayback(true);
 }
 function updateVolume(value) {
   const next=clampPercent(Number(value));
@@ -271,6 +372,7 @@ function updateVolume(value) {
   if(audioEl)audioEl.volume=next;
   if(next===0){if(!isMuted.value)toggleMute();}
   else if(isMuted.value)toggleMute();
+  savePlayback(true);
 }
 
 function clampPercent(percent) {
@@ -281,6 +383,8 @@ function clampPercent(percent) {
 function seek(percent) {
   if (!audioEl || !audioEl.duration) return;
   audioEl.currentTime = clampPercent(percent) * audioEl.duration;
+  pendingSeek = null;
+  savePlayback(!isScrubbing.value);
 }
 
 // 只把进度条和时间文本画到指针位置，不动音频。拖拽期间用它给出即时反馈。
@@ -313,6 +417,7 @@ function endScrub(percent) {
   previewProgress(percent);
   seek(percent);
   isScrubbing.value = false;
+  savePlayback(true);
 }
 
 // 首次用户交互后开始播放一次（自动播放策略的绕行方案）。
@@ -327,27 +432,15 @@ function tryAutoPlay(event) {
     cancelAutoPlay();
     return;
   }
+  unbindAutoPlay();
   playTrack();
-  document.removeEventListener('click', tryAutoPlay);
-  document.removeEventListener('touchstart', tryAutoPlay);
-  document.removeEventListener('keydown', tryAutoPlay);
-  interactionBound = false;
 }
 
 // 「ENTER WITHOUT MUSIC」：取消首次交互自动起播，并且把**已经因为别处的
 // 点击而起播**的那一首真正暂停掉。之后用户仍然可以自己点播放键。
 function cancelAutoPlay() {
-  document.removeEventListener('click', tryAutoPlay);
-  document.removeEventListener('touchstart', tryAutoPlay);
-  document.removeEventListener('keydown', tryAutoPlay);
-  interactionBound = false;
-  autoPlaySuppressed = true;
-  playToken += 1;
-  clearPendingPlay();
-  if (audioEl) {
-    try { audioEl.pause(); } catch { /* 还没加载好 */ }
-  }
-  isPlaying.value = false;
+  suppressAutoPlay();
+  pauseTrack();
 }
 
 function startEntryAudio(enabled){
@@ -364,32 +457,37 @@ export function useMusicPlayer() {
     audioEl.addEventListener('playing', onMediaPlaying);
     audioEl.addEventListener('error', onMediaError);
     audioEl.addEventListener('volumechange',onMediaVolume);
-    // 顺序沿用旧的：先选曲并 loadTrack，再设音量，最后设静音。
-    // 取值见文件头：起始曲目随机、且不静音。
-    currentTrackIndex.value = Math.floor(Math.random() * playlist.length);
-    loadTrack();
-    audioEl.volume=volume.value;
-    audioEl.muted=isMuted.value;
+    audioEl.addEventListener('loadedmetadata',onLoadedMetadata);
+    window.addEventListener('pagehide', saveOnExit);
+    document.addEventListener('visibilitychange', saveOnHidden);
+    const saved = readPlayback();
+    resumeWanted = saved?.playing === true;
+    autoPlaySuppressed = !!saved && !resumeWanted;
+    currentTrackIndex.value = saved?.index ?? Math.floor(Math.random() * playlist.length);
+    volume.value = saved?.volume ?? .3;
+    isMuted.value = saved?.muted ?? false;
+    audioEl.volume = volume.value;
+    audioEl.muted = isMuted.value;
+    loadTrack(saved?.position ?? 0, saved?.duration ?? 0);
     updatePlaylistUI();
-
-    if (!interactionBound && !autoPlaySuppressed) {
-      interactionBound = true;
-      document.addEventListener('click', tryAutoPlay);
-      document.addEventListener('touchstart', tryAutoPlay);
-      document.addEventListener('keydown', tryAutoPlay);
-    }
+    // A paused or silent entry stays paused. A playing session resumes when
+    // allowed, otherwise the first permitted user gesture resumes it in place.
+    if (resumeWanted) playTrack({ automatic: true });
+    else if (!saved) bindAutoPlay();
   }
 
   function dispose() {
-    document.removeEventListener('click', tryAutoPlay);
-    document.removeEventListener('touchstart', tryAutoPlay);
-    document.removeEventListener('keydown', tryAutoPlay);
-    interactionBound = false;
-    pauseTrack();
+    savePlayback(true);
+    unbindAutoPlay();
+    unbindGraphGesture();
+    window.removeEventListener('pagehide', saveOnExit);
+    document.removeEventListener('visibilitychange', saveOnHidden);
     audioEl?.removeEventListener('pause', onMediaPause);
     audioEl?.removeEventListener('playing', onMediaPlaying);
     audioEl?.removeEventListener('error', onMediaError);
     audioEl?.removeEventListener('volumechange',onMediaVolume);
+    audioEl?.removeEventListener('loadedmetadata',onLoadedMetadata);
+    pauseTrack({ preserveIntent: true, persist: false });
     audioEl = null;
     audioCtx?.close().catch(() => {});
     audioCtx = null;
