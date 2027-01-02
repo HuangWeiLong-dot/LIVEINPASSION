@@ -15,6 +15,12 @@
 
 > 2027-01-02：从旧 README 迁出的 153 条记录完整保留。下方补齐 123.3 至 124.9.1 的 Git 历史记录，并记录125 发布里程碑。日期以实际提交或本地工作完成日期为准。
 
+#### fix: 125.6 — 2027-01-02
+
+- Navigation: share in-flight route-module requests between preloading and Vue Router, bound module loading to 15 seconds, and recover a failed or obsolete module with one fresh document request to the intended destination. Persistent failures expose a retry entry without a reload loop; progress no longer claims completion when routing fails.
+- Echoes: prioritize the actual visible central cover and article hero, limit concurrent texture downloads to five, and defer unrelated image warming until the local transition finishes. Replace a stalled target only with a decoded central cover; after five seconds or on Escape, smoothly reveal the interactive page while remaining images continue loading.
+- Preserve all four Echoes layout animations and detail navigation. Verify normal, stalled, transient and persistent network failures, desktop and mobile layout switches, and actual CDN loading. Add route-module regression tests.
+
 #### fix: 125.5 — 2027-01-02
 
 - Threshold: reveal the archive board only after the real portraits and tile textures are ready, with bounded fallback loading. Reveal the laptop screen and controls only after the hardware has actually rendered. Select one of the lamp, board, screen or record player as the responsive return focus, using real projected bounds.

@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router';
 import { blogBySlug } from '../data/blogPosts.js';
+import { lazyPage, clearRouteRecoveryQuery } from './routeModules.js';
 
 // 路由表。左侧是旧版靠 navigateTo() 切换的"页面"，右侧是新的真实 URL。
 // 旧版 14 个 <main class="page"> 里的 friends-page（死页）、friend-videos-page（不可达）
@@ -10,16 +11,16 @@ import { blogBySlug } from '../data/blogPosts.js';
 import HomeView from '../views/HomeView.vue';
 import BlogsView from '../views/BlogsView.vue';
 import BlogDetailView from '../views/BlogDetailView.vue';
-const MeView = () => import('../views/MeView.vue');
-const MeGalleryView = () => import('../views/MeGalleryView.vue');
-const GalleryView = () => import('../views/GalleryView.vue');
-const PhotographyView = () => import('../views/PhotographyView.vue');
-const PhotographyUndevelopedView = () => import('../views/PhotographyUndevelopedView.vue');
-const ReverieView = () => import('../views/ReverieView.vue');
-const LifeView = () => import('../views/LifeView.vue');
-const LifeArchiveView = () => import('../views/LifeArchiveView.vue');
+const MeView = lazyPage(() => import('../views/MeView.vue'));
+const MeGalleryView = lazyPage(() => import('../views/MeGalleryView.vue'));
+const GalleryView = lazyPage(() => import('../views/GalleryView.vue'));
+const PhotographyView = lazyPage(() => import('../views/PhotographyView.vue'));
+const PhotographyUndevelopedView = lazyPage(() => import('../views/PhotographyUndevelopedView.vue'));
+const ReverieView = lazyPage(() => import('../views/ReverieView.vue'));
+const LifeView = lazyPage(() => import('../views/LifeView.vue'));
+const LifeArchiveView = lazyPage(() => import('../views/LifeArchiveView.vue'));
 import NotFoundView from '../views/NotFoundView.vue';
-const MarginaliaView = () => import('../views/MarginaliaView.vue');
+const MarginaliaView = lazyPage(() => import('../views/MarginaliaView.vue'));
 
 // Route names remain stable application identifiers; public paths now use
 // the site's editorial vocabulary. Every former path redirects by name.
@@ -54,6 +55,7 @@ const routes = [
   { path: '/:pathMatch(.*)*', name: 'not-found', component: NotFoundView },
 ];
 
+clearRouteRecoveryQuery();
 const router = createRouter({
   history: createWebHistory(),
   routes,

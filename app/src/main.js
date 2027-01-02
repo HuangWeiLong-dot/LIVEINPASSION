@@ -1,6 +1,8 @@
 import { createApp } from 'vue';
 import App from './App.vue';
 import router from './router/index.js';
+import { installRouteModuleRecovery, RouteModuleError } from './router/routeModules.js';
+import RouteLoadFailure from './components/RouteLoadFailure.vue';
 import { installTracker } from './composables/useTracker.js';
 import { installSeo } from './composables/useSeo.js';
 import { installPageTransition } from './composables/usePageTransition.js';
@@ -27,6 +29,7 @@ import './styles/view-transition.css';
 import './styles/window-wall.css';
 
 const app = createApp(App);
+installRouteModuleRecovery(router);
 app.use(router);
 installTracker(router);
 // SEO：路由切换时写入 title / description / canonical / OG / JSON-LD
@@ -42,5 +45,10 @@ installRouteProgress(router);
 installPageTransition(router);
 
 // 等首次路由解析完再挂载，否则首帧会先渲染一次"无匹配路由"的空白
-await router.isReady();
-app.mount('#app');
+try {
+  await router.isReady();
+  app.mount('#app');
+} catch (error) {
+  if (!(error instanceof RouteModuleError)) throw error;
+  createApp(RouteLoadFailure).mount('#app');
+}

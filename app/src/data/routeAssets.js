@@ -6,7 +6,7 @@
 // 每条路由只取前若干张：画廊 / 窗户墙 / 博客轨道都是按可见性懒加载的，
 // 一上来把几百张全预取只会抢掉真正要显示的那几张的带宽。
 
-import { blogPosts, blogBySlug } from './blogPosts.js';
+import { blogBySlug } from './blogPosts.js';
 import { friends } from './friends.js';
 import { mePhotos, mePhotoByName } from './mePhotos.js';
 import albumContent from './content/albums.json';
@@ -30,15 +30,6 @@ function head(list, n = MAX) {
     out.push(url);
     if (out.length >= n) break;
   }
-  return out;
-}
-
-/** 正文里夹带的 <img>（目前只有一篇）—— 详情页真的会请求它们 */
-function inlineImages(html) {
-  const out = [];
-  const re = /<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi;
-  let m;
-  while ((m = re.exec(String(html || '')))) out.push(m[1]);
   return out;
 }
 
@@ -113,12 +104,14 @@ export function routeAssets(to) {
       ]);
 
     case 'echoes':
-      return head(blogPosts.map((p) => srcOf(p.image)));
+      // The randomized active wall owns its real visible-cover priority.
+      // Prefetching arbitrary articles here competes with its focal texture.
+      return [];
 
     case 'echo-detail': {
       const post = blogBySlug[to.params.slug];
       if (!post) return [];
-      return head([srcOf(post.image), ...inlineImages(post.body)]);
+      return head([srcOf(post.image)]);
     }
 
     case 'gallery':

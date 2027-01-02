@@ -53,7 +53,7 @@ async function depart(flight){
     .to(motion,{seedAlpha:1,duration:.18,ease:'power2.out'},.12);
 }
 async function focusWait(flight){
-  stop();await nextTick();if(sharedFlight.value?.id!==flight.id)return;
+  stop();await nextTick();if(sharedFlight.value!==flight)return;
   const to=flight.target;
   if(waitingId!==flight.id&&flight.boot){motion.x=motion.ax=innerWidth/2;motion.y=motion.ay=innerHeight/2;motion.seedW=motion.seedH=6;}
   waitingId=flight.id;polygon=null;motion.cover=1;motion.holeW=motion.holeH=0;motion.seedFill=0;motion.seedAlpha=1;motion.wordAlpha=0;paint();

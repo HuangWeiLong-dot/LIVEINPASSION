@@ -40,7 +40,7 @@ function canvasAnchor(selectors,w=.28,h=.28){
   const rect=firstRect(selectors);
   return rect?centerRect(rect,Math.min(rect.width*w,innerWidth*.7),Math.min(rect.height*h,innerHeight*.7)):null;
 }
-let echoFocalId=0,echoFocalEngine=null,echoFocalSlug=null;
+let echoFocalId=0,echoFocalEngine=null,echoFocalSlug=null,echoFocalSince=0,echoFocalRetargeted=false;
 function echoAnchor(prepare=false){
   const engine=echoEngineRef.value,base=visibleRect(engine?.canvas);
   if(!base||!engine?.planes?.length||engine.mode!=='layout')return null;
@@ -55,19 +55,26 @@ function echoAnchor(prepare=false){
     const coverage=Math.max(0,Math.min(W,x+r.w/2)-Math.max(0,x-r.w/2))*Math.max(0,Math.min(H,y+r.h/2)-Math.max(0,y-r.h/2))/(r.w*r.h);
     if(coverage<.88||Math.abs(x-W/2)>W*.32)return [];
     const score=Math.hypot((x-W/2)/W,(y-H/2)/H)+(1-coverage)*2;
-    const failed=engine.cache?.map?.get(p.textureUrl)?.status==='error';
-    return [{p,x,y,r,score,failed}];
+    const status=engine.cache?.map?.get(p.textureUrl)?.status;
+    return [{p,x,y,r,score,failed:status==='error',ready:status==='ready'}];
   }).sort((a,b)=>a.score-b.score);
   let focus=candidates[0];
   if(prepare){
     const id=sharedFlight.value?.id;
     if(echoFocalId!==id||echoFocalEngine!==engine){
-      echoFocalId=id;echoFocalEngine=engine;echoFocalSlug=null;
+      echoFocalId=id;echoFocalEngine=engine;echoFocalSlug=null;echoFocalSince=performance.now();echoFocalRetargeted=false;
     }
     // Choose once from real central layout geometry, even if its texture
     // has not arrived. Do not switch to whichever edge card downloaded first.
-    focus=candidates.find(c=>c.p.work.slug===echoFocalSlug&&!c.failed)||candidates.find(c=>!c.failed);
-    if(!focus)return null;
+    const locked=candidates.find(c=>c.p.work.slug===echoFocalSlug&&!c.failed);
+    const ready=candidates.find(c=>c.ready);
+    focus=locked||ready||candidates.find(c=>!c.failed);
+    // Give the intended cover a short head start. If it stalls, use one
+    // already decoded central cover instead of holding the visitor hostage.
+    if(locked&&!locked.ready&&ready&&!echoFocalRetargeted&&performance.now()-echoFocalSince>=1400){
+      focus=ready;echoFocalRetargeted=true;
+    }
+    if(!focus)return candidates.length?{kind:'echoes-unavailable'}:null;
     echoFocalSlug=focus.p.work.slug;
   }
   if(!focus)return null;
@@ -288,8 +295,9 @@ async function waitForActualFocal(id,name){
   // Keep the existing closed aperture alive while the page downloads.
   // In the exceptional case of a failed asset, reveal the real page without
   // inventing a small center crop or leaving a permanent black screen.
-  const until=performance.now()+45000;
-  while(sharedFlight.value?.id===id){
+  const echoEntry=name==='echoes'||name==='echo-detail';
+  const until=performance.now()+(echoEntry?5000:45000);
+  while(sharedFlight.value?.id===id&&sharedFlight.value.phase!=='reveal-page'){
     const rect=resolveAnchor(name,true);
     if((name==='home'&&rect?.kind?.startsWith('home-'))||(kind&&rect?.kind===kind))return rect;
     if((name==='echoes'||name==='echo-detail')&&rect?.kind===kind+'-pending'){
@@ -298,14 +306,14 @@ async function waitForActualFocal(id,name){
         sharedFlight.value={...sharedFlight.value,phase:'focus-wait',target};
       }
     }
-    if(rect?.kind==='photography-unavailable')return null;
+    if(rect?.kind==='photography-unavailable'||rect?.kind==='echoes-unavailable')return null;
     if((name==='me'&&document.querySelector('.me-particle-page[data-portrait-unavailable="true"]'))||(name==='photography'&&document.querySelector('.ph-empty'))||performance.now()>=until)return null;
     await wait(100);
   }
   return null;
 }
 function arriveAtFocal(id,phase,rect){
-  if(sharedFlight.value?.id!==id)return;
+  if(sharedFlight.value?.id!==id||sharedFlight.value.phase==='reveal-page')return;
   sharedFlight.value={...sharedFlight.value,phase:rect?phase:'reveal-page',target:rect?normalizeTarget(rect):null};
 }
 export async function revealInitialPage(id,name){
@@ -342,6 +350,12 @@ const readingFlow=['life','life-archive'];
 const photographyFlow=['photography','photography-person','photography-undeveloped','photography-undeveloped-person'];
 function within(flow,to,from){return flow.includes(to.name)&&flow.includes(from.name);}
 export function installPageTransition(router){
+  document.addEventListener('keydown',event=>{
+    const flight=sharedFlight.value;
+    if(event.key==='Escape'&&flight?.phase==='focus-wait'&&['echoes','echo-detail'].includes(flight.name)){
+      event.preventDefault();event.stopImmediatePropagation();arriveAtFocal(flight.id,'arrive',null);
+    }
+  },true);
   document.addEventListener('click',event=>{
     if(event.button!==0||event.defaultPrevented||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
     const element=event.target?.closest?.('a[href],button');

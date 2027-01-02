@@ -253,6 +253,9 @@ class TextureCache {
     this.renderer = renderer;
     this.map = new Map();
     this.uploadTail = Promise.resolve();
+    this.queue = [];
+    this.activeLoads = 0;
+    this.pumpScheduled = false;
     this.disposed = false;
   }
 
@@ -266,61 +269,97 @@ class TextureCache {
     return this.map;
   }
 
-  load(url) {
-    if (!url) return Promise.resolve(null);
+  load(url, priority = 0) {
+    if (!url || this.disposed) return Promise.resolve(null);
     const existing = this.map.get(url);
     if (existing) {
       if (existing.status === 'ready') return Promise.resolve(existing);
-      if (existing.status === 'loading') return existing.promise;
-      this.map.delete(url); // error → retry once
-    }
-    const entry = { url, status: 'loading', texture: null, grayLevels: [0, 1], palette: null, waiters: [] };
-    this.map.set(url, entry);
-    entry.promise = (async () => {
-      try {
-        const res = await fetch(url, { mode: 'cors', credentials: 'omit' });
-        if (!res.ok) throw new Error(`${res.status}`);
-        const blob = await res.blob();
-        const bmp = await createImageBitmap(blob);
-        const maxSide = window.innerWidth <= 820 ? 800 : 1024;
-        const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
-        const w = Math.max(1, Math.round(bmp.width * scale));
-        const h = Math.max(1, Math.round(bmp.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = w; canvas.height = h;
-        await this.nextUpload();
-        if (this.disposed) { bmp.close?.(); return null; }
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(bmp, 0, 0, w, h);
-        bmp.close?.();
-        const { levels, palette } = grayLevelsFromCanvas(canvas);
-        const tex = new THREE.CanvasTexture(canvas);
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.generateMipmaps = true;
-        tex.minFilter = THREE.LinearMipmapLinearFilter;
-        tex.magFilter = THREE.LinearFilter;
-        tex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
-        tex.needsUpdate = true;
-        this.renderer.initTexture(tex);
-        entry.status = 'ready';
-        entry.texture = tex;
-        entry.grayLevels = levels;
-        entry.palette = palette;
-        entry.waiters.splice(0).forEach((fn) => fn(entry));
-        return entry;
-      } catch (err) {
-        entry.status = 'error';
-        entry.error = err;
-        entry.waiters.splice(0).forEach(() => {});
-        return null;
+      if (existing.status === 'loading') {
+        this.prioritize(url, priority);
+        return existing.promise;
       }
-    })();
+      this.map.delete(url);
+    }
+    const entry = { url, priority, status: 'loading', texture: null, grayLevels: [0, 1], palette: null, waiters: [], controller: null };
+    entry.promise = new Promise(resolve => { entry.resolve = resolve; });
+    this.map.set(url, entry);
+    this.queue.push(entry);
+    this.schedulePump();
     return entry.promise;
+  }
+
+  prioritize(url, priority) {
+    const entry = this.map.get(url);
+    if (entry?.status === 'loading') entry.priority = Math.max(entry.priority, priority);
+  }
+
+  schedulePump() {
+    if (this.pumpScheduled || this.disposed) return;
+    this.pumpScheduled = true;
+    queueMicrotask(() => {
+      this.pumpScheduled = false;
+      if (this.disposed) return;
+      // The whole layout has supplied its projected priorities by this point.
+      // Keep the central cover from queuing behind dozens of offscreen images.
+      this.queue.sort((a, b) => b.priority - a.priority);
+      while (this.activeLoads < 5 && this.queue.length) {
+        const entry = this.queue.shift();
+        this.activeLoads++;
+        this.download(entry).then(entry.resolve).finally(() => {
+          this.activeLoads--;
+          this.schedulePump();
+        });
+      }
+    });
+  }
+
+  async download(entry) {
+    entry.controller = new AbortController();
+    const timer = setTimeout(() => entry.controller?.abort(), 15000);
+    try {
+      const res = await fetch(entry.url, { mode: 'cors', credentials: 'omit', signal: entry.controller.signal, priority: entry.priority >= 3 ? 'high' : entry.priority < 0 ? 'low' : 'auto' });
+      if (!res.ok) throw new Error(`${res.status}`);
+      const blob = await res.blob();
+      clearTimeout(timer);
+      const bmp = await createImageBitmap(blob);
+      const maxSide = window.innerWidth <= 820 ? 800 : 1024;
+      const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+      const w = Math.max(1, Math.round(bmp.width * scale));
+      const h = Math.max(1, Math.round(bmp.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w; canvas.height = h;
+      await this.nextUpload();
+      if (this.disposed) { bmp.close?.(); return null; }
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bmp, 0, 0, w, h);
+      bmp.close?.();
+      const { levels, palette } = grayLevelsFromCanvas(canvas);
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+      tex.needsUpdate = true;
+      this.renderer.initTexture(tex);
+      entry.status = 'ready';
+      entry.texture = tex;
+      entry.grayLevels = levels;
+      entry.palette = palette;
+      entry.waiters.splice(0).forEach((fn) => fn(entry));
+      return entry;
+    } catch (err) {
+      entry.status = 'error';
+      entry.error = err;
+      entry.waiters.splice(0).forEach(() => {});
+      return null;
+    } finally { clearTimeout(timer); entry.controller = null; }
   }
 
   dispose() {
     this.disposed = true;
-    this.map.forEach((e) => { e.texture?.dispose(); });
+    this.queue.splice(0).forEach(entry => entry.resolve(null));
+    this.map.forEach((e) => { e.controller?.abort(); e.texture?.dispose(); });
     this.map.clear();
   }
 }
@@ -1659,6 +1698,13 @@ export class EchoesGalleryEngine {
       }
     };
     settleScroll();
+    const W0=this.W(),H0=this.H(),m0=this.metrics();
+    const visible=activePlanes.map((p,i)=>{
+      const r=this.layoutRect(i,this.scroll.current,m0);
+      const coverage=Math.max(0,Math.min(W0,r.x+r.w/2)-Math.max(0,r.x-r.w/2))*Math.max(0,Math.min(H0,r.y+r.h/2)-Math.max(0,r.y-r.h/2))/Math.max(1,r.w*r.h);
+      return {p,coverage,score:Math.hypot((r.x-W0/2)/W0,(r.y-H0/2)/H0)+(1-coverage)*2};
+    }).filter(c=>c.coverage>.05).sort((a,b)=>a.score-b.score);
+    visible.forEach((c,i)=>this.cache.prioritize(c.p.textureUrl,i===0?4:2));
 
     if (targetL && activePlanes[hoverIdx]) this.ensurePlaneShown(activePlanes[hoverIdx]);
 
@@ -1730,7 +1776,7 @@ export class EchoesGalleryEngine {
       gsap.killTweensOf(plane,'mix,offsetX,offsetY');plane.mix=1;
       plane.offsetX=0;plane.offsetY=0;plane.introFrom=0;
     }
-    if(entry?.status!=='ready'||!entry.texture)return false;
+    if(entry?.status!=='ready'||!entry.texture){this.cache.prioritize(plane.textureUrl,5);return false;}
     if(this._pageFocalTexture!==entry.texture){
       this._pageFocalTexture=entry.texture;this._pageFocalRendered=false;
       const u=plane.material.uniforms;
@@ -1749,6 +1795,7 @@ export class EchoesGalleryEngine {
 
   heroPageReady(hero){
     const entry=this.cache.map.get(hero?.textureUrl);
+    if(entry?.status==='loading')this.cache.prioritize(hero.textureUrl,5);
     return !!(hero&&entry?.status==='ready'&&entry.texture===hero.baseTex&&this._pageHeroPaint?.plane===hero&&this._pageHeroPaint.texture===entry.texture);
   }
 

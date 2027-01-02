@@ -106,7 +106,6 @@ function start(to) {
   runTimer = setTimeout(() => {
     if (id !== runId) return;
     assetsDone = true;
-    arrived = true;
     settle(id);
   }, RUN_CAP_MS);
 
@@ -158,6 +157,16 @@ function start(to) {
   assetTimer = setTimeout(finishAssets, ASSET_CAP_MS);
 }
 
+function cancel(to) {
+  if (!awaitingRun || (pendingPath && to.fullPath !== pendingPath)) return;
+  ++runId;
+  clearTimers();
+  images = [];
+  awaitingRun = 0;
+  pendingPath = '';
+  routeProgress.visible = false;
+}
+
 function arrive(to) {
   const id = awaitingRun;
   if (!id || id !== runId) return;
@@ -202,5 +211,6 @@ export function installRouteProgress(router) {
     return true;
   });
 
-  router.afterEach((to) => arrive(to));
+  router.afterEach((to, from, failure) => failure ? cancel(to) : arrive(to));
+  router.onError((error, to) => cancel(to));
 }

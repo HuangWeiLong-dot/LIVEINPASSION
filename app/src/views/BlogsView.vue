@@ -8,7 +8,7 @@ import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted,
 import { useRoute, useRouter } from 'vue-router';
 import { gsap } from 'gsap';
 import { blogPosts } from '../data/blogPosts.js';
-import { skipNextPageTransition } from '../composables/usePageTransition.js';
+import { skipNextPageTransition, sharedFlight } from '../composables/usePageTransition.js';
 import { EchoesGalleryEngine } from '../utils/echoesGalleryEngine.js';
 import { echoEngineRef, markGalleryOpen } from '../composables/useEchoesEngine.js';
 
@@ -449,6 +449,7 @@ function warmNextPersona() {
   const urls = works.map(work => work.imageSrc || work.fullSrc).filter(Boolean);
   warmTimer = window.setTimeout(async () => {
     for (const url of urls) {
+      while (sharedFlight.value && generation === warmGeneration && engine === current && active && !opening) await new Promise(resolve => setTimeout(resolve, 100));
       if (generation !== warmGeneration || engine !== current || !active || opening) break;
       if (current.cache.map.get(url)?.status === 'ready') continue;
       await new Promise(resolve => {
@@ -456,7 +457,7 @@ function warmNextPersona() {
         else setTimeout(resolve, 50);
       });
       if (generation !== warmGeneration || engine !== current || !active || opening) break;
-      await current.cache.load(url);
+      await current.cache.load(url, -2);
     }
   }, 650);
 }

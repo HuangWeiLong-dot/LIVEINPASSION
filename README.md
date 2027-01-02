@@ -2,7 +2,7 @@
 
 A personal website and publishing system for photography, writing, and life records.
 
-**Current iteration: 125.5** · 2027-01-02 · Release 125
+**Current iteration: 125.6** · 2027-01-02 · Release 125
 
 [Website](https://liveinpassion.me/) · [Full changelog](docs/CHANGELOG.md) · [Project archive](archive/README.md)
 
@@ -36,7 +36,8 @@ The project uses sequential iteration numbers rather than semantic versioning. E
 
 | Iteration | Date | Change |
 | --- | --- | --- |
-| **125.5** | 2027-01-02 | Asset-ready local transitions, responsive desk focus, balanced Continuum matrix and hierarchical particle growth. |
+| **125.6** | 2027-01-02 | Route-module recovery, priority Echoes cover loading and bounded aperture waits. |
+| 125.5 | 2027-01-02 | Asset-ready local transitions, responsive desk focus, balanced Continuum matrix and hierarchical particle growth. |
 | 125.4 | 2027-01-02 | Seamless Likeness detail zoom, spatial theme transition and 79 new portraits. |
 | 125.3 | 2027-01-02 | Migrate existing media, update D1 and content snapshots, repair project destinations. |
 | 125.2 | 2027-01-02 | R2 audit, content-addressed media storage, web image upload policy, responsive desk and navigation fixes. |
@@ -128,6 +129,12 @@ Update [CHANGELOG.md](docs/CHANGELOG.md) in the same commit as a numbered change
 `docs: ...`（仅文档）；标题用中文、不加句号，CHANGELOG 条目与提交一一对应。
 
 > 2027-01-02：从旧 README 迁出的 153 条记录完整保留。下方补齐 123.3 至 124.9.1 的 Git 历史记录，并记录125 发布里程碑。日期以实际提交或本地工作完成日期为准。
+
+#### fix: 125.6 — 2027-01-02
+
+- Navigation: share in-flight route-module requests between preloading and Vue Router, bound module loading to 15 seconds, and recover a failed or obsolete module with one fresh document request to the intended destination. Persistent failures expose a retry entry without a reload loop; progress no longer claims completion when routing fails.
+- Echoes: prioritize the actual visible central cover and article hero, limit concurrent texture downloads to five, and defer unrelated image warming until the local transition finishes. Replace a stalled target only with a decoded central cover; after five seconds or on Escape, smoothly reveal the interactive page while remaining images continue loading.
+- Preserve all four Echoes layout animations and detail navigation. Verify normal, stalled, transient and persistent network failures, desktop and mobile layout switches, and actual CDN loading. Add route-module regression tests.
 
 #### fix: 125.5 — 2027-01-02
 

@@ -5,6 +5,7 @@ import gsap from 'gsap';
 import { useBrandOverlay } from '../composables/useBrandOverlay.js';
 import { useTheme } from '../composables/useTheme.js';
 import { prepareSharedNavigation } from '../composables/usePageTransition.js';
+import { RouteModuleError } from '../router/routeModules.js';
 import { useMusicPlayer } from '../composables/useMusicPlayer.js';
 
 const route=useRoute(),router=useRouter();
@@ -76,7 +77,7 @@ function choose(i=selected.value){
   const destination=i===photoIndex&&darkroom.value?'/afterimage/undeveloped':entries[i].to;
   const source=menu.value?.querySelector('[data-orbit-index="'+i+'"]');
   if(destination!==route.path)prepareSharedNavigation(source,i===photoIndex&&darkroom.value?'UNDEVELOPED':entries[i].label);
-  close(true,false);router.push(destination);
+  close(true,false);router.push(destination).catch(error=>{if(!(error instanceof RouteModuleError))console.error(error);});
 }
 function tool(which,event=null){
   const r=which==='theme'?menu.value?.querySelector('[data-orbit-tool=theme]')?.getBoundingClientRect():null;
