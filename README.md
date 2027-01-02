@@ -2,7 +2,7 @@
 
 A personal website and publishing system for photography, writing, and life records.
 
-**Current iteration: 125** · 2027-01-02 · Release 125
+**Current iteration: 125.1** · 2027-01-02 · Release 125
 
 [Website](https://liveinpassion.me/) · [Full changelog](docs/CHANGELOG.md) · [Project archive](archive/README.md)
 
@@ -29,7 +29,8 @@ The project uses sequential iteration numbers rather than semantic versioning. E
 
 | Iteration | Date | Change |
 | --- | --- | --- |
-| **125** | 2027-01-02 | Public-site redesign, loading, navigation, error handling, and repository cleanup. Release milestone. |
+| **125.1** | 2027-01-02 | Restore SEO build dependency; no visual changes. |
+| 125 | 2027-01-02 | Public-site redesign, loading, navigation, error handling, and repository cleanup. Release milestone. |
 | 124.9.1 | 2026-12-30 | English labels for CMS album grouping |
 | 124.9 | 2026-12-30 | CMS albums grouped by development and monochrome status |
 | 124.8 | 2026-12-30 | Photography grain, globe photo layers, and CMS monochrome controls |
@@ -116,6 +117,11 @@ Update [CHANGELOG.md](docs/CHANGELOG.md) in the same commit as a numbered change
 `docs: ...`（仅文档）；标题用中文、不加句号，CHANGELOG 条目与提交一一对应。
 
 > 2027-01-02：从旧 README 迁出的 153 条记录完整保留。下方补齐 123.3 至 124.9.1 的 Git 历史记录，并记录125 发布里程碑。日期以实际提交或本地工作完成日期为准。
+
+#### fix: 125.1 — 2027-01-02
+
+- 恢复构建期 SEO 内容增强模块 `app/src/seo/enhanceBody.js`，修复 GitHub Pages 的 `fetch-content.mjs` 导入失败。
+- 完整 `npm run build` 验证通过（CMS 网络不可达时使用已有内容快照），页面视觉与运行结构不变。
 
 ### update: 125 — 2027-01-02（发布版本）
 
