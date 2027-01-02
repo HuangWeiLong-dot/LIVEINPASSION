@@ -168,14 +168,46 @@ function resetFooterDrawer(){
 export function prefersReducedMotion(){
   return typeof window!=='undefined'&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
-export function supportsViewTransition(){return typeof document!=='undefined'&&typeof document.startViewTransition==='function';}
-// Theme switching and existing detail-specific shared-cover transitions retain
-// their own native View Transition API; global route handoff is independent.
-export async function runPageTransition(swap){
-  if(prefersReducedMotion()||!supportsViewTransition()){await swap();return;}
-  delete document.documentElement.dataset.vt;
-  const transition=document.startViewTransition(async()=>{await swap();await nextTick();});
-  try{await transition.finished;}catch{}
+// Spatial theme reveal: the selected square is the boundary between the old
+// and new themes, not an opaque wipe. One frozen previous frame and the live
+// new frame stay perfectly registered as the thin square travels outward/inward.
+let themeTransitionActive=false;
+export async function runThemeTransition(swap,origin=null,expand=true){
+  if(themeTransitionActive)return;
+  if(prefersReducedMotion()||typeof document.startViewTransition!=='function'){await swap();return;}
+  themeTransitionActive=true;
+  const doc=document.documentElement;
+  const x=clamp(origin?.x??innerWidth/2,0,innerWidth),y=clamp(origin?.y??innerHeight/2,0,innerHeight);
+  const extent=Math.max(x,innerWidth-x,y,innerHeight-y)+4;
+  const small=3.5;
+  const clip=r=>`inset(${y-r}px ${innerWidth-x-r}px ${innerHeight-y-r}px ${x-r}px)`;
+  const from=expand?small:extent,to=expand?extent:small;
+  const frameEl=document.createElement('div');frameEl.className='theme-transition-frame';frameEl.setAttribute('aria-hidden','true');
+  Object.assign(frameEl.style,{position:'fixed',inset:'0',zIndex:'90001',pointerEvents:'auto',viewTransitionName:'theme-frame',background:'rgba(0,0,0,.001)'});
+  // CSS paints the same one-pixel, square, theme-ink border as the local aperture.
+  doc.style.setProperty('--theme-frame-ink',getComputedStyle(doc).getPropertyValue('--text-primary').trim()||'#fff');
+  doc.style.setProperty('--theme-old-z',expand?'1':'2');doc.style.setProperty('--theme-new-z',expand?'2':'1');
+  // Set the initial clip and the native pseudo-element animation BEFORE the
+  // capture. Waiting until vt.ready to attach WAAPI can expose one full new frame.
+  const themeVars={
+    '--theme-clip-from':clip(from),'--theme-clip-to':clip(to),
+    '--theme-old-clip':expand?'none':clip(from),'--theme-new-clip':expand?clip(from):'none',
+    '--theme-old-animation':expand?'none':'theme-square-clip','--theme-new-animation':expand?'theme-square-clip':'none',
+    '--theme-origin-x':`${x}px`,'--theme-origin-y':`${y}px`,'--theme-radius-from':`${from}px`,'--theme-radius-to':`${to}px`,
+  };
+  for(const [name,value] of Object.entries(themeVars))doc.style.setProperty(name,value);
+  doc.dataset.themeTransition='preparing';document.body.append(frameEl);
+  let applied=false;
+  try{
+    await nextTick();
+    const vt=document.startViewTransition(async()=>{
+      doc.dataset.themeTransition='capture';await swap();applied=true;await nextTick();
+    });
+    await vt.ready;
+    doc.dataset.themeTransition=expand?'expand':'contract';
+    await vt.finished;
+  }catch{if(!applied)await swap();}
+  finally{frameEl.remove();delete doc.dataset.themeTransition;for(const name of ['--theme-frame-ink','--theme-old-z','--theme-new-z',...Object.keys(themeVars)])doc.style.removeProperty(name);themeTransitionActive=false;}
 }
 // Initial document entry uses the same aperture renderer as route navigation,
 // but starts covered in black; there is no departure or travelling word.

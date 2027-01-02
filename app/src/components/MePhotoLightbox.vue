@@ -2,18 +2,18 @@
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { attachCardTilt } from '../composables/useCardFx.js';
-import { animateCoverFlightTo, beginCoverFlight, getCoverFlightRect, hideCoverFlight, isCoverFlightActive } from '../composables/useCoverFlight.js';
+import { gsap } from 'gsap';
 
 const props=defineProps({visible:Boolean,src:{type:String,default:''},preview:{type:String,default:''},date:{type:String,default:''},sourceEl:{type:Object,default:null}});
-const emit=defineEmits(['close']);
+const emit=defineEmits(['close','flight-ready']);
 const rootEl=ref(null),fullEl=ref(null),visual=ref(null),glitchEl=ref(null);
-const displaySrc=ref(''),loaded=ref(false),loading=ref(false),progress=ref(0),loadState=ref('idle'),flightHidden=ref(false);
+const displaySrc=ref(''),loaded=ref(false),loading=ref(false),progress=ref(0),loadState=ref('idle'),phase=ref('idle');
 const reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-let generation=0,controller=null,objectUrl='',frame=0,lastDraw=0,detachTilt=null,closingFlight=false,scratch=null;
+let generation=0,controller=null,objectUrl='',frame=0,lastDraw=0,detachTilt=null,tween=null,scratch=null,origin=null,ratio=1;
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 function rectOf(el){const r=el?.getBoundingClientRect?.();return r?.width&&r?.height?{left:r.left,top:r.top,width:r.width,height:r.height}:null;}
 function sourceImage(){return props.sourceEl?.matches?.('img')?props.sourceEl:props.sourceEl?.querySelector?.('img');}
-function previewUrl(){return props.preview||sourceImage()?.currentSrc||props.src;}
+function previewUrl(){return sourceImage()?.currentSrc||props.preview||props.src;}
 function stopGlitch(){cancelAnimationFrame(frame);frame=0;lastDraw=0;}
 function resetLoad(){
   generation++;controller?.abort();controller=null;stopGlitch();
@@ -65,7 +65,7 @@ function finish(url,id){
 function drawGlitch(time){
   if(!props.visible||!loading.value||reducedMotion){frame=0;return;}
   frame=requestAnimationFrame(drawGlitch);
-  if(flightHidden.value||time-lastDraw<65)return;
+  if(phase.value!=='open'||time-lastDraw<65)return;
   const img=fullEl.value,canvas=glitchEl.value;
   if(!canvas||!img?.naturalWidth||!img.complete||!img.offsetWidth||!img.offsetHeight)return;
   lastDraw=time;
@@ -92,70 +92,88 @@ function drawGlitch(time){
   for(let i=0;i<8;i++)ctx.fillRect(Math.floor(Math.random()*w),Math.floor(Math.random()*h),Math.max(1,w*.045),1);
 }
 function ensureGlitch(){if(!frame&&loading.value&&!reducedMotion)frame=requestAnimationFrame(drawGlitch);}
-function onImageLoad(){loaded.value=true;ensureGlitch();}
+function fitRect(){
+  const w=Math.min(innerWidth*.9,innerHeight*.88*ratio),h=w/ratio;
+  return {left:(innerWidth-w)/2,top:(innerHeight-h)/2,width:w,height:h};
+}
+function stopFlight(){tween?.kill();tween=null;}
+function flyTo(rect,done,duration=.78){
+  stopFlight();
+  if(!visual.value){done();return;}
+  if(reducedMotion){gsap.set(visual.value,rect);done();return;}
+  tween=gsap.to(visual.value,{...rect,duration,ease:'power2.inOut',overwrite:true,onComplete:()=>{tween=null;done();}});
+}
+function startFlight(){
+  if(!props.visible||phase.value!=='preparing'||!visual.value||!fullEl.value?.naturalWidth)return;
+  const id=generation;
+  // Exactly one stable visual box: crop while small, then reveal the whole image
+  // as its aspect ratio changes. A higher-resolution decode never changes geometry.
+  ratio=fullEl.value.naturalWidth/fullEl.value.naturalHeight;
+  gsap.set(visual.value,origin||fitRect());
+  phase.value='entering';emit('flight-ready');
+  flyTo(fitRect(),()=>{if(id!==generation||phase.value!=='entering')return;phase.value='open';ensureGlitch();});
+}
+function onImageLoad(){loaded.value=true;startFlight();ensureGlitch();}
 function onImageError(){if(loading.value&&displaySrc.value!==props.src)displaySrc.value=props.src;}
-function landFlight(id){if(id!==generation||!props.visible)return;flightHidden.value=false;hideCoverFlight();ensureGlitch();}
 watch(()=>[props.visible,props.src],async([visible,src])=>{
-  resetLoad();const id=generation;
-  if(!visible){
-    loading.value=false;loadState.value='idle';flightHidden.value=false;
-    if(!closingFlight&&isCoverFlightActive())hideCoverFlight();
-    return;
-  }
-  closingFlight=false;displaySrc.value=previewUrl();loaded.value=false;progress.value=0;loading.value=true;loadState.value='downloading';
-  const willFly=!reducedMotion&&!!props.sourceEl&&!!displaySrc.value;flightHidden.value=willFly;
+  stopFlight();resetLoad();const id=generation;
+  if(!visible){loading.value=false;loadState.value='idle';phase.value='idle';return;}
+  origin=rectOf(sourceImage()||props.sourceEl);ratio=sourceImage()?.naturalWidth/sourceImage()?.naturalHeight||1;
+  phase.value='preparing';displaySrc.value=previewUrl();loaded.value=false;progress.value=0;loading.value=true;loadState.value='downloading';
   controller=new AbortController();const signal=controller.signal;
   if(src)loadFull(src,id,signal);
-  await nextTick();if(id!==generation||!visible)return;
+  await nextTick();if(id!==generation||!props.visible)return;
   if(fullEl.value?.complete&&fullEl.value?.naturalWidth)onImageLoad();
-  ensureGlitch();
-  const start=rectOf(sourceImage()||props.sourceEl);
-  if(!willFly||!start||!beginCoverFlight({src:previewUrl(),mode:'enter',rect:start,sourceEl:props.sourceEl})){
-    flightHidden.value=false;return;
-  }
-  let tries=0;
-  const fly=()=>{
-    if(id!==generation||!props.visible)return;
-    const end=rectOf(visual.value);
-    if(end){animateCoverFlightTo(end,{duration:.72,ease:'power2.inOut',onComplete:()=>landFlight(id)});return;}
-    if(++tries>50){landFlight(id);return;}requestAnimationFrame(fly);
-  };
-  requestAnimationFrame(()=>requestAnimationFrame(fly));
 });
 function requestClose(){
-  if(!props.visible||closingFlight)return;
-  const end=rectOf(sourceImage()||props.sourceEl),start=(isCoverFlightActive()&&getCoverFlightRect())||rectOf(visual.value);
-  if(!reducedMotion&&start&&end&&previewUrl()){
-    closingFlight=true;flightHidden.value=true;
-    if(!isCoverFlightActive())beginCoverFlight({src:previewUrl(),mode:'exit',rect:start,sourceEl:props.sourceEl});
-    animateCoverFlightTo(end,{duration:.72,ease:'power2.inOut',opacity:1,onComplete:()=>{hideCoverFlight();closingFlight=false;}});
-  }else hideCoverFlight();
-  emit('close');
+  if(!props.visible||phase.value==='closing')return;
+  if(phase.value==='preparing'||phase.value==='idle'){emit('close');return;}
+  const end=rectOf(sourceImage()||props.sourceEl)||origin;
+  phase.value='closing';controller?.abort();stopGlitch();
+  if(!end){stopFlight();emit('close');return;}
+  flyTo(end,()=>{if(phase.value==='closing')emit('close');});
+}
+defineExpose({requestClose});
+function onResize(){
+  if(phase.value==='open')gsap.set(visual.value,fitRect());
+  else if(phase.value==='entering')flyTo(fitRect(),()=>{if(phase.value==='entering'){phase.value='open';ensureGlitch();}});
 }
 const route=useRoute();
-watch(()=>route.fullPath,()=>{if(props.visible){hideCoverFlight();closingFlight=false;emit('close');}});
-onMounted(()=>{detachTilt=attachCardTilt(rootEl.value,{card:'.me-photo-visual',maxX:6,maxY:9});});
-onUnmounted(()=>{resetLoad();detachTilt?.();});
+watch(()=>route.fullPath,()=>{if(props.visible){stopFlight();emit('close');}});
+onMounted(()=>{detachTilt=attachCardTilt(rootEl.value,{card:'.me-photo-frame',maxX:6,maxY:9});window.addEventListener('resize',onResize);});
+onUnmounted(()=>{stopFlight();resetLoad();detachTilt?.();window.removeEventListener('resize',onResize);});
 </script>
 
 <template>
-  <div id="mePhotoLightbox" ref="rootEl" class="me-photo-lightbox" :class="{active:visible}" :data-load-state="loadState" :data-load-progress="progress.toFixed(3)" @click.self="requestClose">
+  <Teleport to="body">
+  <div id="mePhotoLightbox" ref="rootEl" class="me-photo-lightbox" :class="{active:visible,'is-closing':phase==='closing','is-preparing':phase==='preparing'}" :data-flight-phase="phase" :data-load-state="loadState" :data-load-progress="progress.toFixed(3)" @click.self="requestClose">
     <span class="me-photo-lightbox-close" @click="requestClose">&times;</span>
-    <div ref="visual" class="me-photo-visual" :class="{'is-flight-hidden':flightHidden,'is-loading':loading&&!reducedMotion}">
+    <div ref="visual" class="me-photo-visual" :class="{'is-settled':phase==='open','is-loading':loading&&!reducedMotion}">
+      <div class="me-photo-frame">
       <img ref="fullEl" class="me-photo-lightbox-full" :class="{loaded}" :src="displaySrc||null" alt="" crossorigin="anonymous" @load="onImageLoad" @error="onImageError">
-      <canvas v-show="loading&&!reducedMotion&&loaded" ref="glitchEl" class="me-photo-glitch" aria-hidden="true"></canvas>
+      <canvas v-show="phase==='open'&&loading&&!reducedMotion&&loaded" ref="glitchEl" class="me-photo-glitch" aria-hidden="true"></canvas>
+      </div>
     </div>
     <div v-if="date" class="me-photo-lightbox-meta" aria-live="polite">
       <div class="lightbox-date"><transition name="lb-roll"><span :key="date" class="lightbox-date__text">{{ date }}</span></transition></div>
     </div>
   </div>
+  </Teleport>
 </template>
 
 <style scoped>
-.me-photo-visual{position:relative;display:grid;max-width:90vw;max-height:90vh;transform:perspective(1400px) rotateX(var(--fx-tilt-x,0deg)) rotateY(var(--fx-tilt-y,0deg));transition:transform .35s ease;cursor:default}
-.me-photo-visual.is-flight-hidden{opacity:0!important}
-.me-photo-lightbox-full{display:block;transform:none;transition:opacity .15s ease}
-.me-photo-visual.is-loading .me-photo-lightbox-full{filter:grayscale(1)}
+.me-photo-lightbox{display:block;background:transparent;opacity:1;padding:0!important;transition:none;pointer-events:none}
+.me-photo-lightbox.active{visibility:visible;pointer-events:auto}
+.me-photo-lightbox::before{content:'';position:absolute;inset:0;background:rgba(0,0,0,.92);opacity:0;transition:opacity .55s ease;pointer-events:none}
+.me-photo-lightbox.active:not(.is-closing):not(.is-preparing)::before{opacity:1}
+.me-photo-visual{position:absolute;left:0;top:0;width:0;height:0;visibility:hidden;cursor:default;will-change:left,top,width,height}
+.me-photo-lightbox.active:not(.is-preparing) .me-photo-visual{visibility:visible}
+.me-photo-frame{position:relative;width:100%;height:100%;overflow:hidden;transform:none;transition:transform .35s ease}
+.me-photo-visual.is-settled .me-photo-frame{transform:perspective(1400px) rotateX(var(--fx-tilt-x,0deg)) rotateY(var(--fx-tilt-y,0deg))}
+.me-photo-lightbox-full{display:block;width:100%;height:100%;max-width:none!important;max-height:none!important;object-fit:cover;transform:none;opacity:1;transition:filter .18s ease}
+.me-photo-visual.is-loading .me-photo-lightbox-full,.me-photo-lightbox.is-closing .me-photo-lightbox-full{filter:grayscale(1)}
 .me-photo-glitch{position:absolute;inset:0;width:100%;height:100%;z-index:2;image-rendering:pixelated;pointer-events:none;filter:grayscale(1)}
-@media(prefers-reduced-motion:reduce){.me-photo-visual,.me-photo-lightbox-full{transition:none}}
+.me-photo-lightbox-meta,.me-photo-lightbox-close{opacity:0;transition:opacity .3s ease}
+.me-photo-lightbox.active:not(.is-preparing):not(.is-closing) .me-photo-lightbox-meta,.me-photo-lightbox.active:not(.is-preparing):not(.is-closing) .me-photo-lightbox-close{opacity:1}
+@media(prefers-reduced-motion:reduce){.me-photo-lightbox::before,.me-photo-frame,.me-photo-lightbox-full,.me-photo-lightbox-meta,.me-photo-lightbox-close{transition:none}}
 </style>

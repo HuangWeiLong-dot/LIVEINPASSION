@@ -15,6 +15,12 @@
 
 > 2027-01-02：从旧 README 迁出的 153 条记录完整保留。下方补齐 123.3 至 124.9.1 的 Git 历史记录，并记录125 发布里程碑。日期以实际提交或本地工作完成日期为准。
 
+#### fix: 125.4 — 2027-01-02
+
+- Likeness: freeze the source billboard at click coordinates; animate one continuous image from its original position and size to the viewport center, then back on Escape or outside click. Keep the original monochrome loading effect tied to the real decode and prevent abrupt handoffs or jumps during interruption.
+- Theme switching: replace zoom/blur with a cursor-origin square aperture. Light mode expands and dark mode contracts; the one-pixel boundary separates the actual two themes. Set the clip before the initial capture to prevent a full-white first frame.
+- Content: publish 79 new portrait photographs (November 2026: 40, December: 38, January 2027: 1) through the standardized media pipeline; preserve multiple distinct photographs from the same date. Likeness now contains 399 photographs.
+
 #### fix: 125.3 — 2027-01-02
 
 - Migrate 990 existing image objects to content-addressed media storage: WebP masters, compatible previews, exact-content deduplication, and locally verified original backups.

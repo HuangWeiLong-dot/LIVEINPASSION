@@ -14,7 +14,7 @@
 import { ref } from 'vue';
 import { useTheme } from './useTheme.js';
 import { preloadSiteImages } from './useSitePreload.js';
-import { runPageTransition, beginInitialPageReveal, revealInitialPage } from './usePageTransition.js';
+import { runThemeTransition, beginInitialPageReveal, revealInitialPage } from './usePageTransition.js';
 import { pickBrandQuestion } from '../data/brandQuestions.js';
 
 
@@ -139,16 +139,15 @@ export function useBrandOverlay() {
    * 主题切换。走通用转场（画面放大模糊冲过去 → 换主题 → 从放大态缩回），
    * 所以用户永远看不到颜色硬切。
    */
-  async function switchTheme() {
-    const { isDark, toggle } = useTheme();
+  async function switchTheme(origin=null) {
+    const { isDark,toggle } = useTheme();
     // 还没进首屏、首屏动画没播完、或者遮罩还盖着：普通切，别把用户卡在动画里
     if (!entered.value || phase.value !== 'idle' || visible.value) {
       toggle();
       return;
     }
     // 目标主题交给覆盖层 —— 它得用**新**底色把屏幕盖满，绽开时才接得上
-    if (/^\/(?:threshold|home)?\/?$/.test(location.pathname)) { toggle(); return; }
-    await runPageTransition(() => toggle());
+    await runThemeTransition(() => toggle(),origin,isDark.value);
   }
 
   return {

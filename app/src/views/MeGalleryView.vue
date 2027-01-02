@@ -17,6 +17,9 @@ const scene = ref(null);
 const set = ref(0);
 const selected = ref(null);
 const sourceEl = ref(null);
+const sourceHidden = ref(false);
+const lightbox = ref(null);
+let frozenAt=0;
 const active = ref(false);
 const thumbnails = ref({});
 const priorityPhoto=ref(null);
@@ -86,6 +89,8 @@ function tick(now){
   const el=scene.value;
   const dt=lastFrame?clamp((now-lastFrame)/16.667,.25,3):1;
   lastFrame=now;
+  // The source billboard must remain at its exact click geometry through both legs.
+  if(selected.value){frame=requestAnimationFrame(tick);return;}
   if(el){
     const field=el.querySelector('.memory-constellation');
     if(field!==cachedScene){cachedScene=field;tiles=field?[...field.querySelectorAll('.memory-tile')]:[];}
@@ -248,11 +253,21 @@ function clearReveals(){
 }
 function enter(item,event){if(down?.moved||blocked())return;hover.value=item;setBlockCursorHot(event.currentTarget,true);startReveal(event.currentTarget,event);}
 function leave(){hover.value=null;clearBlockCursorHot();if(hoveredTile)endReveal(hoveredTile);}
-function open(item,event){if(performance.now()<ignoreClickUntil||down?.moved)return;interruptIntro();vx=vy=0;x=aimX;y=aimY;leave();sourceEl.value=event.currentTarget;selected.value=item;}
-function close(){selected.value=null;sourceEl.value=null;}
+function open(item,event){
+  if(performance.now()<ignoreClickUntil||down?.moved||selected.value)return;
+  const image=event.currentTarget.querySelector('img');
+  if(!image?.naturalWidth)return;
+  frozenAt=performance.now();vx=vy=0;angularX=smoothX=appliedX;angularY=smoothY=appliedY;aimX=x;aimY=y;
+  leave();sourceEl.value=event.currentTarget;sourceHidden.value=false;selected.value=item;
+}
+function takeFlight(){sourceHidden.value=true;clearReveals();}
+function close(){
+  if(frozenAt){startedAt+=performance.now()-frozenAt;frozenAt=0;}
+  aimX=x;aimY=y;sourceHidden.value=false;selected.value=null;sourceEl.value=null;
+}
 function keys(event){
   if(!active.value||document.documentElement.classList.contains('nav-curtain-open'))return;
-  if(selected.value){if(event.key==='Escape')close();return;}
+  if(selected.value){if(event.key==='Escape'){event.preventDefault();lightbox.value?.requestClose();}return;}
   if(['ArrowRight','ArrowLeft','ArrowUp','ArrowDown'].includes(event.key)){event.preventDefault();interruptIntro();if(event.key==='ArrowRight')vx+=.065;if(event.key==='ArrowLeft')vx-=.065;if(event.key==='ArrowDown')vy+=.065;if(event.key==='ArrowUp')vy-=.065;}
 }
 watch(activeMonth,()=>{set.value=0;hover.value=null;clearBlockCursorHot();});
@@ -312,7 +327,7 @@ onBeforeUnmount(()=>{stop();mq?.removeEventListener('change',updateMobile);windo
     <section ref="scene" class="memory-space" aria-label="Personal photo gallery" @pointermove.passive="move" @pointerleave="resetPointer" @pointerdown="pointerDown" @pointerup="pointerUp" @pointercancel="pointerUp" @lostpointercapture="lostCapture" @dragstart.prevent>
       <Transition name="memory-set" mode="out-in">
         <div :key="activeMonth+'-'+set" class="memory-constellation">
-          <button v-for="(item,index) in visiblePhotos" :key="item.filename" class="memory-tile" :data-photo="item.filename" :style="tileStyle(index,visiblePhotos.length)" type="button"
+          <button v-for="(item,index) in visiblePhotos" :key="item.filename" class="memory-tile" :class="{'is-lightbox-source':sourceHidden&&selected?.filename===item.filename}" :data-photo="item.filename" :style="tileStyle(index,visiblePhotos.length)" type="button"
             :aria-label="'View photo '+(item.date||item.filename)" @click="open(item,$event)" @pointerenter="enter(item,$event)" @pointerleave="leave" @focus="startReveal($event.currentTarget)" @blur="endReveal($event.currentTarget)">
             <img v-if="thumbnails[item.thumb]||item.filename===priorityPhoto" :src="thumbnails[item.thumb]||item.thumb" :alt="item.date||item.filename" decoding="async" draggable="false" @load="revealPhoto" />
             <canvas class="memory-color-reveal" aria-hidden="true"></canvas>
@@ -332,7 +347,7 @@ onBeforeUnmount(()=>{stop();mq?.removeEventListener('change',updateMobile);windo
         <button type="button" aria-label="Next photos" :disabled="setCount<2" @click="pageBy(1)">→</button>
       </div>
     </div>
-    <MePhotoLightbox :visible="!!selected" :src="selected?.full||selected?.thumb||''" :preview="selected?(thumbnails[selected.thumb]||selected.thumb):''" :date="selected?.date||''" :source-el="sourceEl" @close="close" />
+    <MePhotoLightbox ref="lightbox" :visible="!!selected" :src="selected?.full||selected?.thumb||''" :preview="selected?(thumbnails[selected.thumb]||selected.thumb):''" :date="selected?.date||''" :source-el="sourceEl" @flight-ready="takeFlight" @close="close" />
   </main>
 </template>
 
@@ -345,6 +360,7 @@ onBeforeUnmount(()=>{stop();mq?.removeEventListener('change',updateMobile);windo
 
 .memory-tile img{width:100%;height:100%;object-fit:cover;display:block;filter:grayscale(1);opacity:0;transition:opacity .32s,transform .48s cubic-bezier(.2,.7,.2,1);background:color-mix(in srgb,var(--text-primary) 4%,transparent)}
 .memory-tile img.is-decoded{opacity:1}
+.memory-tile.is-lightbox-source{visibility:hidden}
 .memory-tile:focus-visible{outline:1px solid var(--text-primary)}
 .memory-color-reveal{position:absolute;inset:0;width:100%;height:100%;display:block;visibility:hidden;pointer-events:none}
 .memory-tile:focus-visible{outline:1px solid var(--text-primary);outline-offset:5px}

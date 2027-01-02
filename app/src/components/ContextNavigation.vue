@@ -48,7 +48,7 @@ function select(i,keyboard=false){
   if(keyboard)nextTick(()=>menu.value?.querySelector('[data-orbit-index="'+i+'"]')?.focus({preventScroll:true}));
 }
 function show(x,y,keyboard=false){
-  if(!uiReady.value||brandVisible.value)return;
+  if(!uiReady.value||brandVisible.value||document.documentElement.dataset.themeTransition)return;
   gsap.killTweensOf(wheel);gsap.killTweensOf(center);clearTimeout(holdTimer);
   focused=document.activeElement;closing=false;darkroom.value=false;
   const pos=fit(x,y);
@@ -78,10 +78,11 @@ function choose(i=selected.value){
   if(destination!==route.path)prepareSharedNavigation(source,i===photoIndex&&darkroom.value?'UNDEVELOPED':entries[i].label);
   close(true,false);router.push(destination);
 }
-function tool(which){
+function tool(which,event=null){
+  const r=which==='theme'?menu.value?.querySelector('[data-orbit-tool=theme]')?.getBoundingClientRect():null;
   close(true,false);
   if(which==='back'){if(window.history.state?.back)router.back();else router.push('/threshold');}
-  if(which==='theme')switchTheme();
+  if(which==='theme')switchTheme(event?.detail?{x:event.clientX,y:event.clientY}:r?{x:r.left+r.width/2,y:r.top+r.height/2}:{x:center.x,y:center.y});
   if(which==='player')togglePlayer();
 }
 function isNativeTarget(e){
@@ -158,7 +159,7 @@ onBeforeUnmount(()=>{
         <button v-for="(item,i) in entries" :key="item.to" class="orbit-entry" :class="{'is-selected':i===selected,'is-current':i===activeIndex}" :data-orbit-index="i" :tabindex="i===selected?0:-1" :style="{left:positions[i].x+'px',top:positions[i].y+'px'}" :aria-current="i===activeIndex?'page':null" role="menuitem" type="button" @click.stop="choose($event.detail ? selected : i)">{{ i===photoIndex&&darkroom?'UNDEVELOPED':item.label }}</button>
         <nav class="orbit-tools" :style="{top:(size*wheel.radius+48)+'px'}" aria-label="Tools" @click.stop>
           <button data-orbit-tool="back" type="button" @click="tool('back')">BACK</button>
-          <button data-orbit-tool="theme" type="button" @click="tool('theme')">{{isDark?'LIGHT':'DARK'}}</button>
+          <button data-orbit-tool="theme" type="button" @click="tool('theme',$event)">{{isDark?'LIGHT':'DARK'}}</button>
           <button data-orbit-tool="player" type="button" :aria-pressed="playerVisible" @click="tool('player')">PLAYER</button>
         </nav>
       </div>
